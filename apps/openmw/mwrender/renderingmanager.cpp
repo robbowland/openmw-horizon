@@ -1,5 +1,6 @@
 #include "renderingmanager.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <sstream>
 
@@ -1320,15 +1321,19 @@ namespace MWRender
         mSharedUniformStateUpdater->setNear(mNearClip);
         mSharedUniformStateUpdater->setFar(farClip);
 
+        // The scene renders at the scaled resolution (as PostProcessor::renderWidth/renderHeight compute it).
+        const float scale = static_cast<float>(Settings::video().mResolutionScale);
+        const auto scaled = [scale](int size) { return std::max(1, static_cast<int>(size * scale)); };
+
         if (Stereo::getStereo())
         {
             auto res = Stereo::Manager::instance().eyeResolution();
-            setScreenRes(res.x(), res.y());
+            setScreenRes(scaled(res.x()), scaled(res.y()));
             Stereo::Manager::instance().setMasterProjectionMatrix(mPerViewUniformStateUpdater->getProjectionMatrix());
         }
         else
         {
-            setScreenRes(width, height);
+            setScreenRes(scaled(width), scaled(height));
         }
 
         // Since our fog is not radial yet, we should take FOV in account, otherwise terrain near viewing distance may
@@ -1479,6 +1484,10 @@ namespace MWRender
             else if (it->first == "Video" && (it->second == "resolution x" || it->second == "resolution y"))
             {
                 updateProjection = true;
+            }
+            else if (it->first == "Video" && it->second == "resolution scale")
+            {
+                mPostProcessor->resize();
             }
             else if (it->first == "Camera" && it->second == "viewing distance")
             {

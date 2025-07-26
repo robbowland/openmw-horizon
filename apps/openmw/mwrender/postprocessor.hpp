@@ -274,6 +274,8 @@ namespace MWRender
         osg::ref_ptr<TransparentDepthBinCallback> mTransparentDepthPostPass;
         osg::ref_ptr<OpaqueColorBinCallback> mOpaqueColorResolve;
         osg::ref_ptr<DistortionCallback> mDistortionCallback;
+        osg::ref_ptr<osg::StateSet> mScaledViewportStateSet;
+        osg::ref_ptr<osg::Viewport> mScaledViewport;
 
         Fx::DispatchArray mTemplateData;
     };
