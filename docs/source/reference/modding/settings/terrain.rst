@@ -212,3 +212,11 @@ Terrain Settings
    evaluated to be below any visible terrain chunk, potentially improving performance in many scenes.
 
    You may want to opt out of it if it causes framerate instability or inappropriately invisible water on your setup.
+
+.. omw-setting::
+   :title: chunk size limit
+   :type: int
+   :range: > 0
+   :default: 2048
+
+   This parameter represents the limit in number of cells beyond which only meshes with LOD will be displayed.
