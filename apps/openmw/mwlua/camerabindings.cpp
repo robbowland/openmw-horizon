@@ -101,6 +101,10 @@ namespace MWLua
             = [renderingManager](const FiniteFloat d) { renderingManager->setViewDistance(d, true); };
         api["getHorizonDistance"] = [renderingManager]() { return renderingManager->getFarClipDistance(); };
 
+        api["getResolutionScale"] = [renderingManager]() { return renderingManager->getResolutionScale(); };
+        api["setResolutionScale"]
+            = [renderingManager](const FiniteFloat scale) { renderingManager->setResolutionScale(scale); };
+
         api["getViewTransform"] = [camera]() { return LuaUtil::TransformM{ camera->getViewMatrix() }; };
 
         api["viewportToWorldVector"] = [camera, renderingManager](osg::Vec2f pos) -> osg::Vec3f {

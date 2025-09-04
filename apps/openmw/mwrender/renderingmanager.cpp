@@ -1658,6 +1658,22 @@ namespace MWRender
         mTerrain->rebuildViews();
     }
 
+    float RenderingManager::getResolutionScale() const
+    {
+        return Settings::video().mResolutionScale;
+    }
+
+    void RenderingManager::setResolutionScale(float scale)
+    {
+        scale = std::clamp(scale, 0.1f, 1.0f);
+        Settings::video().mResolutionScale.set(scale);
+
+        if (mPostProcessor)
+        {
+            mPostProcessor->resize();
+        }
+    }
+
     float RenderingManager::getTerrainHeightAt(const osg::Vec3f& pos, ESM::RefId worldspace)
     {
         return getWorldspaceChunkMgr(worldspace).mTerrain->getHeightAt(pos);
