@@ -609,10 +609,11 @@ namespace MWRender
 
         std::vector<Fx::Types::RenderTarget> attachmentsToDirty;
 
-        for (auto tech_it = mTechniques.begin(); tech_it != mTechniques.end(); ++tech_it)
+        // Filter techniques to only include valid ones
+        std::vector<std::shared_ptr<Fx::Technique>> validTechniques;
+        for (const auto& technique : mTechniques)
         {
-            const auto& technique = *tech_it;
-            if (!technique || !technique->isValid())
+            if (!technique->isValid())
                 continue;
 
             if (technique->getGLSLVersion() > mGLSLVersion)
@@ -621,6 +622,12 @@ namespace MWRender
                                     << technique->getGLSLVersion() << " which is unsupported by your hardware.";
                 continue;
             }
+            validTechniques.push_back(technique);
+        }
+
+        for (size_t tech_idx = 0; tech_idx < validTechniques.size(); ++tech_idx)
+        {
+            const auto& technique = validTechniques[tech_idx];
 
             Fx::DispatchNode node;
 
@@ -678,9 +685,10 @@ namespace MWRender
                         uniform->mName, *type, static_cast<unsigned>(uniform->getNumElements())));
             }
 
-            for (auto pass_it = technique->getPasses().begin(); pass_it != technique->getPasses().end(); ++pass_it)
+            const auto& passes = technique->getPasses();
+            for (size_t pass_idx = 0; pass_idx < passes.size(); ++pass_idx)
             {
-                const auto& pass = *pass_it;
+                const auto& pass = passes[pass_idx];
                 int subTexUnit = texUnit;
                 Fx::DispatchNode::SubPass subPass;
 
@@ -688,8 +696,7 @@ namespace MWRender
 
                 node.mHandle = technique;
 
-                bool isFinalPass
-                    = (std::next(tech_it) == mTechniques.end() && std::next(pass_it) == technique->getPasses().end());
+                bool isFinalPass = (tech_idx == validTechniques.size() - 1 && pass_idx == passes.size() - 1);
 
                 if (!pass->getTarget().empty())
                 {
@@ -729,8 +736,6 @@ namespace MWRender
                 {
                     subPass.mStateSet->setAttribute(new osg::Viewport(0, 0, renderWidth(), renderHeight()));
                 }
-                // else do *not* set a scaled viewport, allowing it to inherit the full-sized one from the
-                // HUD camera to correctly fill the screen
 
                 for (const auto& name : pass->getRenderTargets())
                 {
