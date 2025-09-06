@@ -611,8 +611,9 @@ namespace MWRender
 
         // Filter techniques to only include valid ones
         std::vector<std::shared_ptr<Fx::Technique>> validTechniques;
-        for (const auto& technique : mTechniques)
+        for (auto tech_it = mTechniques.begin(); tech_it != mTechniques.end(); ++tech_it)
         {
+            const auto& technique = *tech_it;
             if (!technique->isValid())
                 continue;
 
