@@ -611,9 +611,9 @@ namespace MWRender
 
         // Filter techniques to only include valid ones
         std::vector<std::shared_ptr<Fx::Technique>> validTechniques;
-        for (auto tech_it = mTechniques.begin(); tech_it != mTechniques.end(); ++tech_it)
+        for (auto techIt = mTechniques.begin(); techIt != mTechniques.end(); ++techIt)
         {
-            const auto& technique = *tech_it;
+            const auto& technique = *techIt;
             if (!technique->isValid())
                 continue;
 
@@ -626,9 +626,9 @@ namespace MWRender
             validTechniques.push_back(technique);
         }
 
-        for (size_t tech_idx = 0; tech_idx < validTechniques.size(); ++tech_idx)
+        for (size_t techIdx = 0; techIdx < validTechniques.size(); ++techIdx)
         {
-            const auto& technique = validTechniques[tech_idx];
+            const auto& technique = validTechniques[techIdx];
 
             Fx::DispatchNode node;
 
@@ -687,9 +687,9 @@ namespace MWRender
             }
 
             const auto& passes = technique->getPasses();
-            for (size_t pass_idx = 0; pass_idx < passes.size(); ++pass_idx)
+            for (size_t passIdx = 0; passIdx < passes.size(); ++passIdx)
             {
-                const auto& pass = passes[pass_idx];
+                const auto& pass = passes[passIdx];
                 int subTexUnit = texUnit;
                 Fx::DispatchNode::SubPass subPass;
 
@@ -697,7 +697,7 @@ namespace MWRender
 
                 node.mHandle = technique;
 
-                bool isFinalPass = (tech_idx == validTechniques.size() - 1 && pass_idx == passes.size() - 1);
+                bool isFinalPass = (techIdx == validTechniques.size() - 1 && passIdx == passes.size() - 1);
 
                 if (!pass->getTarget().empty())
                 {
