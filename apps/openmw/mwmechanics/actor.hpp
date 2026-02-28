@@ -1,7 +1,11 @@
 #ifndef OPENMW_MECHANICS_ACTOR_H
 #define OPENMW_MECHANICS_ACTOR_H
 
+#include <algorithm>
+#include <array>
 #include <memory>
+
+#include <osg/Vec3f>
 
 #include "character.hpp"
 #include "creaturestats.hpp"
@@ -62,8 +66,24 @@ namespace MWMechanics
         void setPositionAdjusted(bool adjusted) { mPositionAdjusted = adjusted; }
         bool getPositionAdjusted() const { return mPositionAdjusted; }
 
-        void setOccluded(bool occluded) { mOccluded = occluded; }
-        bool isOccluded() const { return mOccluded; }
+        // Occlusion with hysteresis: hide immediately, but require kOccludeFrames consecutive
+        // "all-blocked" results before actually occluding. This prevents flickering for actors
+        // on the borderline of being hidden (e.g., partially behind a distant tree).
+        static constexpr int kOccludeFrames = 2;
+        void setOcclusionResult(bool allBlocked)
+        {
+            if (allBlocked)
+                mOccludedFrames = std::min(mOccludedFrames + 1, kOccludeFrames);
+            else
+                mOccludedFrames = 0;
+        }
+        void forceOccluded() { mOccludedFrames = kOccludeFrames; }
+        bool isOccluded() const { return mOccludedFrames >= kOccludeFrames; }
+
+        // Debug: cached silhouette targets and per-ray block state from last bucket test.
+        std::array<osg::Vec3f, 8> mDebugTargets{};
+        std::array<bool, 8> mDebugBlocked{};
+        bool mDebugTargetsValid{ false };
 
         void invalidate()
         {
@@ -84,7 +104,7 @@ namespace MWMechanics
         bool mPositionAdjusted;
         // Experiment D: cached occlusion state for amortized raycast culling.
         // Updated once every N frames; applied every frame.
-        bool mOccluded{ false };
+        int mOccludedFrames{ 0 }; // counts consecutive "all-blocked" bucket results
     };
 
 }

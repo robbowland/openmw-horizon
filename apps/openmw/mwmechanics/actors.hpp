@@ -181,7 +181,8 @@ namespace MWMechanics
         int mOcclusionFrameCounter = 0;
 
         void updateVisibility(Actor& actorState, CharacterController& ctrl,
-            const osg::Polytope* frustum, const osg::Vec3f& cameraPos, int actorIndex);
+            const osg::Polytope* frustum, const osg::Vec3f& cameraPos,
+            const osg::Vec3f& cameraRight, int actorIndex);
 
         void adjustMagicEffects(const MWWorld::Ptr& creature, float duration) const;
 
