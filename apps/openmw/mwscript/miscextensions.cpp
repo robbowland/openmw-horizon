@@ -1771,6 +1771,19 @@ namespace MWScript
             }
         };
 
+        class OpToggleOcclusionDebug : public Interpreter::Opcode0
+        {
+        public:
+            void execute(Interpreter::Runtime& runtime) override
+            {
+                bool enabled
+                    = MWBase::Environment::get().getWorld()->toggleRenderMode(MWRender::Render_OcclusionDebug);
+
+                runtime.getContext().report(
+                    enabled ? "Occlusion Debug Rendering -> On" : "Occlusion Debug Rendering -> Off");
+            }
+        };
+
         class OpHelp : public Interpreter::Opcode0
         {
         public:
@@ -1974,6 +1987,7 @@ namespace MWScript
             interpreter.installSegment5<OpRepairedOnMe<ImplicitRef>>(Compiler::Misc::opcodeRepairedOnMe);
             interpreter.installSegment5<OpRepairedOnMe<ExplicitRef>>(Compiler::Misc::opcodeRepairedOnMeExplicit);
             interpreter.installSegment5<OpToggleRecastMesh>(Compiler::Misc::opcodeToggleRecastMesh);
+            interpreter.installSegment5<OpToggleOcclusionDebug>(Compiler::Misc::opcodeToggleOcclusionDebug);
             interpreter.installSegment5<OpHelp>(Compiler::Misc::opcodeHelp);
             interpreter.installSegment5<OpReloadLua>(Compiler::Misc::opcodeReloadLua);
             interpreter.installSegment5<OpTestModels>(Compiler::Misc::opcodeTestModels);
