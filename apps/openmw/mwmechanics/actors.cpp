@@ -1279,37 +1279,68 @@ namespace MWMechanics
             }
         }
 
-        // Experiment D: amortised raycast occlusion.
         // Test 1/4 of actors per frame (bucket by actorIndex mod 4), cache result for 4 frames.
-        // Ray is cast from camera position to actor chest height against static world geometry.
-        // cameraPos is zero-length when camera is unavailable (e.g. addActor), skip in that case.
+        // Eight rays are cast to the corners of the actor's bounding box against static world
+        // geometry. The actor is only occluded if ALL eight rays are blocked.
+        //
+        // Sample points: 4 top corners + 4 bottom corners (world-axis aligned).
+        //   - Top corners: actor visible above a low wall, barrel, or sign → top clear → shown
+        //   - Bottom corners: actor visible below a sign/beam when looking downhill → bottom clear → shown
+        //   - Horizontal 3× expansion: actor must be solidly behind geometry, not just clipping
+        //     a wall edge, before being hidden — eliminates corner/edge pop-in
+        //
+        // cameraPos is zero when camera is unavailable (e.g. addActor path); skip in that case.
         if (frustum != nullptr && cameraPos.length2() > 0.f)
         {
             constexpr int kOcclusionBuckets = 4;
             if (actorIndex % kOcclusionBuckets == mOcclusionFrameCounter % kOcclusionBuckets)
             {
                 const osg::Vec3f actorPos = ptr.getRefData().getPosition().asVec3();
-                // Aim at actor chest (~60% of the way up from feet to top of a typical NPC bounding box)
-                constexpr float chestHeightFrac = 60.f;
-                const osg::Vec3f actorChest = actorPos + osg::Vec3f(0.f, 0.f, chestHeightFrac);
+                // Use physics half-extents for accurate bounds per actor/race/scale.
+                const osg::Vec3f he = MWBase::Environment::get().getWorld()->getHalfExtents(ptr);
+                const float topZ = he.z() * 2.f * 0.98f; // near top (avoids ceiling clips)
+                const float botZ = he.z() * 2.f * 0.02f; // near feet (avoids floor hits)
+                // 3× horizontal: actor must be solidly behind geometry before being hidden,
+                // preventing pop-in when skirting wall edges and corners.
+                const float hx = he.x() * 3.f;
+                const float hy = he.y() * 3.f;
+
+                // 8 corners of the expanded bounding box (world-axis aligned).
+                const osg::Vec3f targets[8] = {
+                    actorPos + osg::Vec3f(+hx, +hy, topZ), // top front-right
+                    actorPos + osg::Vec3f(-hx, +hy, topZ), // top front-left
+                    actorPos + osg::Vec3f(+hx, -hy, topZ), // top back-right
+                    actorPos + osg::Vec3f(-hx, -hy, topZ), // top back-left
+                    actorPos + osg::Vec3f(+hx, +hy, botZ), // bottom front-right
+                    actorPos + osg::Vec3f(-hx, +hy, botZ), // bottom front-left
+                    actorPos + osg::Vec3f(+hx, -hy, botZ), // bottom back-right
+                    actorPos + osg::Vec3f(-hx, -hy, botZ), // bottom back-left
+                };
 
                 const auto* rayCasting = MWBase::Environment::get().getWorld()->getRayCasting();
                 const int staticMask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap;
-                const MWPhysics::RayCastingResult result
-                    = rayCasting->castRay(cameraPos, actorChest, {}, {}, staticMask);
 
-                // If the ray hit something *before* reaching the actor, the actor is occluded.
-                if (result.mHit)
+                // Only occlude when every sample point is blocked by static geometry before
+                // reaching the actor.
+                bool allBlocked = true;
+                for (const osg::Vec3f& target : targets)
                 {
+                    const MWPhysics::RayCastingResult result
+                        = rayCasting->castRay(cameraPos, target, {}, {}, staticMask);
+                    if (!result.mHit)
+                    {
+                        allBlocked = false;
+                        break;
+                    }
                     const osg::Vec3f toHit = result.mHitPos - cameraPos;
-                    const osg::Vec3f toActor = actorChest - cameraPos;
-                    // Hit is before the actor when hit distance < actor distance (with small epsilon)
-                    actorState.setOccluded(toHit.length2() < toActor.length2() * 0.98f);
+                    const osg::Vec3f toTarget = target - cameraPos;
+                    if (toHit.length2() >= toTarget.length2() * 0.98f)
+                    {
+                        allBlocked = false;
+                        break;
+                    }
                 }
-                else
-                {
-                    actorState.setOccluded(false);
-                }
+                actorState.setOccluded(allBlocked);
             }
 
             if (actorState.isOccluded())
