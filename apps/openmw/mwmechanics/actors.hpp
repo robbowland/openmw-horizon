@@ -18,6 +18,7 @@ namespace ESM
 namespace osg
 {
     class Vec3f;
+    class Polytope;
 }
 
 namespace Loading
@@ -176,8 +177,11 @@ namespace MWMechanics
         float mTimerUpdateHello = 0;
         float mSneakTimer = 0; // Times update of sneak icon
         float mSneakSkillTimer = 0; // Times sneak skill progress from "avoid notice"
+        // Experiment D: frame counter for amortized raycast occlusion (1/4 actors tested per frame)
+        int mOcclusionFrameCounter = 0;
 
-        void updateVisibility(const MWWorld::Ptr& ptr, CharacterController& ctrl) const;
+        void updateVisibility(Actor& actorState, CharacterController& ctrl,
+            const osg::Polytope* frustum, const osg::Vec3f& cameraPos, int actorIndex);
 
         void adjustMagicEffects(const MWWorld::Ptr& creature, float duration) const;
 

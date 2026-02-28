@@ -62,6 +62,9 @@ namespace MWMechanics
         void setPositionAdjusted(bool adjusted) { mPositionAdjusted = adjusted; }
         bool getPositionAdjusted() const { return mPositionAdjusted; }
 
+        void setOccluded(bool occluded) { mOccluded = occluded; }
+        bool isOccluded() const { return mOccluded; }
+
         void invalidate()
         {
             mInvalid = true;
@@ -79,6 +82,9 @@ namespace MWMechanics
         bool mIsTurningToPlayer{ false };
         bool mInvalid{ false };
         bool mPositionAdjusted;
+        // Experiment D: cached occlusion state for amortized raycast culling.
+        // Updated once every N frames; applied every frame.
+        bool mOccluded{ false };
     };
 
 }
