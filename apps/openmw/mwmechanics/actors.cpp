@@ -1319,21 +1319,22 @@ namespace MWMechanics
                 const float expand = 1.0f + t * (kFarScale - 1.0f);
 
                 const float hBase = std::max(he.x(), he.y()) * 2.f;
+                const float hTight = hBase * 0.75f;
                 const float hWide = hBase * expand;
-                const osg::Vec3f horizBase = cameraRight * hBase;
+                const osg::Vec3f horizTight = cameraRight * hTight;
                 const osg::Vec3f horizWide = cameraRight * hWide;
 
-                const float topBase = he.z() * 2.f * 0.98f;
-                const float botBase = -he.z() * 2.f * 0.98f;
+                const float topTight = he.z() * 2.f * 0.75f * 0.98f;
+                const float botTight = -he.z() * 2.f * 0.75f * 0.98f;
                 const float topWide = he.z() * 2.f * expand * 0.98f;
                 const float botWide = -he.z() * 2.f * expand * 0.98f;
 
-                // [0-3] tight corners, [4-7] expanded corners
+                // [0-3] tight corners (75% of actor bounds), [4-7] expanded corners (distance-scaled)
                 const osg::Vec3f targets[8] = {
-                    actorPos + osg::Vec3f( horizBase.x(),  horizBase.y(), topBase), // tight top-right
-                    actorPos + osg::Vec3f(-horizBase.x(), -horizBase.y(), topBase), // tight top-left
-                    actorPos + osg::Vec3f( horizBase.x(),  horizBase.y(), botBase), // tight bot-right
-                    actorPos + osg::Vec3f(-horizBase.x(), -horizBase.y(), botBase), // tight bot-left
+                    actorPos + osg::Vec3f( horizTight.x(),  horizTight.y(), topTight), // tight top-right
+                    actorPos + osg::Vec3f(-horizTight.x(), -horizTight.y(), topTight), // tight top-left
+                    actorPos + osg::Vec3f( horizTight.x(),  horizTight.y(), botTight), // tight bot-right
+                    actorPos + osg::Vec3f(-horizTight.x(), -horizTight.y(), botTight), // tight bot-left
                     actorPos + osg::Vec3f( horizWide.x(),  horizWide.y(), topWide), // wide top-right
                     actorPos + osg::Vec3f(-horizWide.x(), -horizWide.y(), topWide), // wide top-left
                     actorPos + osg::Vec3f( horizWide.x(),  horizWide.y(), botWide), // wide bot-right
