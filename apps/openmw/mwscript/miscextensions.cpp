@@ -1776,8 +1776,7 @@ namespace MWScript
         public:
             void execute(Interpreter::Runtime& runtime) override
             {
-                bool enabled
-                    = MWBase::Environment::get().getWorld()->toggleRenderMode(MWRender::Render_OcclusionDebug);
+                bool enabled = MWBase::Environment::get().getWorld()->toggleRenderMode(MWRender::Render_OcclusionDebug);
 
                 runtime.getContext().report(
                     enabled ? "Occlusion Debug Rendering -> On" : "Occlusion Debug Rendering -> Off");
