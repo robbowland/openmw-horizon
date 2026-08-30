@@ -1,5 +1,18 @@
 #version 120
 
+#if @opaqueShadowCaster
+
+// local (horizon140): the caster's floor height still goes to the colour target when there is one (the lamp atlas)
+uniform float shadowCasterFloor;
+
+void main()
+{
+    // No alpha or material work: depth, and the floor height for indoor shadow occlusion.
+    gl_FragData[0] = vec4(shadowCasterFloor, 1.0, 1.0, 1.0);
+}
+
+#else
+
 #if @useGPUShader4
     #extension GL_EXT_gpu_shader4: require
 #endif
@@ -32,3 +45,5 @@ void main()
     if (alphaTestShadows && gl_FragData[0].a <= 0.5)
         discard;
 }
+
+#endif

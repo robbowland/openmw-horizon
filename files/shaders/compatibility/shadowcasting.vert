@@ -1,5 +1,24 @@
 #version 120
 
+#if @opaqueShadowCaster
+
+// local (horizon140): skinned as the other casters are (rigs skinned on the GPU set `skinned`)
+uniform bool skinned;
+
+#include "lib/core/skinning.glsl"
+
+void main(void)
+{
+    // Opaque casters need only clip-space position and user clip-plane distance.
+    vec4 vertex = gl_Vertex;
+    if (skinned)
+        vertex = skinMatrix() * gl_Vertex;
+    gl_Position = gl_ModelViewProjectionMatrix * vertex;
+    gl_ClipVertex = gl_ModelViewMatrix * vertex;
+}
+
+#else
+
 #include "lib/core/vertex.h.glsl"
 #include "lib/material/colormodes.glsl"
 
@@ -43,3 +62,5 @@ void main(void)
 
     alphaPassthrough *= actorFade * alpha;
 }
+
+#endif
