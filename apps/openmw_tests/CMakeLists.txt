@@ -20,6 +20,8 @@ file(GLOB UNITTEST_SRC_FILES
 
     mwlua/testobjectcache.cpp
 
+    mwrender/testpagingchunk.cpp
+
     mwscript/testscripts.cpp
 
     mwsound/testheadcache.cpp

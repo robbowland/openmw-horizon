@@ -2,6 +2,7 @@
 #define OPENMW_MWRENDER_OBJECTPAGING_H
 
 #include "detailclip.hpp"
+#include "pagingchunk.hpp"
 
 #include <components/esm3/refnum.hpp>
 #include <components/resource/resourcemanager.hpp>
@@ -24,8 +25,6 @@ namespace SceneUtil
 
 namespace MWRender
 {
-
-    typedef std::tuple<osg::Vec2f, float, bool> ChunkId; // Center, Size, ActiveGrid
 
     class ObjectPaging : public Resource::NodeResourceManager<ChunkId>, public Terrain::QuadTreeWorld::ChunkManager
     {
