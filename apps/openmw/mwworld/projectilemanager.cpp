@@ -587,6 +587,9 @@ namespace MWWorld
 
     void ProjectileManager::processHits()
     {
+        // Last frame's Lua Hit events have run by now (see mHitProjectileRefs).
+        mHitProjectileRefs.clear();
+
         for (auto& projectileState : mProjectiles)
         {
             if (projectileState.mToDelete)
@@ -624,7 +627,9 @@ namespace MWWorld
                 caster = target;
 
             // Try to get a Ptr to the bow that was used. It might no longer exist.
-            MWWorld::ManualRef projectileRef(*MWBase::Environment::get().getESMStore(), projectileState.mIdArrow);
+            auto& projectileRef = *mHitProjectileRefs.emplace_back(std::make_unique<MWWorld::ManualRef>(
+                *MWBase::Environment::get().getESMStore(), projectileState.mIdArrow));
+            MWBase::Environment::get().getWorldModel()->registerPtr(projectileRef.getPtr());
             MWWorld::Ptr bow = projectileRef.getPtr();
             if (!caster.isEmpty() && projectileState.mIdArrow != projectileState.mBowId)
             {
@@ -723,6 +728,8 @@ namespace MWWorld
 
     void ProjectileManager::clear()
     {
+        mHitProjectileRefs.clear();
+
         for (auto& mProjectile : mProjectiles)
             cleanupProjectile(mProjectile);
         mProjectiles.clear();

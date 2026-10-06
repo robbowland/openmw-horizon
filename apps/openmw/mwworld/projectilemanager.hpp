@@ -1,6 +1,7 @@
 #ifndef OPENMW_MWWORLD_PROJECTILEMANAGER_H
 #define OPENMW_MWWORLD_PROJECTILEMANAGER_H
 
+#include <memory>
 #include <string>
 
 #include <osg/PositionAttitudeTransform>
@@ -11,6 +12,7 @@
 
 #include "../mwbase/soundmanager.hpp"
 
+#include "manualref.hpp"
 #include "ptr.hpp"
 
 namespace MWPhysics
@@ -126,6 +128,13 @@ namespace MWWorld
 
         std::vector<MagicBoltState> mMagicBolts;
         std::vector<ProjectileState> mProjectiles;
+
+        // The weapon a thrown projectile hits with exists only as a ManualRef. Lua receives it in the
+        // queued Hit event (attack.weapon) and runs its handlers later in the frame, after processHits
+        // returns: kept alive until the next processHits, and registered, so a handle Lua keeps past
+        // that resolves to "not available" instead of freed memory. unique_ptr: the Ptr points into
+        // the ManualRef's storage, which must not move.
+        std::vector<std::unique_ptr<ManualRef>> mHitProjectileRefs;
 
         void cleanupProjectile(ProjectileState& state);
         void cleanupMagicBolt(MagicBoltState& state);
