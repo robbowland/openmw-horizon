@@ -1,5 +1,7 @@
 #include "stateupdater.hpp"
 
+#include <algorithm>
+
 #include <osg/Fog>
 #include <osg/PolygonMode>
 
@@ -99,7 +101,7 @@ namespace SceneUtil
     {
         stateset->getUniform("near")->set(mNear);
         stateset->getUniform("far")->set(mFar);
-        stateset->getUniform("skyBlendingStart")->set(mFar * mSkyBlendingStartCoef);
+        stateset->getUniform("skyBlendingStart")->set(std::min(mFar * mSkyBlendingStartCoef, mSkyBlendingLimit));
         stateset->getUniform("screenRes")->set(mScreenRes);
         stateset->getUniform("windSpeed")->set(mWindSpeed);
         stateset->getUniform("playerPos")->set(mPlayerPos);

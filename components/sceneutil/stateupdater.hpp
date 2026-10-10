@@ -8,6 +8,8 @@
 
 #include <components/sceneutil/statesetupdater.hpp>
 
+#include <limits>
+
 namespace osg
 {
     class StateSet;
@@ -65,6 +67,9 @@ namespace SceneUtil
 
         void setFar(float far);
 
+        /// Sky blending starts no later than this distance (default: unlimited, i.e. the start coefficient alone).
+        void setSkyBlendingLimit(float limit) { mSkyBlendingLimit = limit; }
+
         void setScreenRes(float width, float height);
 
         void setWindSpeed(float windSpeed);
@@ -76,6 +81,7 @@ namespace SceneUtil
         float mFar = 0.f;
         float mWindSpeed = 0.f;
         float mSkyBlendingStartCoef = 0.f;
+        float mSkyBlendingLimit = std::numeric_limits<float>::max();
         osg::Vec3f mPlayerPos;
         osg::Vec2f mScreenRes;
     };

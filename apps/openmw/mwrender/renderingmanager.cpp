@@ -826,6 +826,11 @@ namespace MWRender
         mStateUpdater->setFogColor(fogColor);
         mStateUpdater->setFogStart(fogStart);
         mStateUpdater->setFogEnd(fogEnd);
+        // With a horizon beyond the fog, fully fogged terrain would otherwise show as flat fog-coloured shapes
+        // against the sky until the usual sky blending band near the far clip; blend it from the fog end instead.
+        if (mDetailClip)
+            mSharedUniformStateUpdater->setSkyBlendingLimit(
+                mSky->isEnabled() ? fogEnd : std::numeric_limits<float>::max());
         mStateUpdater->setUnderwaterFogStart(fogUnderwaterStart);
         mStateUpdater->setUnderwaterFogEnd(fogUnderwaterEnd);
         mStateUpdater->setUnderwaterFogColor(fogUnderwaterColor);
