@@ -1334,16 +1334,18 @@ namespace MWRender
         // Since our fog is not radial yet, we should take FOV in account, otherwise terrain near viewing distance may
         // disappear. Limit FOV here just for sure, otherwise viewing distance can be too high.
         float distanceMult = std::cos(osg::DegreesToRadians(std::min(fov, 140.f)) / 2.f);
+        float terrainDistanceMult = distanceMult;
         if (mDetailClip)
         {
             // With a horizon the far edge is visible across the whole screen width, so compensate for the
             // horizontal half-angle as well: at 16:10 and 80 degrees the vertical one alone ends terrain at
-            // the screen's sides at about 0.78 of the far clip.
+            // the screen's sides at about 0.78 of the far clip. Objects keep the existing range.
             const double halfHeight = std::tan(osg::DegreesToRadians(std::min(fov, 140.f)) / 2.0);
             const float horizontalHalfAngle = static_cast<float>(std::atan(halfHeight * aspect));
-            distanceMult = std::min(distanceMult, std::cos(std::min(horizontalHalfAngle, osg::DegreesToRadians(70.f))));
+            terrainDistanceMult
+                = std::min(distanceMult, std::cos(std::min(horizontalHalfAngle, osg::DegreesToRadians(70.f))));
         }
-        mTerrain->setViewDistance(farClip * (distanceMult ? 1.f / distanceMult : 1.f));
+        mTerrain->setViewDistance(farClip * (terrainDistanceMult ? 1.f / terrainDistanceMult : 1.f));
         updateDetailClip(distanceMult ? 1.f / distanceMult : 1.f);
 
         if (mPostProcessor)
