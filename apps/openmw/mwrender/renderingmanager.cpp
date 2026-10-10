@@ -332,6 +332,7 @@ namespace MWRender
         mTerrain = chunkMgr.mTerrain.get();
         mGroundcover = chunkMgr.mGroundcover.get();
         mObjectPaging = chunkMgr.mObjectPaging.get();
+        mLandmarkPaging = chunkMgr.mLandmarkPaging.get();
 
         if (Settings::camera().mOcclusionCulling)
         {
@@ -697,8 +698,11 @@ namespace MWRender
                 mTerrain = newChunks.mTerrain.get();
                 mGroundcover = newChunks.mGroundcover.get();
                 mObjectPaging = newChunks.mObjectPaging.get();
+                mLandmarkPaging = newChunks.mLandmarkPaging.get();
                 if (mDetailClip && mObjectPaging)
-                    mObjectPaging->setDetailClip(mDetailClip, mObjectPagingMaxLod);
+                    mObjectPaging->setDetailClip(mDetailClip, 0, mObjectPagingMaxLod);
+                if (mLandmarkPaging)
+                    mLandmarkPaging->setDetailClip(mDetailClip, mLandmarkMinLod, ~0u);
             }
         }
         mTerrain->enable(enable);
@@ -1190,6 +1194,8 @@ namespace MWRender
         notifyWorldSpaceChanged();
         if (mObjectPaging)
             mObjectPaging->clear();
+        if (mLandmarkPaging)
+            mLandmarkPaging->clear();
     }
 
     MWRender::Animation* RenderingManager::getAnimation(const MWWorld::Ptr& ptr)
@@ -1328,6 +1334,15 @@ namespace MWRender
         // Since our fog is not radial yet, we should take FOV in account, otherwise terrain near viewing distance may
         // disappear. Limit FOV here just for sure, otherwise viewing distance can be too high.
         float distanceMult = std::cos(osg::DegreesToRadians(std::min(fov, 140.f)) / 2.f);
+        if (mDetailClip)
+        {
+            // With a horizon the far edge is visible across the whole screen width, so compensate for the
+            // horizontal half-angle as well: at 16:10 and 80 degrees the vertical one alone ends terrain at
+            // the screen's sides at about 0.78 of the far clip.
+            const double halfHeight = std::tan(osg::DegreesToRadians(std::min(fov, 140.f)) / 2.0);
+            const float horizontalHalfAngle = static_cast<float>(std::atan(halfHeight * aspect));
+            distanceMult = std::min(distanceMult, std::cos(std::min(horizontalHalfAngle, osg::DegreesToRadians(70.f))));
+        }
         mTerrain->setViewDistance(farClip * (distanceMult ? 1.f / distanceMult : 1.f));
         updateDetailClip(distanceMult ? 1.f / distanceMult : 1.f);
 
@@ -1397,9 +1412,18 @@ namespace MWRender
                 newChunkMgr.mObjectPaging
                     = std::make_unique<ObjectPaging>(mResourceSystem->getSceneManager(), worldspace);
                 if (mDetailClip)
-                    newChunkMgr.mObjectPaging->setDetailClip(mDetailClip, mObjectPagingMaxLod);
+                    newChunkMgr.mObjectPaging->setDetailClip(mDetailClip, 0, mObjectPagingMaxLod);
                 quadTreeWorld->addChunkManager(newChunkMgr.mObjectPaging.get());
                 mResourceSystem->addResourceManager(newChunkMgr.mObjectPaging.get());
+                if (mDetailClip && Settings::camera().mHorizonObjectMinSize > 0.f)
+                {
+                    newChunkMgr.mLandmarkPaging
+                        = std::make_unique<ObjectPaging>(mResourceSystem->getSceneManager(), worldspace);
+                    newChunkMgr.mLandmarkPaging->setLandmark(Settings::camera().mHorizonObjectMinSize);
+                    newChunkMgr.mLandmarkPaging->setDetailClip(mDetailClip, mLandmarkMinLod, ~0u);
+                    quadTreeWorld->addChunkManager(newChunkMgr.mLandmarkPaging.get());
+                    mResourceSystem->addResourceManager(newChunkMgr.mLandmarkPaging.get());
+                }
             }
             if (groundcover)
             {
@@ -1613,10 +1637,30 @@ namespace MWRender
         if (split && mObjectPagingMaxLod != ~0u && maxLod < mObjectPagingMaxLod
             && lodLevel(buildDistance * 1.5f) >= mObjectPagingMaxLod)
             maxLod = mObjectPagingMaxLod;
-        if (maxLod == mObjectPagingMaxLod)
+
+        // The landmark layer needs every chunk that can reach beyond the detail distance. A quad tree node is about
+        // as wide as its distance, so a node straddling the detail distance starts no nearer than half of it; one
+        // level of margin covers the LOD transition. Lowering it cannot wait; raising it only saves memory.
+        unsigned int minLod = mLandmarkMinLod;
+        if (mLandmarkPaging)
+        {
+            const auto needed = [&](float distance) {
+                const unsigned int level = lodLevel(distance * 0.5f);
+                return level > 0 ? level - 1 : 0u;
+            };
+            if (!split)
+                minLod = ~0u; // nothing lies beyond the detail distance
+            else if (needed(mViewDistance) < mLandmarkMinLod || needed(mViewDistance / 1.5f) > mLandmarkMinLod)
+                minLod = needed(mViewDistance);
+        }
+
+        if (maxLod == mObjectPagingMaxLod && minLod == mLandmarkMinLod)
             return;
         mObjectPagingMaxLod = maxLod;
-        mObjectPaging->setDetailClip(mDetailClip, maxLod);
+        mLandmarkMinLod = minLod;
+        mObjectPaging->setDetailClip(mDetailClip, 0, maxLod);
+        if (mLandmarkPaging)
+            mLandmarkPaging->setDetailClip(mDetailClip, minLod, ~0u);
         mTerrain->rebuildViews();
     }
 
@@ -1796,8 +1840,14 @@ namespace MWRender
     {
         if (!ptr.isInCell() || !ptr.getCell()->isExterior() || !mObjectPaging)
             return false;
-        if (mObjectPaging->enableObject(type, ptr.getCellRef().getRefNum(), ptr.getCellRef().getPosition().asVec3(),
-                osg::Vec2i(ptr.getCell()->getCell()->getGridX(), ptr.getCell()->getCell()->getGridY()), enabled))
+        const osg::Vec2i cell(ptr.getCell()->getCell()->getGridX(), ptr.getCell()->getCell()->getGridY());
+        bool rebuild = mObjectPaging->enableObject(
+            type, ptr.getCellRef().getRefNum(), ptr.getCellRef().getPosition().asVec3(), cell, enabled);
+        if (mLandmarkPaging
+            && mLandmarkPaging->enableObject(
+                type, ptr.getCellRef().getRefNum(), ptr.getCellRef().getPosition().asVec3(), cell, enabled))
+            rebuild = true;
+        if (rebuild)
         {
             mTerrain->rebuildViews();
             return true;
@@ -1817,7 +1867,10 @@ namespace MWRender
     }
     bool RenderingManager::pagingUnlockCache()
     {
-        if (mObjectPaging && mObjectPaging->unlockCache())
+        bool rebuild = mObjectPaging && mObjectPaging->unlockCache();
+        if (mLandmarkPaging && mLandmarkPaging->unlockCache())
+            rebuild = true;
+        if (rebuild)
         {
             mTerrain->rebuildViews();
             return true;

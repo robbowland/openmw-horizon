@@ -126,7 +126,11 @@ namespace MWRender
     {
         if (activeGrid && !mActiveGrid)
             return nullptr;
-        if (!activeGrid && nodeLod > mDetailMaxLod.load(std::memory_order_relaxed))
+        if (activeGrid && mLandmark)
+            return nullptr;
+        if (!activeGrid
+            && (nodeLod > mDetailMaxLod.load(std::memory_order_relaxed)
+                || nodeLod < mDetailMinLod.load(std::memory_order_relaxed)))
             return nullptr;
 
         const ChunkId id = std::make_tuple(center, size, activeGrid);
@@ -685,6 +689,7 @@ namespace MWRender
         // Since ObjectPaging does not handle VisController, we can just ignore both types of nodes.
         constexpr auto copyMask = ~Mask_UpdateVisitor;
 
+        const DetailClip::Side detailSide = mLandmark ? DetailClip::Side::Far : DetailClip::Side::Near;
         const int cellSize = getCellSize(mWorldspace);
         const float smallestDistanceToChunk = (size > 1 / 8.f) ? (size * cellSize) : 0.f;
         const float higherDistanceToChunk
@@ -804,7 +809,8 @@ namespace MWRender
         osgUtil::StateToCompile stateToCompile(0, nullptr);
         CopyOp copyop(activeGrid, copyMask);
 
-        const bool buildOccluders = Settings::camera().mOcclusionCulling && Settings::camera().mOcclusionCullingStatics;
+        const bool buildOccluders
+            = !mLandmark && Settings::camera().mOcclusionCulling && Settings::camera().mOcclusionCullingStatics;
         osg::ref_ptr<PagedOccluderData> pagedOccluderData;
         float occluderMinRadius = 0;
         int occluderMeshRes = 6;
@@ -927,6 +933,9 @@ namespace MWRender
                     }
                 }
 
+                // Merged instances are flattened, so their merged drawables are culled instead (below).
+                if (mDetailClip && !merge)
+                    trans->addCullCallback(mDetailClip->createObjectCullCallback(detailSide));
                 osg::Group* const attachTo = merge ? mergeGroup : group;
                 attachTo->addChild(trans);
                 ++numinstances;
@@ -964,6 +973,28 @@ namespace MWRender
 
             optimizer.optimize(mergeGroup, options);
 
+            if (mDetailClip)
+            {
+                // Merged drawables are new objects of this chunk, so they can carry their own cull callbacks.
+                struct AddCullCallbacks : osg::NodeVisitor
+                {
+                    AddCullCallbacks(DetailClip& clip, DetailClip::Side side)
+                        : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+                        , mClip(clip)
+                        , mSide(side)
+                    {
+                    }
+                    void apply(osg::Drawable& drawable) override
+                    {
+                        if (!drawable.getCullCallback())
+                            drawable.setCullCallback(mClip.createDrawableCullCallback(mSide));
+                    }
+                    DetailClip& mClip;
+                    DetailClip::Side mSide;
+                } visitor(*mDetailClip, detailSide);
+                mergeGroup->accept(visitor);
+            }
+
             group->addChild(mergeGroup);
 
             if (mDebugBatches)
@@ -998,7 +1029,8 @@ namespace MWRender
             group->addCullCallback(new SceneUtil::LightListCallback);
         }
         if (mDetailClip)
-            group->addCullCallback(mDetailClip->createCullCallback(true));
+            group->addCullCallback(
+                mDetailClip->createCullCallback(true, mLandmark ? DetailClip::Side::Far : DetailClip::Side::Near));
         for (const auto& ref : templateRefs)
             SceneUtil::addTemplateRef(*group, ref.get());
         if (pagedOccluderData && !pagedOccluderData->mOccluderMeshes.empty())
@@ -1019,11 +1051,18 @@ namespace MWRender
         return Mask_Static;
     }
 
-    void ObjectPaging::setDetailClip(DetailClip* clip, unsigned int maxLod)
+    void ObjectPaging::setDetailClip(DetailClip* clip, unsigned int minLod, unsigned int maxLod)
     {
         if (mDetailClip != clip)
             mDetailClip = clip;
+        mDetailMinLod.store(minLod, std::memory_order_relaxed);
         mDetailMaxLod.store(maxLod, std::memory_order_relaxed);
+    }
+
+    void ObjectPaging::setLandmark(float minSize)
+    {
+        mLandmark = true;
+        mMinSize = minSize;
     }
 
     namespace

@@ -65,6 +65,8 @@ namespace MWRender
             cellnode = found->second;
 
         osg::ref_ptr<SceneUtil::PositionAttitudeTransform> insert(new SceneUtil::PositionAttitudeTransform);
+        if (mDetailClip)
+            insert->addCullCallback(mDetailClip->createObjectCullCallback());
         cellnode->addChild(insert);
 
         insert->getOrCreateUserDataContainer()->addUserObject(new PtrHolder(ptr));

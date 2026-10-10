@@ -59,14 +59,21 @@ namespace MWRender
 
         void setOcclusionCuller(SceneUtil::OcclusionCuller* culler, unsigned int maxTriangles);
 
-        /// Clip chunks at the detail distance and build none whose quad tree LOD level exceeds maxLod.
-        void setDetailClip(DetailClip* clip, unsigned int maxLod);
+        /// Clip chunks at the detail distance and build none whose quad tree LOD level is outside [minLod, maxLod].
+        void setDetailClip(DetailClip* clip, unsigned int minLod, unsigned int maxLod);
+
+        /// Make this the landmark layer: only objects of at least this angular size, rendered beyond the detail
+        /// distance (see DetailClip::Side::Far). Must be called before any chunk is built.
+        void setLandmark(float minSize);
+        bool isLandmark() const { return mLandmark; }
 
     private:
         Resource::SceneManager* mSceneManager;
         osg::ref_ptr<SceneUtil::OcclusionCuller> mOcclusionCuller;
         osg::ref_ptr<DetailClip> mDetailClip;
+        std::atomic<unsigned int> mDetailMinLod{ 0 };
         std::atomic<unsigned int> mDetailMaxLod{ ~0u };
+        bool mLandmark = false;
         unsigned int mMaxTriangles = 30000;
         bool mActiveGrid;
         bool mDebugBatches;

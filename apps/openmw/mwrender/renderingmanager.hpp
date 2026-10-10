@@ -303,6 +303,7 @@ namespace MWRender
         {
             std::unique_ptr<Terrain::World> mTerrain;
             std::unique_ptr<ObjectPaging> mObjectPaging;
+            std::unique_ptr<ObjectPaging> mLandmarkPaging;
             std::unique_ptr<Groundcover> mGroundcover;
         };
 
@@ -342,6 +343,7 @@ namespace MWRender
         Terrain::World* mTerrain;
         std::unique_ptr<TerrainStorage> mTerrainStorage;
         ObjectPaging* mObjectPaging;
+        ObjectPaging* mLandmarkPaging = nullptr;
         Groundcover* mGroundcover;
         std::unique_ptr<SkyManager> mSky;
         std::unique_ptr<FogManager> mFog;
@@ -369,6 +371,7 @@ namespace MWRender
         float mHorizonDistance = 0.f;
         osg::ref_ptr<DetailClip> mDetailClip;
         unsigned int mObjectPagingMaxLod = ~0u;
+        unsigned int mLandmarkMinLod = 0;
         bool mFieldOfViewOverridden;
         float mFieldOfViewOverride;
         float mFieldOfView;
