@@ -371,7 +371,6 @@ namespace MWRender
         float mHorizonDistance = 0.f;
         osg::ref_ptr<DetailClip> mDetailClip;
         unsigned int mObjectPagingMaxLod = ~0u;
-        unsigned int mLandmarkMinLod = 0;
         bool mFieldOfViewOverridden;
         float mFieldOfViewOverride;
         float mFieldOfView;

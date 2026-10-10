@@ -689,7 +689,8 @@ namespace MWRender
         // Since ObjectPaging does not handle VisController, we can just ignore both types of nodes.
         constexpr auto copyMask = ~Mask_UpdateVisitor;
 
-        const DetailClip::Side detailSide = mLandmark ? DetailClip::Side::Far : DetailClip::Side::Near;
+        // Landmarks are drawn to the far clip; only the detail layer ends at the detail distance.
+        DetailClip* const detailClip = mLandmark ? nullptr : mDetailClip.get();
         const int cellSize = getCellSize(mWorldspace);
         const float smallestDistanceToChunk = (size > 1 / 8.f) ? (size * cellSize) : 0.f;
         const float higherDistanceToChunk
@@ -785,6 +786,9 @@ namespace MWRender
                 mSizeCache[refNum] = radius2;
                 continue;
             }
+            // With a landmark layer, large objects outside the active grid belong to it alone.
+            if (!activeGrid && mLandmarkRadius > 0.f && (radius2 >= mLandmarkRadius * mLandmarkRadius) != mLandmark)
+                continue;
 
             const auto emplaced = nodes.emplace(std::move(cnode), InstanceList());
             if (emplaced.second)
@@ -809,8 +813,7 @@ namespace MWRender
         osgUtil::StateToCompile stateToCompile(0, nullptr);
         CopyOp copyop(activeGrid, copyMask);
 
-        const bool buildOccluders
-            = !mLandmark && Settings::camera().mOcclusionCulling && Settings::camera().mOcclusionCullingStatics;
+        const bool buildOccluders = Settings::camera().mOcclusionCulling && Settings::camera().mOcclusionCullingStatics;
         osg::ref_ptr<PagedOccluderData> pagedOccluderData;
         float occluderMinRadius = 0;
         int occluderMeshRes = 6;
@@ -934,8 +937,8 @@ namespace MWRender
                 }
 
                 // Merged instances are flattened, so their merged drawables are culled instead (below).
-                if (mDetailClip && !merge)
-                    trans->addCullCallback(mDetailClip->createObjectCullCallback(detailSide));
+                if (detailClip && !merge)
+                    trans->addCullCallback(detailClip->createObjectCullCallback());
                 osg::Group* const attachTo = merge ? mergeGroup : group;
                 attachTo->addChild(trans);
                 ++numinstances;
@@ -973,25 +976,23 @@ namespace MWRender
 
             optimizer.optimize(mergeGroup, options);
 
-            if (mDetailClip)
+            if (detailClip)
             {
                 // Merged drawables are new objects of this chunk, so they can carry their own cull callbacks.
                 struct AddCullCallbacks : osg::NodeVisitor
                 {
-                    AddCullCallbacks(DetailClip& clip, DetailClip::Side side)
+                    explicit AddCullCallbacks(DetailClip& clip)
                         : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
                         , mClip(clip)
-                        , mSide(side)
                     {
                     }
                     void apply(osg::Drawable& drawable) override
                     {
                         if (!drawable.getCullCallback())
-                            drawable.setCullCallback(mClip.createDrawableCullCallback(mSide));
+                            drawable.setCullCallback(mClip.createDrawableCullCallback());
                     }
                     DetailClip& mClip;
-                    DetailClip::Side mSide;
-                } visitor(*mDetailClip, detailSide);
+                } visitor(*detailClip);
                 mergeGroup->accept(visitor);
             }
 
@@ -1028,9 +1029,8 @@ namespace MWRender
             udc->addUserObject(refnumSet);
             group->addCullCallback(new SceneUtil::LightListCallback);
         }
-        if (mDetailClip)
-            group->addCullCallback(
-                mDetailClip->createCullCallback(true, mLandmark ? DetailClip::Side::Far : DetailClip::Side::Near));
+        if (detailClip)
+            group->addCullCallback(detailClip->createCullCallback(true));
         for (const auto& ref : templateRefs)
             SceneUtil::addTemplateRef(*group, ref.get());
         if (pagedOccluderData && !pagedOccluderData->mOccluderMeshes.empty())
@@ -1059,10 +1059,12 @@ namespace MWRender
         mDetailMaxLod.store(maxLod, std::memory_order_relaxed);
     }
 
-    void ObjectPaging::setLandmark(float minSize)
+    void ObjectPaging::setLandmark(float minSize, float radius)
     {
         mLandmark = true;
-        mMinSize = minSize;
+        mLandmarkRadius = radius;
+        if (minSize > 0.f)
+            mMinSize = minSize;
     }
 
     namespace

@@ -701,8 +701,6 @@ namespace MWRender
                 mLandmarkPaging = newChunks.mLandmarkPaging.get();
                 if (mDetailClip && mObjectPaging)
                     mObjectPaging->setDetailClip(mDetailClip, 0, mObjectPagingMaxLod);
-                if (mLandmarkPaging)
-                    mLandmarkPaging->setDetailClip(mDetailClip, mLandmarkMinLod, ~0u);
             }
         }
         mTerrain->enable(enable);
@@ -1417,12 +1415,15 @@ namespace MWRender
                     newChunkMgr.mObjectPaging->setDetailClip(mDetailClip, 0, mObjectPagingMaxLod);
                 quadTreeWorld->addChunkManager(newChunkMgr.mObjectPaging.get());
                 mResourceSystem->addResourceManager(newChunkMgr.mObjectPaging.get());
-                if (mDetailClip && Settings::camera().mHorizonObjectMinSize > 0.f)
+                // Landmarks: large objects leave the detail layer and are drawn to the horizon by their own
+                // paging layer, so they neither end at the detail distance nor are drawn twice.
+                const float landmarkRadius = Settings::camera().mHorizonLandmarkRadius;
+                if (mDetailClip && landmarkRadius > 0.f)
                 {
+                    newChunkMgr.mObjectPaging->setLandmarkRadius(landmarkRadius);
                     newChunkMgr.mLandmarkPaging
                         = std::make_unique<ObjectPaging>(mResourceSystem->getSceneManager(), worldspace);
-                    newChunkMgr.mLandmarkPaging->setLandmark(Settings::camera().mHorizonObjectMinSize);
-                    newChunkMgr.mLandmarkPaging->setDetailClip(mDetailClip, mLandmarkMinLod, ~0u);
+                    newChunkMgr.mLandmarkPaging->setLandmark(Settings::camera().mHorizonObjectMinSize, landmarkRadius);
                     quadTreeWorld->addChunkManager(newChunkMgr.mLandmarkPaging.get());
                     mResourceSystem->addResourceManager(newChunkMgr.mLandmarkPaging.get());
                 }
@@ -1639,30 +1640,10 @@ namespace MWRender
         if (split && mObjectPagingMaxLod != ~0u && maxLod < mObjectPagingMaxLod
             && lodLevel(buildDistance * 1.5f) >= mObjectPagingMaxLod)
             maxLod = mObjectPagingMaxLod;
-
-        // The landmark layer needs every chunk that can reach beyond the detail distance. A quad tree node is about
-        // as wide as its distance, so a node straddling the detail distance starts no nearer than half of it; one
-        // level of margin covers the LOD transition. Lowering it cannot wait; raising it only saves memory.
-        unsigned int minLod = mLandmarkMinLod;
-        if (mLandmarkPaging)
-        {
-            const auto needed = [&](float distance) {
-                const unsigned int level = lodLevel(distance * 0.5f);
-                return level > 0 ? level - 1 : 0u;
-            };
-            if (!split)
-                minLod = ~0u; // nothing lies beyond the detail distance
-            else if (needed(mViewDistance) < mLandmarkMinLod || needed(mViewDistance / 1.5f) > mLandmarkMinLod)
-                minLod = needed(mViewDistance);
-        }
-
-        if (maxLod == mObjectPagingMaxLod && minLod == mLandmarkMinLod)
+        if (maxLod == mObjectPagingMaxLod)
             return;
         mObjectPagingMaxLod = maxLod;
-        mLandmarkMinLod = minLod;
         mObjectPaging->setDetailClip(mDetailClip, 0, maxLod);
-        if (mLandmarkPaging)
-            mLandmarkPaging->setDetailClip(mDetailClip, minLod, ~0u);
         mTerrain->rebuildViews();
     }
 
