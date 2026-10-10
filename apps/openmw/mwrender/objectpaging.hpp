@@ -1,12 +1,15 @@
 #ifndef OPENMW_MWRENDER_OBJECTPAGING_H
 #define OPENMW_MWRENDER_OBJECTPAGING_H
 
+#include "detailclip.hpp"
+
 #include <components/esm3/refnum.hpp>
 #include <components/resource/resourcemanager.hpp>
 #include <components/terrain/quadtreeworld.hpp>
 
 #include <osg/ref_ptr>
 
+#include <atomic>
 #include <mutex>
 
 namespace Resource
@@ -56,9 +59,14 @@ namespace MWRender
 
         void setOcclusionCuller(SceneUtil::OcclusionCuller* culler, unsigned int maxTriangles);
 
+        /// Clip chunks at the detail distance and build none whose quad tree LOD level exceeds maxLod.
+        void setDetailClip(DetailClip* clip, unsigned int maxLod);
+
     private:
         Resource::SceneManager* mSceneManager;
         osg::ref_ptr<SceneUtil::OcclusionCuller> mOcclusionCuller;
+        osg::ref_ptr<DetailClip> mDetailClip;
+        std::atomic<unsigned int> mDetailMaxLod{ ~0u };
         unsigned int mMaxTriangles = 30000;
         bool mActiveGrid;
         bool mDebugBatches;

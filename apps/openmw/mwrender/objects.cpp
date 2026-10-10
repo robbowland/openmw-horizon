@@ -18,6 +18,7 @@
 #include "esm4npcanimation.hpp"
 #include "npcanimation.hpp"
 #include "occlusionculling.hpp"
+#include "detailclip.hpp"
 #include "vismask.hpp"
 
 namespace MWRender
@@ -55,6 +56,8 @@ namespace MWRender
                 cellnode->addCullCallback(new CellOcclusionCallback(mOcclusionCuller, mOccluderMinRadius,
                     mOccluderMaxRadius, mOccluderShrinkFactor, mOccluderMeshResolution, mOccluderMaxMeshResolution,
                     mOccluderInsideThreshold, mOccluderMaxDistance, mEnableStaticOccluders, mMaxTriangles));
+            if (mDetailClip)
+                cellnode->addCullCallback(mDetailClip->createCullCallback(true));
             mRootNode->addChild(cellnode);
             mCellSceneNodes[ptr.getCell()] = cellnode;
         }
@@ -222,6 +225,8 @@ namespace MWRender
                 cellnode->addCullCallback(new CellOcclusionCallback(mOcclusionCuller, mOccluderMinRadius,
                     mOccluderMaxRadius, mOccluderShrinkFactor, mOccluderMeshResolution, mOccluderMaxMeshResolution,
                     mOccluderInsideThreshold, mOccluderMaxDistance, mEnableStaticOccluders, mMaxTriangles));
+            if (mDetailClip)
+                cellnode->addCullCallback(mDetailClip->createCullCallback(true));
             mRootNode->addChild(cellnode);
             mCellSceneNodes[newCell] = cellnode;
         }

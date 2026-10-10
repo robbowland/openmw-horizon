@@ -1,6 +1,8 @@
 #ifndef GAME_RENDER_OBJECTS_H
 #define GAME_RENDER_OBJECTS_H
 
+#include "detailclip.hpp"
+
 #include <map>
 #include <string>
 
@@ -95,8 +97,12 @@ namespace MWRender
             float occluderInsideThreshold, float occluderMaxDistance, bool enableStaticOccluders,
             unsigned int maxTriangles);
 
+        /// Clip and cull cell objects at the detail distance (see DetailClip).
+        void setDetailClip(DetailClip* clip) { mDetailClip = clip; }
+
     private:
         SceneUtil::OcclusionCuller* mOcclusionCuller = nullptr;
+        osg::ref_ptr<DetailClip> mDetailClip;
         float mOccluderMinRadius = 300.0f;
         float mOccluderMaxRadius = 5000.0f;
         float mOccluderShrinkFactor = 0.5f;

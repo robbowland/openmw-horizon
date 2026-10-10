@@ -53,6 +53,7 @@
 #include "apps/openmw/mwclass/esm4base.hpp"
 #include "apps/openmw/mwworld/esmstore.hpp"
 
+#include "detailclip.hpp"
 #include "vismask.hpp"
 
 namespace MWRender
@@ -120,10 +121,12 @@ namespace MWRender
         }
     }
 
-    osg::ref_ptr<osg::Node> ObjectPaging::getChunk(float size, const osg::Vec2f& center, unsigned char /*lod*/,
+    osg::ref_ptr<osg::Node> ObjectPaging::getChunk(float size, const osg::Vec2f& center, unsigned char nodeLod,
         unsigned int lodFlags, bool activeGrid, const osg::Vec3f& viewPoint, bool compile)
     {
         if (activeGrid && !mActiveGrid)
+            return nullptr;
+        if (!activeGrid && nodeLod > mDetailMaxLod.load(std::memory_order_relaxed))
             return nullptr;
 
         const ChunkId id = std::make_tuple(center, size, activeGrid);
@@ -994,6 +997,8 @@ namespace MWRender
             udc->addUserObject(refnumSet);
             group->addCullCallback(new SceneUtil::LightListCallback);
         }
+        if (mDetailClip)
+            group->addCullCallback(mDetailClip->createCullCallback(true));
         for (const auto& ref : templateRefs)
             SceneUtil::addTemplateRef(*group, ref.get());
         if (pagedOccluderData && !pagedOccluderData->mOccluderMeshes.empty())
@@ -1012,6 +1017,13 @@ namespace MWRender
     unsigned int ObjectPaging::getNodeMask()
     {
         return Mask_Static;
+    }
+
+    void ObjectPaging::setDetailClip(DetailClip* clip, unsigned int maxLod)
+    {
+        if (mDetailClip != clip)
+            mDetailClip = clip;
+        mDetailMaxLod.store(maxLod, std::memory_order_relaxed);
     }
 
     namespace

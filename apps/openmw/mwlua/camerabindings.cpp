@@ -99,6 +99,7 @@ namespace MWLua
         api["getViewDistance"] = [renderingManager]() { return renderingManager->getViewDistance(); };
         api["setViewDistance"]
             = [renderingManager](const FiniteFloat d) { renderingManager->setViewDistance(d, true); };
+        api["getHorizonDistance"] = [renderingManager]() { return renderingManager->getFarClipDistance(); };
 
         api["getViewTransform"] = [camera]() { return LuaUtil::TransformM{ camera->getViewMatrix() }; };
 

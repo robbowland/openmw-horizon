@@ -75,6 +75,8 @@ namespace Fx
             mData.get<Far>() = far;
         }
 
+        void setDetailFar(float detailFar) { mData.get<DetailFar>() = detailFar; }
+
         void setIsUnderwater(bool underwater) { mData.get<IsUnderwater>() = underwater; }
 
         void setIsInterior(bool interior) { mData.get<IsInterior>() = interior; }
@@ -211,6 +213,11 @@ namespace Fx
             static constexpr std::string_view sName = "far";
         };
 
+        struct DetailFar : Std140::Float
+        {
+            static constexpr std::string_view sName = "detailFar";
+        };
+
         struct Fov : Std140::Float
         {
             static constexpr std::string_view sName = "fov";
@@ -283,7 +290,7 @@ namespace Fx
 
         using UniformData = Std140::UBO<ProjectionMatrix, InvProjectionMatrix, ViewMatrix, PrevViewMatrix,
             InvViewMatrix, EyePos, EyeVec, FogColor, AmbientColor, SkyColor, SunColor, SunPos, SunVec, Resolution,
-            RcpResolution, FogNear, FogFar, Near, Far, Fov, GameHour, SunVis, WaterHeight, IsWaterEnabled,
+            RcpResolution, FogNear, FogFar, Near, Far, DetailFar, Fov, GameHour, SunVis, WaterHeight, IsWaterEnabled,
             SimulationTime, DeltaSimulationTime, FrameNumber, WindSpeed, WeatherTransition, WeatherID, NextWeatherID,
             IsUnderwater, IsInterior>;
 

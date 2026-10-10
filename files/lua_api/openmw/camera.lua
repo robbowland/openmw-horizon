@@ -216,6 +216,8 @@
 -- @return #number
 
 --- Return the current view distance.
+-- With a `horizon distance` setting this is where objects, actors and groundcover end;
+-- terrain and water continue to @{#camera.getHorizonDistance}.
 -- @function [parent=#camera] getViewDistance
 -- @return #number
 
@@ -223,6 +225,11 @@
 --- Takes effect on the next frame.
 -- @function [parent=#camera] setViewDistance
 -- @param #number distance View distance in game units
+
+--- Return the camera's far clip distance: the larger of the view distance and the `horizon distance`
+-- setting, or the view distance when no horizon distance is set.
+-- @function [parent=#camera] getHorizonDistance
+-- @return #number
 
 --- Get the world to local transform for the camera.
 -- @function [parent=#camera] getViewTransform

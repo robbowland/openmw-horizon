@@ -70,6 +70,7 @@
 
 #include "actorspaths.hpp"
 #include "camera.hpp"
+#include "detailclip.hpp"
 #include "effectmanager.hpp"
 #include "fogmanager.hpp"
 #include "groundcover.hpp"
@@ -292,6 +293,17 @@ namespace MWRender
         mPathgrid = std::make_unique<Pathgrid>(mRootNode);
 
         mObjects = std::make_unique<Objects>(mResourceSystem, sceneRoot, unrefQueue);
+
+        // A horizon distance lets terrain and water reach beyond the (possibly script-controlled) view distance,
+        // which then only limits objects. It needs distant terrain; otherwise nothing could use the extra range.
+        if (Settings::terrain().mDistantTerrain && Settings::camera().mHorizonDistance > 0.f)
+        {
+            mHorizonDistance = Settings::camera().mHorizonDistance;
+            mDetailClip = new DetailClip;
+            sceneRoot->addChild(mDetailClip->getNode());
+            mObjects->setDetailClip(mDetailClip);
+            Log(Debug::Info) << "Horizon distance " << mHorizonDistance << ": view distance limits objects only";
+        }
 
         if (getenv("OPENMW_DONT_PRECOMPILE") == nullptr)
         {
@@ -685,6 +697,8 @@ namespace MWRender
                 mTerrain = newChunks.mTerrain.get();
                 mGroundcover = newChunks.mGroundcover.get();
                 mObjectPaging = newChunks.mObjectPaging.get();
+                if (mDetailClip && mObjectPaging)
+                    mObjectPaging->setDetailClip(mDetailClip, mObjectPagingMaxLod);
             }
         }
         mTerrain->enable(enable);
@@ -753,13 +767,13 @@ namespace MWRender
 
     void RenderingManager::configureFog(const MWWorld::Cell& cell)
     {
-        mFog->configure(mViewDistance, cell);
+        mFog->configure(getFarClipDistance(), cell);
     }
 
     void RenderingManager::configureFog(
         float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& color)
     {
-        mFog->configure(mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color);
+        mFog->configure(getFarClipDistance(), fogDepth, underwaterFog, dlFactor, dlOffset, color);
     }
 
     SkyManager* RenderingManager::getSkyManager()
@@ -822,7 +836,8 @@ namespace MWRender
         const auto& stateUpdater = mPostProcessor->getStateUpdater();
 
         stateUpdater->setFogRange(fogStart, fogEnd);
-        stateUpdater->setNearFar(mNearClip, mViewDistance);
+        stateUpdater->setNearFar(mNearClip, getFarClipDistance());
+        stateUpdater->setDetailFar(mViewDistance);
         stateUpdater->setIsUnderwater(isUnderwater);
         stateUpdater->setFogColor(fogColor);
         stateUpdater->setGameHour(world->getTimeStamp().getHour());
@@ -1267,10 +1282,12 @@ namespace MWRender
         const double aspect = (height == 0) ? 1.0 : static_cast<double>(width) / height;
         const float fov = mFieldOfViewOverridden ? mFieldOfViewOverride : mFieldOfView;
 
-        osg::Matrix unreversedProjectionMatrix = osg::Matrix::perspective(fov, aspect, mNearClip, mViewDistance);
+        const float farClip = getFarClipDistance();
+
+        osg::Matrix unreversedProjectionMatrix = osg::Matrix::perspective(fov, aspect, mNearClip, farClip);
 
         osg::Matrix projectionMatrix = SceneUtil::AutoDepth::isReversed()
-            ? SceneUtil::getReversedZProjectionMatrixAsPerspective(fov, aspect, mNearClip, mViewDistance)
+            ? SceneUtil::getReversedZProjectionMatrixAsPerspective(fov, aspect, mNearClip, farClip)
             : unreversedProjectionMatrix;
 
         if (width != 0 && height != 0)
@@ -1290,7 +1307,7 @@ namespace MWRender
         mPerViewUniformStateUpdater->setProjectionMatrix(projectionMatrix);
 
         mSharedUniformStateUpdater->setNear(mNearClip);
-        mSharedUniformStateUpdater->setFar(mViewDistance);
+        mSharedUniformStateUpdater->setFar(farClip);
 
         if (Stereo::getStereo())
         {
@@ -1306,7 +1323,8 @@ namespace MWRender
         // Since our fog is not radial yet, we should take FOV in account, otherwise terrain near viewing distance may
         // disappear. Limit FOV here just for sure, otherwise viewing distance can be too high.
         float distanceMult = std::cos(osg::DegreesToRadians(std::min(fov, 140.f)) / 2.f);
-        mTerrain->setViewDistance(mViewDistance * (distanceMult ? 1.f / distanceMult : 1.f));
+        mTerrain->setViewDistance(farClip * (distanceMult ? 1.f / distanceMult : 1.f));
+        updateDetailClip(distanceMult ? 1.f / distanceMult : 1.f);
 
         if (mPostProcessor)
         {
@@ -1373,6 +1391,8 @@ namespace MWRender
             {
                 newChunkMgr.mObjectPaging
                     = std::make_unique<ObjectPaging>(mResourceSystem->getSceneManager(), worldspace);
+                if (mDetailClip)
+                    newChunkMgr.mObjectPaging->setDetailClip(mDetailClip, mObjectPagingMaxLod);
                 quadTreeWorld->addChunkManager(newChunkMgr.mObjectPaging.get());
                 mResourceSystem->addResourceManager(newChunkMgr.mObjectPaging.get());
             }
@@ -1394,7 +1414,7 @@ namespace MWRender
 
         newChunkMgr.mTerrain->setTargetFrameRate(Settings::cells().mTargetFramerate);
         float distanceMult = std::cos(osg::DegreesToRadians(std::min(mFieldOfView, 140.f)) / 2.f);
-        newChunkMgr.mTerrain->setViewDistance(mViewDistance * (distanceMult ? 1.f / distanceMult : 1.f));
+        newChunkMgr.mTerrain->setViewDistance(getFarClipDistance() * (distanceMult ? 1.f / distanceMult : 1.f));
         newChunkMgr.mTerrain->enableHeightCullCallback(Settings::terrain().mWaterCulling);
 
         return mWorldspaceChunks.emplace(worldspace, std::move(newChunkMgr)).first->second;
@@ -1550,6 +1570,49 @@ namespace MWRender
         }
 
         updateProjectionMatrix();
+    }
+
+    float RenderingManager::getFarClipDistance() const
+    {
+        return mDetailClip ? std::max(mViewDistance, mHorizonDistance) : mViewDistance;
+    }
+
+    void RenderingManager::updateDetailClip(float distanceMult)
+    {
+        if (!mDetailClip)
+            return;
+
+        const bool split = mViewDistance < getFarClipDistance();
+        mDetailClip->set(mViewDistance, split);
+
+        if (!mObjectPaging)
+            return;
+
+        // Paged objects are only built for chunk sizes that can come within the detail distance, so the
+        // extended terrain ring does not also build object chunks. The limit is a quad tree LOD level, which a
+        // terrain view entry keeps for as long as it exists, so a chunk never stays missing once it is allowed.
+        // Growing the limit needs a view rebuild; shrinking waits for a clear margin so that a view distance
+        // hovering around a threshold does not rebuild repeatedly.
+        const auto lodLevel = [](float distance) {
+            // Terrain::QuadTreeWorld's distance-to-LOD conversion for ESM3 worldspaces (chunk min size 1/8).
+            const float unit = Constants::CellSizeInUnits / 8.f * Settings::terrain().mLodFactor;
+            unsigned int n = static_cast<unsigned int>(std::max(distance / unit, 1.f));
+            unsigned int level = 0;
+            while (n >>= 1)
+                ++level;
+            return level;
+        };
+        constexpr float viewReuseDistance = 150.f;
+        const float buildDistance = mViewDistance * distanceMult + viewReuseDistance;
+        unsigned int maxLod = split ? lodLevel(buildDistance) : ~0u;
+        if (split && mObjectPagingMaxLod != ~0u && maxLod < mObjectPagingMaxLod
+            && lodLevel(buildDistance * 1.5f) >= mObjectPagingMaxLod)
+            maxLod = mObjectPagingMaxLod;
+        if (maxLod == mObjectPagingMaxLod)
+            return;
+        mObjectPagingMaxLod = maxLod;
+        mObjectPaging->setDetailClip(mDetailClip, maxLod);
+        mTerrain->rebuildViews();
     }
 
     float RenderingManager::getTerrainHeightAt(const osg::Vec3f& pos, ESM::RefId worldspace)

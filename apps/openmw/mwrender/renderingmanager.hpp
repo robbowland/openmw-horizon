@@ -110,6 +110,7 @@ namespace MWRender
     class ObjectPaging;
     class Groundcover;
     class PostProcessor;
+    class DetailClip;
 
     class RenderingManager : public MWRender::RenderingInterface
     {
@@ -233,7 +234,11 @@ namespace MWRender
         void processChangedSettings(const Settings::CategorySettingVector& settings);
 
         float getNearClipDistance() const { return mNearClip; }
+        /// The detail distance: where objects, actors and groundcover end. With a horizon distance set
+        /// this is shorter than the far clip, which terrain and water reach.
         float getViewDistance() const { return mViewDistance; }
+        /// The camera's actual far clip distance.
+        float getFarClipDistance() const;
 
         void setViewDistance(float distance, bool delay = false);
 
@@ -278,6 +283,7 @@ namespace MWRender
         void getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<ESM::RefNum>& out);
 
         void updateProjectionMatrix();
+        void updateDetailClip(float distanceMult);
 
         void setScreenRes(int width, int height);
 
@@ -360,6 +366,9 @@ namespace MWRender
 
         float mNearClip;
         float mViewDistance;
+        float mHorizonDistance = 0.f;
+        osg::ref_ptr<DetailClip> mDetailClip;
+        unsigned int mObjectPagingMaxLod = ~0u;
         bool mFieldOfViewOverridden;
         float mFieldOfViewOverride;
         float mFieldOfView;
