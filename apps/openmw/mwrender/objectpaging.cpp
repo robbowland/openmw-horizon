@@ -1022,7 +1022,7 @@ namespace MWRender
             SceneUtil::addTemplateRef(*group, ref.get());
         if (pagedOccluderData && !pagedOccluderData->mOccluderMeshes.empty())
         {
-            udc->addUserObject(pagedOccluderData);
+            group->getOrCreateUserDataContainer()->addUserObject(pagedOccluderData);
             if (mOcclusionCuller)
             {
                 float maxDist = Settings::camera().mOcclusionOccluderMaxDistance;
