@@ -6,7 +6,6 @@
 #include <map>
 #include <string>
 
-#include <osg/Object>
 #include <osg/ref_ptr>
 
 #include "../mwworld/ptr.hpp"
@@ -36,26 +35,6 @@ namespace MWRender
 {
 
     class Animation;
-
-    class PtrHolder : public osg::Object
-    {
-    public:
-        PtrHolder(const MWWorld::Ptr& ptr)
-            : mPtr(ptr)
-        {
-        }
-
-        PtrHolder() {}
-
-        PtrHolder(const PtrHolder& copy, const osg::CopyOp& copyop)
-            : mPtr(copy.mPtr)
-        {
-        }
-
-        META_Object(MWRender, PtrHolder)
-
-        MWWorld::Ptr mPtr;
-    };
 
     class Objects
     {
