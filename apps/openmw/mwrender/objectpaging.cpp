@@ -757,6 +757,9 @@ namespace MWRender
 
             if (keepOnlyLOD && !isLod)
                 continue;
+            // Only chunks beyond the limit exempt their LOD meshes from the size cut-off; nearer chunks behave as
+            // before, so the default limit changes nothing.
+            const bool keepLod = keepOnlyLOD && isLod;
 
             osg::ref_ptr<const osg::Node> cnode = mSceneManager->getTemplate(model, false);
 
@@ -779,7 +782,7 @@ namespace MWRender
             }
 
             const float radius2 = cnode->getBound().radius2() * ref.mScale * ref.mScale;
-            if (!isLod && radius2 < dSqr * minSize * minSize && !activeGrid)
+            if (!keepLod && radius2 < dSqr * minSize * minSize && !activeGrid)
             {
                 std::lock_guard<std::mutex> lock(mSizeCacheMutex);
                 mSizeCache[refNum] = radius2;
@@ -798,7 +801,7 @@ namespace MWRender
                 const_cast<osg::Node*>(nodePtr)->accept(analyzeVisitor);
                 emplaced.first->second.mAnalyzeResult = analyzeVisitor.retrieveResult();
                 emplaced.first->second.mNeedCompile = compile && nodePtr->referenceCount() <= 2;
-                emplaced.first->second.mToKeep = isLod;
+                emplaced.first->second.mToKeep = keepLod;
             }
             else
                 analyzeVisitor.addInstance(emplaced.first->second.mAnalyzeResult);
