@@ -305,9 +305,13 @@ namespace MWRender
         if (nv.getVisitorType() == osg::NodeVisitor::CULL_VISITOR)
         {
             osgUtil::CullVisitor* cv = static_cast<osgUtil::CullVisitor*>(&nv);
-            mScaledViewport->setViewport(0, 0, renderWidth(), renderHeight());
-            cv->pushStateSet(mScaledViewportStateSet.get());
-            pushedStateSet = true;
+            // Only a reduced resolution scale overrides the viewport, so the default renders exactly as before.
+            if (Settings::video().mResolutionScale < 1.f)
+            {
+                mScaledViewport->setViewport(0, 0, renderWidth(), renderHeight());
+                cv->pushStateSet(mScaledViewportStateSet.get());
+                pushedStateSet = true;
+            }
 
             cull(frameId, cv);
         }
@@ -733,7 +737,7 @@ namespace MWRender
                         attachmentsToDirty.push_back(Fx::Types::RenderTarget(renderTarget));
                     }
                 }
-                else if (!isFinalPass)
+                else if (!isFinalPass && Settings::video().mResolutionScale < 1.f)
                 {
                     subPass.mStateSet->setAttribute(new osg::Viewport(0, 0, renderWidth(), renderHeight()));
                 }
