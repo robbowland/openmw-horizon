@@ -1430,12 +1430,14 @@ namespace MWRender
                 // Landmarks: large objects leave the detail layer and are drawn to the horizon by their own
                 // paging layer, so they neither end at the detail distance nor are drawn twice.
                 const float landmarkRadius = Settings::camera().mHorizonLandmarkRadius;
+                const float landmarkLodRadius = Settings::camera().mHorizonLandmarkLodRadius;
                 if (mDetailClip && landmarkRadius > 0.f)
                 {
-                    newChunkMgr.mObjectPaging->setLandmarkRadius(landmarkRadius);
+                    newChunkMgr.mObjectPaging->setLandmarkRadius(landmarkRadius, landmarkLodRadius);
                     newChunkMgr.mLandmarkPaging
                         = std::make_unique<ObjectPaging>(mResourceSystem->getSceneManager(), worldspace);
-                    newChunkMgr.mLandmarkPaging->setLandmark(Settings::camera().mHorizonObjectMinSize, landmarkRadius);
+                    newChunkMgr.mLandmarkPaging->setLandmark(
+                        Settings::camera().mHorizonObjectMinSize, landmarkRadius, landmarkLodRadius);
                     quadTreeWorld->addChunkManager(newChunkMgr.mLandmarkPaging.get());
                     mResourceSystem->addResourceManager(newChunkMgr.mLandmarkPaging.get());
                 }

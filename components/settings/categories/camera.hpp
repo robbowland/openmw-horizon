@@ -26,6 +26,8 @@ namespace Settings
         SettingValue<float> mHorizonDistance{ mIndex, "Camera", "horizon distance", makeMaxSanitizerFloat(0) };
         SettingValue<float> mHorizonLandmarkRadius{ mIndex, "Camera", "horizon landmark radius",
             makeMaxSanitizerFloat(0) };
+        SettingValue<float> mHorizonLandmarkLodRadius{ mIndex, "Camera", "horizon landmark lod radius",
+            makeMaxSanitizerFloat(0) };
         SettingValue<float> mHorizonObjectMinSize{ mIndex, "Camera", "horizon object min size",
             makeMaxSanitizerFloat(0) };
         SettingValue<float> mFieldOfView{ mIndex, "Camera", "field of view", makeClampSanitizerFloat(1, 179) };

@@ -59,6 +59,11 @@
 
 namespace MWRender
 {
+    namespace
+    {
+        // getLODMeshName tries levels from this one down to 0, then the unnumbered name.
+        constexpr unsigned char sAnyDistantLevel = 7;
+    }
 
     namespace
     {
@@ -736,23 +741,28 @@ namespace MWRender
             }
 
             bool isLod = false;
+            bool hasDistantMesh = false;
             if (!activeGrid)
             {
-                VFS::Path::NormalizedView newModel;
                 std::lock_guard<std::mutex> lock(mLODNameCacheMutex);
-                LODNameCacheKey key{ model, lod };
-                LODNameCache::const_iterator found = mLODNameCache.lower_bound(key);
-                if (found != mLODNameCache.end() && found->first == key)
-                    newModel = found->second;
-                else
-                    newModel
-                        = mLODNameCache
-                              .emplace_hint(found, std::move(key),
-                                  Misc::ResourceHelpers::getLODMeshName(world.getESMVersions()[refNum.mContentFile],
-                                      model, *mSceneManager->getVFS(), lod))
-                              ->second;
+                const auto lodName = [&](const VFS::Path::Normalized& mesh, unsigned char level) {
+                    LODNameCacheKey key{ mesh, level };
+                    LODNameCache::const_iterator found = mLODNameCache.lower_bound(key);
+                    if (found != mLODNameCache.end() && found->first == key)
+                        return found->second;
+                    return mLODNameCache
+                        .emplace_hint(found, std::move(key),
+                            Misc::ResourceHelpers::getLODMeshName(world.getESMVersions()[refNum.mContentFile], mesh,
+                                *mSceneManager->getVFS(), level))
+                        ->second;
+                };
+                // Whether any distant mesh exists, whatever this chunk's level: the landmark partition must not
+                // depend on it, or objects with only a far level would drop out between the two layers.
+                if (mLandmarkLodRadius > 0.f)
+                    hasDistantMesh = lodName(model, sAnyDistantLevel) != model;
+                VFS::Path::Normalized newModel = lodName(model, lod);
                 isLod = model != newModel;
-                model = newModel;
+                model = std::move(newModel);
             }
 
             if (keepOnlyLOD && !isLod)
@@ -788,9 +798,16 @@ namespace MWRender
                 mSizeCache[refNum] = radius2;
                 continue;
             }
-            // With a landmark layer, large objects outside the active grid belong to it alone.
-            if (!activeGrid && mLandmarkRadius > 0.f && (radius2 >= mLandmarkRadius * mLandmarkRadius) != mLandmark)
-                continue;
+            // With a landmark layer, large objects outside the active grid belong to it alone; so do smaller ones
+            // with a distant mesh (cheap impostors and simplified meshes) when a LOD radius is set.
+            if (!activeGrid && mLandmarkRadius > 0.f)
+            {
+                const bool landmark = radius2 >= mLandmarkRadius * mLandmarkRadius
+                    || (hasDistantMesh && mLandmarkLodRadius > 0.f
+                        && radius2 >= mLandmarkLodRadius * mLandmarkLodRadius);
+                if (landmark != mLandmark)
+                    continue;
+            }
 
             const auto emplaced = nodes.emplace(std::move(cnode), InstanceList());
             if (emplaced.second)
@@ -1060,10 +1077,11 @@ namespace MWRender
         mDetailMaxLod.store(maxLod, std::memory_order_relaxed);
     }
 
-    void ObjectPaging::setLandmark(float minSize, float radius)
+    void ObjectPaging::setLandmark(float minSize, float radius, float lodRadius)
     {
         mLandmark = true;
         mLandmarkRadius = radius;
+        mLandmarkLodRadius = lodRadius;
         if (minSize > 0.f)
             mMinSize = minSize;
     }
