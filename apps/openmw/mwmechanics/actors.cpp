@@ -1267,6 +1267,8 @@ namespace MWMechanics
             return;
         }
 
+        bool hideFromMainCamera = false;
+
         // Frustum culling: hide actors outside the camera frustum.
         // A padding radius prevents pop-in when an actor crosses the frustum boundary.
         if (frustum != nullptr)
@@ -1276,9 +1278,8 @@ namespace MWMechanics
             osg::Polytope localFrustum = *frustum; // osg::Polytope::contains() is not const
             if (!localFrustum.contains(osg::BoundingSphere(actorPos, paddingRadius)))
             {
-                ptr.getRefData().getBaseNode()->setNodeMask(0);
                 actorState.forceOccluded();
-                return;
+                hideFromMainCamera = true;
             }
         }
 
@@ -1296,7 +1297,7 @@ namespace MWMechanics
         // bottom rays can extend below the actor's feet without false hits.
         //
         // cameraPos is zero when camera is unavailable (e.g. addActor path); skip in that case.
-        if (frustum != nullptr && cameraPos.length2() > 0.f)
+        if (frustum != nullptr && cameraPos.length2() > 0.f && !hideFromMainCamera)
         {
             constexpr int kOcclusionBuckets = 4;
             if (actorIndex % kOcclusionBuckets == mOcclusionFrameCounter % kOcclusionBuckets)
@@ -1384,12 +1385,11 @@ namespace MWMechanics
             }
 
             if (actorState.isOccluded())
-            {
-                ptr.getRefData().getBaseNode()->setNodeMask(0);
-                return;
-            }
+                hideFromMainCamera = true;
         }
 
+        // Culled actors leave only the main camera: their shadows and reflections stay.
+        actorState.setHiddenFromMainCamera(ptr.getRefData().getBaseNode(), hideFromMainCamera);
         ptr.getRefData().getBaseNode()->setNodeMask(MWRender::Mask_Actor);
 
         // Fade away actors on large distance (>90% of actor's processing distance)
@@ -1676,7 +1676,9 @@ namespace MWMechanics
             osg::Polytope cameraFrustum;
             osg::Vec3f cameraPos;
             osg::Vec3f cameraRight;
-            if (const MWRender::Camera* camera = world->getCamera())
+            const MWRender::Camera* camera
+                = Settings::camera().mActorRaycastCulling ? world->getCamera() : nullptr;
+            if (camera != nullptr)
             {
                 const osg::Matrixf& viewMat = camera->getViewMatrix();
                 const osg::Matrixf viewProj = viewMat * camera->getProjectionMatrix();

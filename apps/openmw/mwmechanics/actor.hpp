@@ -6,6 +6,10 @@
 #include <memory>
 
 #include <osg/Vec3f>
+#include <osg/observer_ptr>
+#include <osg/ref_ptr>
+
+#include "../mwrender/maincamerahide.hpp"
 
 #include "character.hpp"
 #include "creaturestats.hpp"
@@ -80,6 +84,27 @@ namespace MWMechanics
         void forceOccluded() { mOccludedFrames = kOccludeFrames; }
         bool isOccluded() const { return mOccludedFrames >= kOccludeFrames; }
 
+        /// Hides the actor from the main camera only (actor raycast culling); attached on first use.
+        void setHiddenFromMainCamera(osg::Node* node, bool hidden)
+        {
+            if (node == nullptr || (!hidden && mMainCameraHide == nullptr))
+                return;
+            if (mMainCameraHide == nullptr)
+                mMainCameraHide = new MWRender::MainCameraHide;
+            if (mMainCameraHideNode.get() != node)
+            {
+                node->addCullCallback(mMainCameraHide);
+                mMainCameraHideNode = node;
+            }
+            mMainCameraHide->setHidden(hidden);
+        }
+
+        ~Actor()
+        {
+            if (mMainCameraHide != nullptr)
+                mMainCameraHide->setHidden(false);
+        }
+
         // Debug: cached silhouette targets and per-ray block state from last bucket test.
         std::array<osg::Vec3f, 8> mDebugTargets{};
         std::array<bool, 8> mDebugBlocked{};
@@ -105,6 +130,8 @@ namespace MWMechanics
         // Experiment D: cached occlusion state for amortized raycast culling.
         // Updated once every N frames; applied every frame.
         int mOccludedFrames{ 0 }; // counts consecutive "all-blocked" bucket results
+        osg::ref_ptr<MWRender::MainCameraHide> mMainCameraHide;
+        osg::observer_ptr<osg::Node> mMainCameraHideNode;
     };
 
 }

@@ -65,6 +65,7 @@ namespace Settings
             makeClampSanitizerInt(0, 64) };
         SettingValue<int> mOcclusionMaxTriangles{ mIndex, "Camera", "occlusion max triangles",
             makeClampSanitizerInt(0, 500000) };
+        SettingValue<bool> mActorRaycastCulling{ mIndex, "Camera", "actor raycast culling" };
     };
 }
 
