@@ -1,5 +1,8 @@
 #include "groundcover.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <span>
 
 #include <osg/AlphaFunc>
@@ -307,6 +310,16 @@ namespace MWRender
             osg::BoundingBox mBox;
         };
 
+        // A fixed pseudo-random subset per reference, so that chunks of different sizes thin the same instances.
+        bool isKept(const ESM::RefNum& refNum, float keep)
+        {
+            std::uint32_t hash = refNum.mIndex * 2654435761u ^ static_cast<std::uint32_t>(refNum.mContentFile) * 40503u;
+            hash ^= hash >> 15;
+            hash *= 2246822519u;
+            hash ^= hash >> 13;
+            return static_cast<float>(hash & 0xffffffu) < keep * static_cast<float>(0x1000000);
+        }
+
         inline bool isInChunkBorders(ESM::CellRef& ref, osg::Vec2f& minBound, osg::Vec2f& maxBound)
         {
             osg::Vec2f size = maxBound - minBound;
@@ -337,7 +350,8 @@ namespace MWRender
         else
         {
             InstanceMap instances;
-            collectInstances(instances, size, center);
+            // Chunks at least half a cell wide lie about 4096 units or farther away.
+            collectInstances(instances, size, center, size >= 0.5f ? mDistantDensity : 1.f);
             osg::ref_ptr<osg::Node> node = createChunk(instances, center);
             mCache->addEntryToObjectCache(id, node.get());
             return node;
@@ -345,10 +359,12 @@ namespace MWRender
     }
 
     Groundcover::Groundcover(
-        Resource::SceneManager* sceneManager, float density, float viewDistance, const MWWorld::GroundcoverStore& store)
+        Resource::SceneManager* sceneManager, float density, float distantDensity, float viewDistance,
+        const MWWorld::GroundcoverStore& store)
         : Resource::NodeResourceManager<GroundcoverChunkId>(nullptr, Settings::cells().mCacheExpiryDelay)
         , mSceneManager(sceneManager)
         , mDensity(density)
+        , mDistantDensity(distantDensity)
         , mStateset(new osg::StateSet)
         , mGroundcoverStore(store)
     {
@@ -371,10 +387,12 @@ namespace MWRender
 
     Groundcover::~Groundcover() = default;
 
-    void Groundcover::collectInstances(InstanceMap& instances, float size, const osg::Vec2f& center)
+    void Groundcover::collectInstances(InstanceMap& instances, float size, const osg::Vec2f& center, float keep)
     {
         if (mDensity <= 0.f)
             return;
+        // Fewer but larger clumps keep the covered area: scale by the inverse square root of the kept share.
+        const float scaleUp = keep < 1.f ? std::min(1.f / std::sqrt(keep), 1.7f) : 1.f;
 
         osg::Vec2f minBound = (center - osg::Vec2f(size / 2.f, size / 2.f));
         osg::Vec2f maxBound = (center + osg::Vec2f(size / 2.f, size / 2.f));
@@ -418,6 +436,8 @@ namespace MWRender
 
                 for (auto& [refNum, cellRef] : refs)
                 {
+                    if (keep < 1.f && !isKept(refNum, keep))
+                        continue;
                     const VFS::Path::NormalizedView model = mGroundcoverStore.getGroundcoverModel(cellRef.mRefID);
                     if (model.empty())
                         continue;
@@ -425,6 +445,7 @@ namespace MWRender
                     if (it == instances.end())
                         it = instances.emplace_hint(it, VFS::Path::Normalized(model), std::vector<GroundcoverEntry>());
                     it->second.emplace_back(std::move(cellRef));
+                    it->second.back().mScale *= scaleUp;
                 }
             }
         }

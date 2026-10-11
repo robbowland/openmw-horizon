@@ -23,7 +23,7 @@ namespace MWRender
                         public Terrain::QuadTreeWorld::ChunkManager
     {
     public:
-        Groundcover(Resource::SceneManager* sceneManager, float density, float viewDistance,
+        Groundcover(Resource::SceneManager* sceneManager, float density, float distantDensity, float viewDistance,
             const MWWorld::GroundcoverStore& store);
         ~Groundcover();
 
@@ -51,12 +51,13 @@ namespace MWRender
 
         Resource::SceneManager* mSceneManager;
         float mDensity;
+        float mDistantDensity;
         osg::ref_ptr<osg::StateSet> mStateset;
         osg::ref_ptr<osg::Program> mProgramTemplate;
         const MWWorld::GroundcoverStore& mGroundcoverStore;
 
         osg::ref_ptr<osg::Node> createChunk(InstanceMap& instances, const osg::Vec2f& center);
-        void collectInstances(InstanceMap& instances, float size, const osg::Vec2f& center);
+        void collectInstances(InstanceMap& instances, float size, const osg::Vec2f& center, float keep);
     };
 }
 
