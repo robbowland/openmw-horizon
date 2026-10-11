@@ -65,7 +65,7 @@ namespace MWRender
         /// least `lodRadius` when they have a distant `_dist` mesh), drawn out to the far clip regardless of the
         /// detail distance, with `minSize` as their angular size limit (0 keeps 'object paging min size').
         /// Must be called before any chunk is built.
-        void setLandmark(float minSize, float radius, float lodRadius);
+        void setLandmark(float minSize, float radius, float lodRadius, float coarseDistance);
 
         /// For the detail layer: leave the landmark layer's objects (see setLandmark) to it.
         void setLandmarkRadius(float radius, float lodRadius)
@@ -83,6 +83,7 @@ namespace MWRender
         bool mLandmark = false;
         float mLandmarkRadius = 0.f;
         float mLandmarkLodRadius = 0.f;
+        float mLandmarkCoarseDistance = 0.f;
         unsigned int mMaxTriangles = 30000;
         bool mActiveGrid;
         bool mDebugBatches;

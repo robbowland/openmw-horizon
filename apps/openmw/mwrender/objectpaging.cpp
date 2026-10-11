@@ -139,12 +139,26 @@ namespace MWRender
                 || nodeLod < mDetailMinLod.load(std::memory_order_relaxed)))
             return nullptr;
 
-        const ChunkId id = std::make_tuple(center, size, activeGrid);
+        // Landmark chunks wholly beyond the coarse distance skip the finest distant level, which the chunk size
+        // alone keeps up to about 16k units. Their key carries a negative size, so the chunk is built again at its
+        // own level once the camera comes closer.
+        bool coarse = false;
+        if (mLandmark && mLandmarkCoarseDistance > 0.f)
+        {
+            const float cellSize = static_cast<float>(getCellSize(mWorldspace));
+            const float halfSize = size * cellSize / 2;
+            const float dx = std::max(std::abs(viewPoint.x() - center.x() * cellSize) - halfSize, 0.f);
+            const float dy = std::max(std::abs(viewPoint.y() - center.y() * cellSize) - halfSize, 0.f);
+            coarse = dx * dx + dy * dy > mLandmarkCoarseDistance * mLandmarkCoarseDistance;
+        }
+        const ChunkId id = std::make_tuple(center, coarse ? -size : size, activeGrid);
 
         if (const osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(id))
             return static_cast<osg::Node*>(obj.get());
 
-        const unsigned char lod = static_cast<unsigned char>(lodFlags >> (4 * 4));
+        unsigned char lod = static_cast<unsigned char>(lodFlags >> (4 * 4));
+        if (coarse)
+            lod = std::max<unsigned char>(lod, 1);
         osg::ref_ptr<osg::Node> node = createChunk(size, center, activeGrid, viewPoint, compile, lod);
         mCache->addEntryToObjectCache(id, node.get());
         return node;
@@ -1077,11 +1091,12 @@ namespace MWRender
         mDetailMaxLod.store(maxLod, std::memory_order_relaxed);
     }
 
-    void ObjectPaging::setLandmark(float minSize, float radius, float lodRadius)
+    void ObjectPaging::setLandmark(float minSize, float radius, float lodRadius, float coarseDistance)
     {
         mLandmark = true;
         mLandmarkRadius = radius;
         mLandmarkLodRadius = lodRadius;
+        mLandmarkCoarseDistance = coarseDistance;
         if (minSize > 0.f)
             mMinSize = minSize;
     }
@@ -1118,7 +1133,7 @@ namespace MWRender
             bool intersects(ChunkId id) const
             {
                 const osg::Vec2f center = std::get<0>(id);
-                const float halfSize = std::get<1>(id) / 2;
+                const float halfSize = std::abs(std::get<1>(id)) / 2; // negative for coarse landmark chunks
                 return mPosition.x() >= center.x() - halfSize && mPosition.y() >= center.y() - halfSize
                     && mPosition.x() <= center.x() + halfSize && mPosition.y() <= center.y() + halfSize;
             }
