@@ -313,6 +313,20 @@ float omw_EstimateFogCoverageFromUV(vec2 uv)
 
     void Pass::prepareStateSet(osg::StateSet* stateSet, const std::string& name) const
     {
+        if (!mProgram)
+            mProgram = createProgram(name);
+
+        stateSet->setAttribute(mProgram);
+
+        if (mBlendSource && mBlendDest)
+            stateSet->setAttributeAndModes(new osg::BlendFunc(mBlendSource.value(), mBlendDest.value()));
+
+        if (mBlendEq)
+            stateSet->setAttributeAndModes(new osg::BlendEquation(mBlendEq.value()));
+    }
+
+    osg::ref_ptr<osg::Program> Pass::createProgram(const std::string& name) const
+    {
         osg::ref_ptr<osg::Program> program = new osg::Program;
         if (mType == Type::Pixel)
         {
@@ -335,13 +349,7 @@ float omw_EstimateFogCoverageFromUV(vec2 uv)
             program->addBindAttribLocation("_omw_Vertex", 0);
         }
 
-        stateSet->setAttribute(program);
-
-        if (mBlendSource && mBlendDest)
-            stateSet->setAttributeAndModes(new osg::BlendFunc(mBlendSource.value(), mBlendDest.value()));
-
-        if (mBlendEq)
-            stateSet->setAttributeAndModes(new osg::BlendEquation(mBlendEq.value()));
+        return program;
     }
 
     void Pass::dirty()
@@ -349,6 +357,7 @@ float omw_EstimateFogCoverageFromUV(vec2 uv)
         mVertex = nullptr;
         mFragment = nullptr;
         mCompute = nullptr;
+        mProgram = nullptr;
         mCompiled = false;
     }
 

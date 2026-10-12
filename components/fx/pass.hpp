@@ -9,6 +9,7 @@
 
 #include <osg/BlendEquation>
 #include <osg/BlendFunc>
+#include <osg/Program>
 #include <osg/Shader>
 #include <osg/Vec4f>
 #include <osg/ref_ptr>
@@ -57,11 +58,17 @@ namespace Fx
     private:
         std::string getPassHeader(Technique& technique, std::string_view preamble, bool fragOut = false);
 
+        osg::ref_ptr<osg::Program> createProgram(const std::string& name) const;
+
         bool mCompiled;
 
         osg::ref_ptr<osg::Shader> mVertex;
         osg::ref_ptr<osg::Shader> mFragment;
         osg::ref_ptr<osg::Shader> mCompute;
+
+        // Built once per compiled pass and shared by every chain rebuild, so enabling or disabling another technique
+        // does not compile and link every pass of the chain again.
+        mutable osg::ref_ptr<osg::Program> mProgram;
 
         Type mType;
         Order mOrder;
