@@ -1437,7 +1437,8 @@ namespace MWRender
                     newChunkMgr.mLandmarkPaging
                         = std::make_unique<ObjectPaging>(mResourceSystem->getSceneManager(), worldspace);
                     newChunkMgr.mLandmarkPaging->setLandmark(Settings::camera().mHorizonObjectMinSize, landmarkRadius,
-                        landmarkLodRadius, Settings::camera().mHorizonLandmarkCoarseDistance);
+                        landmarkLodRadius, Settings::camera().mHorizonLandmarkCoarseDistance,
+                        Settings::camera().mHorizonLandmarkMergeFactor);
                     quadTreeWorld->addChunkManager(newChunkMgr.mLandmarkPaging.get());
                     mResourceSystem->addResourceManager(newChunkMgr.mLandmarkPaging.get());
                 }

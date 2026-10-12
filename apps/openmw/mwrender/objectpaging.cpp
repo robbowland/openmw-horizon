@@ -1091,7 +1091,7 @@ namespace MWRender
         mDetailMaxLod.store(maxLod, std::memory_order_relaxed);
     }
 
-    void ObjectPaging::setLandmark(float minSize, float radius, float lodRadius, float coarseDistance)
+    void ObjectPaging::setLandmark(float minSize, float radius, float lodRadius, float coarseDistance, float mergeFactor)
     {
         mLandmark = true;
         mLandmarkRadius = radius;
@@ -1099,6 +1099,8 @@ namespace MWRender
         mLandmarkCoarseDistance = coarseDistance;
         if (minSize > 0.f)
             mMinSize = minSize;
+        if (mergeFactor > 0.f)
+            mMergeFactor = mergeFactor;
     }
 
     namespace

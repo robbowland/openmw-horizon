@@ -63,9 +63,10 @@ namespace MWRender
 
         /// Make this the landmark layer: only objects with a scaled bounding radius of at least `radius` (or at
         /// least `lodRadius` when they have a distant `_dist` mesh), drawn out to the far clip regardless of the
-        /// detail distance, with `minSize` as their angular size limit (0 keeps 'object paging min size').
+        /// detail distance, with `minSize` as their angular size limit (0 keeps 'object paging min size') and
+        /// `mergeFactor` in place of 'object paging merge factor' (0 keeps it).
         /// Must be called before any chunk is built.
-        void setLandmark(float minSize, float radius, float lodRadius, float coarseDistance);
+        void setLandmark(float minSize, float radius, float lodRadius, float coarseDistance, float mergeFactor);
 
         /// For the detail layer: leave the landmark layer's objects (see setLandmark) to it.
         void setLandmarkRadius(float radius, float lodRadius)

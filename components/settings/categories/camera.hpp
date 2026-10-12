@@ -32,6 +32,8 @@ namespace Settings
             makeMaxSanitizerFloat(0) };
         SettingValue<float> mHorizonLandmarkCoarseDistance{ mIndex, "Camera", "horizon landmark coarse distance",
             makeMaxSanitizerFloat(0) };
+        SettingValue<float> mHorizonLandmarkMergeFactor{ mIndex, "Camera", "horizon landmark merge factor",
+            makeMaxSanitizerFloat(0) };
         SettingValue<float> mFieldOfView{ mIndex, "Camera", "field of view", makeClampSanitizerFloat(1, 179) };
         SettingValue<float> mFirstPersonFieldOfView{ mIndex, "Camera", "first person field of view",
             makeClampSanitizerFloat(1, 179) };
