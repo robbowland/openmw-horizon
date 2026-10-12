@@ -1,6 +1,10 @@
 #include "pingpongcanvas.hpp"
 
 #include <cassert>
+#include <cstdlib>
+#include <vector>
+
+#include <components/debug/debuglog.hpp>
 
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/multiview.hpp>
@@ -12,6 +16,48 @@
 
 namespace MWRender
 {
+    namespace
+    {
+        // QA: OPENMW_PP_FLASH_LOG logs every frame's final-image brightness (12 sampled rows) so a one-frame
+        // black flash shows up in the log whatever the screenshot timing.
+        void logFrameBrightness(osg::State& state, osg::GLExtensions* ext, unsigned int framebuffer)
+        {
+            static const bool enabled = std::getenv("OPENMW_PP_FLASH_LOG") != nullptr;
+            if (!enabled)
+                return;
+            const osg::Viewport* viewport = state.getCurrentViewport();
+            if (!viewport)
+                return;
+            const int width = static_cast<int>(viewport->width());
+            const int height = static_cast<int>(viewport->height());
+            if (width <= 0 || height <= 0)
+                return;
+            constexpr int rows = 12;
+            static std::vector<unsigned char> pixels;
+            pixels.resize(static_cast<size_t>(width) * 4);
+            ext->glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, framebuffer);
+            double sum = 0;
+            size_t black = 0, count = 0;
+            for (int row = 0; row < rows; ++row)
+            {
+                const int y = static_cast<int>(viewport->y()) + (row * 2 + 1) * height / (rows * 2);
+                glReadPixels(static_cast<int>(viewport->x()), y, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+                for (int x = 0; x < width; x += 2)
+                {
+                    const unsigned char* px = &pixels[static_cast<size_t>(x) * 4];
+                    const double lum = (0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2]) / 255.0;
+                    sum += lum;
+                    if (px[0] < 6 && px[1] < 6 && px[2] < 6)
+                        ++black;
+                    ++count;
+                }
+            }
+            Log(Debug::Info) << "PP_FRAME " << state.getFrameStamp()->getFrameNumber() << " avg="
+                             << sum / static_cast<double>(count)
+                             << " black=" << static_cast<double>(black) / static_cast<double>(count);
+        }
+    }
+
     PingPongCanvas::PingPongCanvas(
         Shader::ShaderManager& shaderManager, const std::shared_ptr<LuminanceCalculator>& luminanceCalculator)
         : mFallbackStateSet(new osg::StateSet)
@@ -376,6 +422,8 @@ namespace MWRender
         {
             bindDestinationFbo();
         }
+
+        logFrameBrightness(state, ext, lastApplied);
 
         cacheEmptyUniformStacks(uniformMap, emptyUniformStacks);
         mDirtyAttachments.clear();

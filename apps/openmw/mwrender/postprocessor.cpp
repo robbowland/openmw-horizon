@@ -3,6 +3,7 @@
 #include <SDL_opengl_glext.h>
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
 #include <osg/Texture1D>
@@ -600,6 +601,15 @@ namespace MWRender
     void PostProcessor::dirtyTechniques(bool dirtyAttachments)
     {
         size_t frameId = frame() % 2;
+
+        static const bool logRebuilds = std::getenv("OPENMW_PP_FLASH_LOG") != nullptr;
+        if (logRebuilds)
+        {
+            std::string names;
+            for (const auto& technique : mTechniques)
+                names += (names.empty() ? "" : ",") + technique->getName();
+            Log(Debug::Info) << "PP_REBUILD " << frame() << " attachments=" << dirtyAttachments << " " << names;
+        }
 
         mDirty = true;
         mDirtyFrameId = !frameId;
