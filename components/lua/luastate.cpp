@@ -39,7 +39,19 @@ namespace LuaUtil
             };
             std::unordered_map<int, Entry> mByScript;
             unsigned mReports = 0;
+            // Time per script since the previous report (one Lua update), for OPENMW_LUA_SPIKE_MS.
+            std::unordered_map<int, std::pair<std::chrono::steady_clock::duration, uint64_t>> mFrame;
+            uint64_t mFrameNumber = 0;
         };
+
+        double spikeThresholdMs()
+        {
+            static const double threshold = [] {
+                const char* value = std::getenv("OPENMW_LUA_SPIKE_MS");
+                return value != nullptr ? std::atof(value) : 0.0;
+            }();
+            return threshold;
+        }
 
         ScriptTiming& scriptTiming()
         {
@@ -62,6 +74,9 @@ namespace LuaUtil
         entry.mTotal += elapsed;
         entry.mMax = std::max(entry.mMax, elapsed);
         ++entry.mCalls;
+        auto& frame = timing.mFrame[configIndex];
+        frame.first += elapsed;
+        ++frame.second;
     }
 
     void reportScriptTiming(const ScriptsConfiguration& configuration)
@@ -69,6 +84,29 @@ namespace LuaUtil
         // Called once per Lua update; reports the last 300 updates.
         ScriptTiming& timing = scriptTiming();
         std::lock_guard lock(timing.mMutex);
+        const auto ms = [](std::chrono::steady_clock::duration d) {
+            return std::chrono::duration<double, std::milli>(d).count();
+        };
+        // QA (OPENMW_LUA_SPIKE_MS=<ms>, with OPENMW_LUA_TIMING): name the scripts behind a slow Lua frame.
+        ++timing.mFrameNumber;
+        if (spikeThresholdMs() > 0 && !timing.mFrame.empty())
+        {
+            std::chrono::steady_clock::duration frameTotal{};
+            for (const auto& [index, entry] : timing.mFrame)
+                frameTotal += entry.first;
+            if (ms(frameTotal) >= spikeThresholdMs())
+            {
+                std::vector<std::pair<std::chrono::steady_clock::duration, int>> top;
+                for (const auto& [index, entry] : timing.mFrame)
+                    top.emplace_back(entry.first, index);
+                std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+                Log(Debug::Info) << "LUA_SPIKE update=" << timing.mFrameNumber << " totalMs=" << ms(frameTotal);
+                for (size_t i = 0; i < top.size() && i < 8; ++i)
+                    Log(Debug::Info) << "LUA_SPIKE " << ms(top[i].first) << " ms calls=" << timing.mFrame[top[i].second].second
+                                     << " " << configuration[top[i].second].mScriptPath.value();
+            }
+        }
+        timing.mFrame.clear();
         if (++timing.mReports < 300)
             return;
         std::vector<std::pair<std::chrono::steady_clock::duration, int>> sorted;
@@ -79,15 +117,13 @@ namespace LuaUtil
             total += entry.mTotal;
         }
         std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-        const auto ms = [&](std::chrono::steady_clock::duration d) {
-            return std::chrono::duration<double, std::milli>(d).count() / timing.mReports;
-        };
-        Log(Debug::Info) << "LUA_TIMING frames=" << timing.mReports << " totalMsPerFrame=" << ms(total);
+        const auto perFrame = [&](std::chrono::steady_clock::duration d) { return ms(d) / timing.mReports; };
+        Log(Debug::Info) << "LUA_TIMING frames=" << timing.mReports << " totalMsPerFrame=" << perFrame(total);
         for (size_t i = 0; i < sorted.size() && i < 30; ++i)
         {
             const auto& [elapsed, index] = sorted[i];
             const auto& entry = timing.mByScript[index];
-            Log(Debug::Info) << "LUA_TIMING " << ms(elapsed) << " ms/frame calls/frame="
+            Log(Debug::Info) << "LUA_TIMING " << perFrame(elapsed) << " ms/frame calls/frame="
                              << static_cast<double>(entry.mCalls) / timing.mReports << " maxCallMs="
                              << std::chrono::duration<double, std::milli>(entry.mMax).count() << " "
                              << configuration[index].mScriptPath.value();
