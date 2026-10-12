@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <future>
 #include <system_error>
 
@@ -359,6 +360,24 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
     mViewer->renderingTraversals();
 
     mLuaWorker->finishUpdate(frameStart, frameNumber, *stats);
+
+    // QA: OPENMW_LUA_PROFILE_LOG=<seconds> logs the Lua profiler table (the debug window's tab) at that interval.
+    // Needs [Lua] lua profiler = true. The Lua state is idle here.
+    static const double luaProfileInterval = [] {
+        const char* value = std::getenv("OPENMW_LUA_PROFILE_LOG");
+        return value != nullptr ? std::atof(value) : 0.0;
+    }();
+    if (luaProfileInterval > 0)
+    {
+        static double nextLuaProfile = luaProfileInterval;
+        const double now = timer->time_s();
+        if (now >= nextLuaProfile)
+        {
+            nextLuaProfile = now + luaProfileInterval;
+            Log(Debug::Info) << "LUA_PROFILE frame " << frameNumber << "\n"
+                             << mLuaManager->formatResourceUsageStats();
+        }
+    }
 
     // The Lua state is unused until the next frame starts: the worker collects
     // garbage through the frame tail and the framerate-limiter sleep.
