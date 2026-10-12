@@ -725,16 +725,19 @@ namespace MWRender
                     const auto [w, h] = renderTarget.mSize.get(renderWidth(), renderHeight());
                     subPass.mStateSet->setAttributeAndModes(new osg::Viewport(0, 0, w, h));
 
-                    if (subPass.mMipMap)
+                    // Rebuilding the chain (e.g. a Lua script enabling or disabling a technique) runs while the
+                    // draw thread may still be drawing the previous frame with these same targets: releasing them
+                    // then made that frame read empty textures (a one-frame black flash). Reallocate a target only
+                    // when its size or mipmap count changes.
+                    const int levels = subPass.mMipMap ? osg::Image::computeNumberOfMipmapLevels(w, h) : 0;
+                    osg::Texture2D* renderTexture = subPass.mRenderTexture.get();
+                    if (renderTexture->getTextureWidth() != w || renderTexture->getTextureHeight() != h
+                        || renderTexture->getNumMipmapLevels() != levels)
                     {
-                        subPass.mRenderTexture->setNumMipmapLevels(osg::Image::computeNumberOfMipmapLevels(w, h));
+                        renderTexture->setNumMipmapLevels(levels);
+                        renderTexture->setTextureSize(w, h);
+                        renderTexture->dirtyTextureObject();
                     }
-                    else
-                    {
-                        subPass.mRenderTexture->setNumMipmapLevels(0);
-                    }
-                    subPass.mRenderTexture->setTextureSize(w, h);
-                    subPass.mRenderTexture->dirtyTextureObject();
 
                     subPass.mRenderTarget = new osg::FrameBufferObject;
                     subPass.mRenderTarget->setAttachment(osg::FrameBufferObject::BufferComponent::COLOR_BUFFER0,
