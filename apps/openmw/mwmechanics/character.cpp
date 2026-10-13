@@ -1676,7 +1676,14 @@ namespace MWMechanics
                             mAttackType = "shoot";
                         else if (mPtr == getPlayer())
                         {
-                            if (Settings::game().mBestAttack)
+                            // A Lua script may choose the player's attack through controls.use, as it can for an
+                            // actor whose AI is off. Any leaves the choice to the setting or the movement.
+                            const std::string_view desiredAttackType = getDesiredAttackType();
+                            if (!desiredAttackType.empty())
+                            {
+                                mAttackType = desiredAttackType;
+                            }
+                            else if (Settings::game().mBestAttack)
                             {
                                 if (!mWeapon.isEmpty() && mWeapon.getType() == ESM::Weapon::sRecordId)
                                 {
