@@ -2,6 +2,7 @@
 #define OPENMW_MWWORLD_PROJECTILEMANAGER_H
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <osg/PositionAttitudeTransform>
@@ -13,6 +14,8 @@
 #include "../mwbase/soundmanager.hpp"
 
 #include "manualref.hpp"
+#include "../mwmechanics/movingtarget.hpp"
+
 #include "ptr.hpp"
 
 namespace MWPhysics
@@ -51,9 +54,10 @@ namespace MWWorld
         ProjectileManager(osg::Group* parent, Resource::ResourceSystem* resourceSystem,
             MWRender::RenderingManager* rendering, MWPhysics::PhysicsSystem* physics);
 
-        /// If caster is an actor, the actor's facing orientation is used. Otherwise fallbackDirection is used.
+        /// If caster is an actor, the bolt is aimed at movingTarget if given, otherwise the actor's facing orientation
+        /// is used. If caster is not an actor, fallbackDirection is used.
         void launchMagicBolt(const ESM::RefId& spellId, const MWWorld::Ptr& caster, const osg::Vec3f& fallbackDirection,
-            ESM::RefNum item);
+            ESM::RefNum item, const std::optional<MWMechanics::MovingTarget>& movingTarget);
 
         void launchProjectile(const MWWorld::Ptr& actor, const MWWorld::ConstPtr& projectile, const osg::Vec3f& pos,
             const osg::Quat& orient, const MWWorld::Ptr& bow, float speed, float attackStrength, float attackWindUp);

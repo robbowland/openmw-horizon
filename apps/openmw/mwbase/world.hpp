@@ -20,6 +20,8 @@
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/spellcaststate.hpp"
 
+#include "../mwmechanics/movingtarget.hpp"
+
 #include "../mwrender/rendermode.hpp"
 
 namespace osg
@@ -225,7 +227,7 @@ namespace MWBase
 
         virtual int getCurrentWeatherScriptId() const = 0;
 
-        virtual const MWWorld::Weather& getCurrentWeather() const = 0;
+        virtual const MWWorld::Weather* getCurrentWeather() const = 0;
 
         virtual int getNextWeatherScriptId() const = 0;
 
@@ -492,7 +494,8 @@ namespace MWBase
         virtual void castSpell(const MWWorld::Ptr& actor, bool scriptedSpell = false) = 0;
 
         virtual void launchMagicBolt(const ESM::RefId& spellId, const MWWorld::Ptr& caster,
-            const osg::Vec3f& fallbackDirection, ESM::RefNum item)
+            const osg::Vec3f& fallbackDirection, ESM::RefNum item,
+            const std::optional<MWMechanics::MovingTarget>& movingTarget)
             = 0;
         virtual void launchProjectile(MWWorld::Ptr& actor, MWWorld::Ptr& projectile, const osg::Vec3f& worldPos,
             const osg::Quat& orient, MWWorld::Ptr& bow, float speed, float attackStrength, float attackWindUp)
