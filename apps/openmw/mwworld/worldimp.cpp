@@ -1,8 +1,10 @@
 #include "worldimp.hpp"
 
+#include <cmath>
 #include <charconv>
 #include <vector>
 
+#include <osg/Math>
 #include <osg/ComputeBoundsVisitor>
 #include <osg/Group>
 #include <osg/Timer>
@@ -1443,8 +1445,20 @@ namespace MWWorld
         float minRot = door.getCellRef().getPosition().rot[2];
         float maxRot = minRot + osg::DegreesToRadians(90.f);
 
-        float diff = duration * osg::DegreesToRadians(90.f) * (state == MWWorld::DoorState::Opening ? 1 : -1);
-        float targetRot = std::clamp(oldRot.z() + diff, minRot, maxRot);
+        // Doors swing with an ease-in-out instead of at a constant 90 degrees per second. The swing's progress
+        // still advances linearly (one second end to end), and the angle follows (1 - cos(pi * t)) / 2 of it.
+        // The progress is recovered from the current angle, so a door saved or blocked mid-swing carries on.
+        const float range = maxRot - minRot;
+        const float angleShare = std::clamp((oldRot.z() - minRot) / range, 0.f, 1.f);
+        const float progress = std::acos(1.f - 2.f * angleShare) / osg::PIf;
+        const float nextProgress
+            = std::clamp(progress + duration * (state == MWWorld::DoorState::Opening ? 1.f : -1.f), 0.f, 1.f);
+        float targetRot = minRot + range * (1.f - std::cos(osg::PIf * nextProgress)) * 0.5f;
+        if (nextProgress >= 1.f)
+            targetRot = maxRot;
+        else if (nextProgress <= 0.f)
+            targetRot = minRot;
+        const float diff = targetRot - oldRot.z();
         newRot.z() = targetRot;
         rotateObject(door, newRot, MWBase::RotationFlag_none);
 
