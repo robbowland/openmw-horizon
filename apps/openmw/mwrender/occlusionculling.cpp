@@ -62,7 +62,7 @@ namespace
             // their transparent regions would cause false occlusion.
             // NIF loader applies AlphaFunc to the parent Group, not the Geometry itself,
             // so check both the drawable and its immediate parent.
-            if (hasAlphaTest(drawable))
+            if (hasAlphaTest(drawable, getNodePath()))
                 return;
 
             const auto* verts = dynamic_cast<const osg::Vec3Array*>(geom->getVertexArray());
@@ -85,13 +85,16 @@ namespace
         std::vector<unsigned int> mIndices;
 
     private:
-        static bool hasAlphaTest(const osg::Node& node)
+        // The parent comes from the traversal path, not node.getParents(): object paging copies only the nodes of
+        // a template and shares its drawables, so while one chunk is built here, another thread copying the same
+        // template adds parents to the shared drawable, and reading its parent list could crash.
+        static bool hasAlphaTest(const osg::Node& node, const osg::NodePath& path)
         {
             if (const auto* ss = node.getStateSet())
                 if (ss->getAttribute(osg::StateAttribute::ALPHAFUNC))
                     return true;
-            for (const auto* parent : node.getParents())
-                if (const auto* ss = parent->getStateSet())
+            if (path.size() >= 2)
+                if (const auto* ss = path[path.size() - 2]->getStateSet())
                     if (ss->getAttribute(osg::StateAttribute::ALPHAFUNC))
                         return true;
             return false;
