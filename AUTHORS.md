@@ -138,6 +138,7 @@ Programmers
     Julien Voisin (jvoisin/ap0)
     Karl-Felix Glatzer (k1ll)
     Kevin Poitra (PuppyKevin)
+    Kirill Blagodarov (blagish)
     Koncord
     Kurnevsky Evgeny (kurnevsky)
     Lars Söderberg (Lazaroth)
@@ -146,6 +147,7 @@ Programmers
     Leon Krieg (lkrieg)
     Leon Saunders (emoose)
     logzero
+    Logan Sterling (solidest-snake)
     lohikaarme
     Lordrea
     Łukasz Gołębiewski (lukago)

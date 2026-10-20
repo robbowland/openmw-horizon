@@ -7,7 +7,6 @@
 #include <osg/Math>
 #include <osg/ComputeBoundsVisitor>
 #include <osg/Group>
-#include <osg/Timer>
 
 #include <MyGUI_TextIterator.h>
 
@@ -83,6 +82,7 @@
 #include "../mwrender/npcanimation.hpp"
 #include "../mwrender/postprocessor.hpp"
 #include "../mwrender/renderingmanager.hpp"
+#include "../mwrender/sky.hpp"
 #include "../mwrender/vismask.hpp"
 
 #include "../mwscript/globalscripts.hpp"
@@ -1392,11 +1392,12 @@ namespace MWWorld
         mPhysics->updateAnimatedCollisionShape(ptr);
     }
 
-    void World::doPhysics(float duration, osg::Timer_t frameStart, unsigned int frameNumber, osg::Stats& stats)
+    void World::doPhysics(
+        float duration, Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats)
     {
         processDoors(duration);
         mProjectileManager->update(duration);
-        mPhysics->stepSimulation(duration, mDiscardMovements, frameStart, frameNumber, stats);
+        mPhysics->stepSimulation(duration, mDiscardMovements, statsEpoch, frameNumber, stats);
         mProjectileManager->processHits();
         mDiscardMovements = false;
         mPhysics->moveActors();
@@ -1630,12 +1631,12 @@ namespace MWWorld
         }
     }
 
-    void World::updatePhysics(
-        float duration, bool paused, osg::Timer_t frameStart, unsigned int frameNumber, osg::Stats& stats)
+    void World::updatePhysics(float duration, bool paused, Misc::FrameClock::time_point statsEpoch,
+        unsigned int frameNumber, Misc::FrameStats& stats)
     {
         if (!paused)
         {
-            doPhysics(duration, frameStart, frameNumber, stats);
+            doPhysics(duration, statsEpoch, frameNumber, stats);
         }
         else
         {
@@ -2567,9 +2568,8 @@ namespace MWWorld
     osg::Vec3f World::getStormDirection() const
     {
         if (isCellExterior() || isCellQuasiExterior())
-            return mWeatherManager->getStormDirection();
-        else
-            return osg::Vec3f(0, 1, 0);
+            return mRendering->getSkyManager()->getStormParticleDirection();
+        return Weather::defaultDirection();
     }
 
     struct GetContainersOwnedByVisitor
@@ -3883,7 +3883,7 @@ namespace MWWorld
         return mPhysics->isAreaOccupiedByOtherActor(actor.mRef, position, 2 * maxHalfExtent);
     }
 
-    void World::reportStats(unsigned int frameNumber, osg::Stats& stats) const
+    void World::reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const
     {
         DetourNavigator::reportStats(mNavigator->getStats(), frameNumber, stats);
         mPhysics->reportStats(frameNumber, stats);
