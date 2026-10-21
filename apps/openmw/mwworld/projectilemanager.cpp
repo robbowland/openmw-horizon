@@ -472,7 +472,7 @@ namespace MWWorld
                     const float aimZ=std::min(base+2.f*half-4.f,
                         std::max(base+half,target.getCell()->getWaterLevel()+4.f));
                     const float vertical=Misc::WaterProjectile::ballisticAimZ(horizontal,aimZ-pos.z(),speed,
-                        Constants::GravityConst*Constants::UnitsPerMeter*0.1f);
+                        Constants::GravityUnits*0.1f);
                     osg::Vec3f direction=forward*horizontal+osg::Vec3f(0,0,vertical);
                     direction.normalize();
                     state.mVelocity=direction*speed;
