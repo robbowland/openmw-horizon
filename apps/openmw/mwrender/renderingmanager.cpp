@@ -33,7 +33,6 @@
 
 #include <components/settings/values.hpp>
 
-#include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/cullsafeboundsvisitor.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/lightmanager.hpp>
@@ -41,7 +40,9 @@
 #include <components/sceneutil/occlusionculling.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/rtt.hpp>
+#include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/shadow.hpp>
+#include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/stateupdater.hpp>
 #include <components/sceneutil/texmat.hpp>
 #include <components/sceneutil/userdata.hpp>
@@ -221,6 +222,8 @@ namespace MWRender
         , mGroundCoverStore(groundcoverStore)
     {
         bool reverseZ = SceneUtil::AutoDepth::isReversed();
+
+        SceneUtil::Skeleton::setUpdateLodDistance(Settings::game().mActorAnimationLodDistance);
 
         resourceSystem->getSceneManager()->setParticleSystemMask(MWRender::Mask_ParticleSystem);
         resourceSystem->getSceneManager()->setAutoUseNormalMaps(Settings::shaders().mAutoUseObjectNormalMaps);
@@ -1486,7 +1489,11 @@ namespace MWRender
 
         for (Settings::CategorySettingVector::const_iterator it = changed.begin(); it != changed.end(); ++it)
         {
-            if (it->first == "Camera" && it->second == "field of view")
+            if (it->first == "Game" && it->second == "actor animation lod distance")
+            {
+                SceneUtil::Skeleton::setUpdateLodDistance(Settings::game().mActorAnimationLodDistance);
+            }
+            else if (it->first == "Camera" && it->second == "field of view")
             {
                 mFieldOfView = Settings::camera().mFieldOfView;
                 updateProjection = true;

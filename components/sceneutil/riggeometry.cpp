@@ -4,7 +4,6 @@
 
 #include <osgUtil/CullVisitor>
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -22,64 +21,37 @@ namespace SceneUtil
 {
     namespace
     {
-        // QA only: OPENMW_SKIN_EVERY=N re-skins each rig every Nth frame (staggered per rig) and reuses its last
-        // skinned buffer otherwise, as for inactive skeletons; OPENMW_SKIN_STATS=1 logs skinned rigs, vertices and
-        // CPU time every 300 frames. Both off when unset.
-        unsigned int skinEvery()
+        // QA only, both off when unset: OPENMW_SKIN_STATS=1 logs skinned and reused rigs, vertices and CPU time per
+        // frame every 300 frames; OPENMW_SKIN_PREUPLOAD=1 uploads every rig skinned so far from an initial draw
+        // callback on the scene camera, before its pre-render stages, instead of one by one as each rig is drawn.
+        bool skinStatsEnabled()
         {
-            static const unsigned int value = [] {
-                const char* env = std::getenv("OPENMW_SKIN_EVERY");
-                const int n = env ? std::atoi(env) : 1;
-                return static_cast<unsigned int>(n > 1 ? n : 1);
-            }();
+            static const bool value = std::getenv("OPENMW_SKIN_STATS") != nullptr;
             return value;
-        }
-
-        // QA only: OPENMW_SKIN_BUFFERS=3 or 4 rotates that many skinned copies instead of 2, so a frame does not
-        // rewrite a buffer the GPU may still be reading from two frames ago.
-        unsigned int skinBuffers()
-        {
-            static const unsigned int value = [] {
-                const char* env = std::getenv("OPENMW_SKIN_BUFFERS");
-                const int n = env ? std::atoi(env) : 2;
-                return static_cast<unsigned int>(std::clamp(n, 2, 4));
-            }();
-            return value;
-        }
-
-        // QA only: OPENMW_SKIN_FAR_DIST=units re-skins rigs farther than that from the eye every
-        // OPENMW_SKIN_FAR_EVERY (default 4) frames and nearer ones every frame, instead of OPENMW_SKIN_EVERY.
-        float skinFarDistance()
-        {
-            static const float value = [] {
-                const char* env = std::getenv("OPENMW_SKIN_FAR_DIST");
-                return env ? static_cast<float>(std::atof(env)) : 0.f;
-            }();
-            return value;
-        }
-
-        unsigned int skinFarEvery()
-        {
-            static const unsigned int value = [] {
-                const char* env = std::getenv("OPENMW_SKIN_FAR_EVERY");
-                const int n = env ? std::atoi(env) : 4;
-                return static_cast<unsigned int>(n > 1 ? n : 1);
-            }();
-            return value;
-        }
-
-        unsigned int skinEveryFor(osg::NodeVisitor& nv, const osg::Drawable& drawable)
-        {
-            const float farDistance = skinFarDistance();
-            if (farDistance <= 0.f)
-                return skinEvery();
-            return nv.getDistanceToViewPoint(drawable.getBound().center(), true) > farDistance ? skinFarEvery() : 1;
         }
 
         bool skinPreUpload()
         {
             static const bool value = std::getenv("OPENMW_SKIN_PREUPLOAD") != nullptr;
             return value;
+        }
+
+        std::atomic<std::uint64_t> sSkinnedRigs{ 0 };
+        std::atomic<std::uint64_t> sSkinnedVertices{ 0 };
+        std::atomic<std::uint64_t> sReusedRigs{ 0 };
+        std::atomic<std::uint64_t> sSkinNanoseconds{ 0 };
+        std::atomic<unsigned int> sStatsFrame{ 0 };
+
+        void reportSkinStats(unsigned int traversalNumber)
+        {
+            unsigned int last = sStatsFrame.load();
+            if (traversalNumber < last + 300 || !sStatsFrame.compare_exchange_strong(last, traversalNumber))
+                return;
+            const double frames = last == 0 ? 1.0 : static_cast<double>(traversalNumber - last);
+            Log(Debug::Info) << "SKIN_STATS frame " << traversalNumber << " rigs/frame "
+                             << sSkinnedRigs.exchange(0) / frames << " reused/frame " << sReusedRigs.exchange(0) / frames
+                             << " vertices/frame " << sSkinnedVertices.exchange(0) / frames << " cpu_ms/frame "
+                             << sSkinNanoseconds.exchange(0) / frames / 1e6;
         }
 
         // Skinned copies waiting for upload. The cull thread adds a copy after writing and dirtying its arrays, so
@@ -113,30 +85,12 @@ namespace SceneUtil
                 state.unbindVertexBufferObject();
             }
         };
+    }
 
-        bool skinStatsEnabled()
-        {
-            static const bool value = std::getenv("OPENMW_SKIN_STATS") != nullptr;
-            return value;
-        }
-
-        std::atomic<std::uint64_t> sSkinnedRigs{ 0 };
-        std::atomic<std::uint64_t> sSkinnedVertices{ 0 };
-        std::atomic<std::uint64_t> sSkippedRigs{ 0 };
-        std::atomic<std::uint64_t> sSkinNanoseconds{ 0 };
-        std::atomic<unsigned int> sStatsFrame{ 0 };
-
-        void reportSkinStats(unsigned int traversalNumber)
-        {
-            unsigned int last = sStatsFrame.load();
-            if (traversalNumber < last + 300 || !sStatsFrame.compare_exchange_strong(last, traversalNumber))
-                return;
-            const double frames = last == 0 ? 1.0 : static_cast<double>(traversalNumber - last);
-            Log(Debug::Info) << "SKIN_STATS frame " << traversalNumber << " rigs/frame "
-                             << sSkinnedRigs.exchange(0) / frames << " skipped/frame " << sSkippedRigs.exchange(0) / frames
-                             << " vertices/frame " << sSkinnedVertices.exchange(0) / frames << " cpu_ms/frame "
-                             << sSkinNanoseconds.exchange(0) / frames / 1e6;
-        }
+    void RigGeometry::installPreUpload(osg::Camera& camera)
+    {
+        if (skinPreUpload())
+            camera.addInitialDrawCallback(new PreUploadCallback);
     }
 
     RigGeometry::RigGeometry()
@@ -155,12 +109,12 @@ namespace SceneUtil
 
     void RigGeometry::setSourceGeometry(osg::ref_ptr<osg::Geometry> sourceGeometry)
     {
-        for (unsigned int i = 0; i < sMaxBuffers; ++i)
+        for (unsigned int i = 0; i < 2; ++i)
             mGeometry[i] = nullptr;
 
         mSourceGeometry = sourceGeometry;
 
-        for (unsigned int i = 0; i < skinBuffers(); ++i)
+        for (unsigned int i = 0; i < 2; ++i)
         {
             const osg::Geometry& from = *sourceGeometry;
 
@@ -272,26 +226,27 @@ namespace SceneUtil
         }
 
         unsigned int traversalNumber = nv->getTraversalNumber();
-        const unsigned int every = skinEveryFor(*nv, *this);
-        const bool skipThisFrame = every > 1 && mLastFrameNumber != 0 && mLastFrameNumber != traversalNumber
-            && (traversalNumber + static_cast<unsigned int>(reinterpret_cast<std::uintptr_t>(this) >> 6)) % every != 0;
         if (skinStatsEnabled())
-        {
             reportSkinStats(traversalNumber);
-            if (skipThisFrame)
-                ++sSkippedRigs;
-        }
-        if (mLastFrameNumber == traversalNumber || (mLastFrameNumber != 0 && !mSkeleton->getActive()) || skipThisFrame)
+        // Reuse the last result when already skinned this frame, or when the bones have not moved since: the skeleton
+        // is inactive, or its update was skipped this frame (off screen, or distant animation level of detail).
+        if (mLastFrameNumber == traversalNumber
+            || (mLastFrameNumber != 0 && (!mSkeleton->getActive() || mSkeleton->isPoseFrozen(traversalNumber))))
         {
-            osg::Geometry& geom = *getGeometry(mLastFrameNumber);
+            if (skinStatsEnabled() && mLastFrameNumber != traversalNumber)
+                ++sReusedRigs;
+            osg::Geometry& geom = *mGeometry[mCurrentBuffer];
             nv->pushOntoNodePath(&geom);
             nv->apply(geom);
             nv->popFromNodePath();
             return;
         }
-        const auto skinStart = skinStatsEnabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+        const auto skinStart
+            = skinStatsEnabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+        if (mLastFrameNumber != 0)
+            mCurrentBuffer ^= 1u;
         mLastFrameNumber = traversalNumber;
-        osg::Geometry& geom = *getGeometry(mLastFrameNumber);
+        osg::Geometry& geom = *mGeometry[mCurrentBuffer];
 
         mSkeleton->updateBoneMatrices(traversalNumber);
 
@@ -367,13 +322,13 @@ namespace SceneUtil
             std::lock_guard lock(sPendingUploadsMutex);
             sPendingUploads.emplace_back(&geom);
         }
-
         if (skinStatsEnabled())
         {
             ++sSkinnedRigs;
             sSkinnedVertices += positionDst->size();
-            sSkinNanoseconds += static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - skinStart).count());
+            sSkinNanoseconds += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - skinStart)
+                                                                .count());
         }
 
         nv->pushOntoNodePath(&geom);
@@ -424,7 +379,7 @@ namespace SceneUtil
             for (unsigned int i = 0; i < getNumParents(); ++i)
                 getParent(i)->dirtyBound();
 
-            for (unsigned int i = 0; i < skinBuffers(); ++i)
+            for (unsigned int i = 0; i < 2; ++i)
             {
                 osg::Geometry& geom = *mGeometry[i];
                 static_cast<CopyBoundingBoxCallback*>(geom.getComputeBoundingBoxCallback())->boundingBox = _boundingBox;
@@ -538,18 +493,7 @@ namespace SceneUtil
 
     void RigGeometry::accept(osg::PrimitiveFunctor& func) const
     {
-        getGeometry(mLastFrameNumber)->accept(func);
-    }
-
-    void RigGeometry::installPreUpload(osg::Camera& camera)
-    {
-        if (skinPreUpload())
-            camera.addInitialDrawCallback(new PreUploadCallback);
-    }
-
-    osg::Geometry* RigGeometry::getGeometry(unsigned int frame) const
-    {
-        return mGeometry[frame % skinBuffers()].get();
+        mGeometry[mCurrentBuffer]->accept(func);
     }
 
 }

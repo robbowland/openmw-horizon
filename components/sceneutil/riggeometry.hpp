@@ -90,9 +90,7 @@ namespace SceneUtil
         void cull(osg::NodeVisitor* nv);
         void updateBounds(osg::NodeVisitor* nv);
 
-        static constexpr unsigned int sMaxBuffers = 4;
-        osg::ref_ptr<osg::Geometry> mGeometry[sMaxBuffers];
-        osg::Geometry* getGeometry(unsigned int frame) const;
+        osg::ref_ptr<osg::Geometry> mGeometry[2];
 
         osg::ref_ptr<osg::Geometry> mSourceGeometry;
         osg::ref_ptr<const osg::Vec4Array> mSourceTangents;
@@ -112,6 +110,9 @@ namespace SceneUtil
         std::vector<Bone*> mNodes;
 
         unsigned int mLastFrameNumber{ 0 };
+        // Buffer holding the latest skinning result. New results always go to the other one, so a buffer the draw
+        // thread may still be reading from the previous frame is never overwritten (reused results break frame % 2).
+        unsigned int mCurrentBuffer{ 0 };
         bool mBoundsFirstFrame{ true };
 
         bool initFromParentSkeleton(osg::NodeVisitor* nv);
