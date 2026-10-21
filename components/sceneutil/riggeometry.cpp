@@ -1,13 +1,16 @@
 #include "riggeometry.hpp"
 
+#include <osg/GLExtensions>
 #include <osg/MatrixTransform>
 
 #include <osgUtil/CullVisitor>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
@@ -24,6 +27,30 @@ namespace SceneUtil
         // QA only, both off when unset: OPENMW_SKIN_STATS=1 logs skinned and reused rigs, vertices and CPU time per
         // frame every 300 frames; OPENMW_SKIN_PREUPLOAD=1 uploads every rig skinned so far from an initial draw
         // callback on the scene camera, before its pre-render stages, instead of one by one as each rig is drawn.
+        // QA only (with OPENMW_SKIN_STATS): logs once which buffer, uniform and feedback extensions the context has.
+        class GLCapabilityReport : public osg::Camera::DrawCallback
+        {
+        public:
+            void operator()(osg::RenderInfo& renderInfo) const override
+            {
+                if (mDone.exchange(true))
+                    return;
+                const unsigned int contextID = renderInfo.getState()->getContextID();
+                for (const char* name : { "GL_APPLE_flush_buffer_range", "GL_ARB_map_buffer_range",
+                         "GL_ARB_uniform_buffer_object", "GL_EXT_transform_feedback", "GL_ARB_transform_feedback2",
+                         "GL_ARB_vertex_array_object", "GL_APPLE_vertex_array_object", "GL_ARB_texture_buffer_object",
+                         "GL_EXT_texture_buffer_object", "GL_ARB_draw_instanced", "GL_ARB_instanced_arrays",
+                         "GL_EXT_gpu_shader4", "GL_ARB_copy_buffer", "GL_APPLE_client_storage" })
+                    Log(Debug::Info) << "GL_CAPS " << name << " " << osg::isGLExtensionSupported(contextID, name);
+                GLint maxVertexUniforms = 0;
+                glGetIntegerv(GL_MAX_VERTEX_UNIFORM_COMPONENTS, &maxVertexUniforms);
+                Log(Debug::Info) << "GL_CAPS max vertex uniform components " << maxVertexUniforms;
+            }
+
+        private:
+            mutable std::atomic<bool> mDone{ false };
+        };
+
         bool skinStatsEnabled()
         {
             static const bool value = std::getenv("OPENMW_SKIN_STATS") != nullptr;
@@ -39,6 +66,24 @@ namespace SceneUtil
             static const bool value = std::getenv("OPENMW_SKIN_RESPECIFY") != nullptr;
             return value;
         }
+
+        // QA only: OPENMW_SKIN_APPLEMAP=1 rotates four skinned copies, turns off the driver's serialisation of
+        // their buffers (APPLE_flush_buffer_range) and writes each new skin through glMapBuffer. A copy is rewritten
+        // only four skins after it was last drawn, so no queued draw can still read it, and the driver neither waits
+        // nor copies (Apple's guide: double-buffer dynamic data and manage synchronisation with that extension).
+        bool skinAppleMap()
+        {
+            static const bool value = std::getenv("OPENMW_SKIN_APPLEMAP") != nullptr;
+            return value;
+        }
+
+        unsigned int skinBufferCount()
+        {
+            return skinAppleMap() ? 4 : 2;
+        }
+
+        constexpr GLenum sBufferSerializedModifyApple = 0x8A12;
+        using BufferParameteriApple = void(GL_APIENTRY*)(GLenum, GLenum, GLint);
 
         class RespecifyUploadCallback : public osg::Drawable::DrawCallback
         {
@@ -63,8 +108,11 @@ namespace SceneUtil
                         if (glbo == nullptr || glbo->getGLObjectID() == 0 || glbo->isDirty())
                             continue;
                         ext->glBindBuffer(GL_ARRAY_BUFFER_ARB, glbo->getGLObjectID());
-                        ext->glBufferData(
-                            GL_ARRAY_BUFFER_ARB, array->getTotalDataSize(), array->getDataPointer(), GL_STATIC_DRAW_ARB);
+                        if (skinAppleMap())
+                            writeMapped(*ext, glbo->getGLObjectID(), *array);
+                        else
+                            ext->glBufferData(GL_ARRAY_BUFFER_ARB, array->getTotalDataSize(), array->getDataPointer(),
+                                GL_STATIC_DRAW_ARB);
                     }
                     ext->glBindBuffer(GL_ARRAY_BUFFER_ARB, 0);
                 }
@@ -72,7 +120,27 @@ namespace SceneUtil
             }
 
         private:
+            void writeMapped(osg::GLExtensions& ext, GLuint id, const osg::Array& array) const
+            {
+                static const auto bufferParameteri
+                    = reinterpret_cast<BufferParameteriApple>(osg::getGLExtensionFuncPtr("glBufferParameteriAPPLE"));
+                if (std::find(mUnserialized.begin(), mUnserialized.end(), id) == mUnserialized.end())
+                {
+                    if (bufferParameteri != nullptr)
+                        bufferParameteri(GL_ARRAY_BUFFER_ARB, sBufferSerializedModifyApple, GL_FALSE);
+                    mUnserialized.push_back(id);
+                }
+                if (void* dst = ext.glMapBuffer(GL_ARRAY_BUFFER_ARB, GL_WRITE_ONLY_ARB))
+                {
+                    std::memcpy(dst, array.getDataPointer(), array.getTotalDataSize());
+                    ext.glUnmapBuffer(GL_ARRAY_BUFFER_ARB);
+                }
+                else
+                    ext.glBufferSubData(GL_ARRAY_BUFFER_ARB, 0, array.getTotalDataSize(), array.getDataPointer());
+            }
+
             mutable std::atomic<bool> mPending{ false };
+            mutable std::vector<GLuint> mUnserialized;
         };
 
         bool skinPreUpload()
@@ -136,6 +204,8 @@ namespace SceneUtil
     {
         if (skinPreUpload())
             camera.addInitialDrawCallback(new PreUploadCallback);
+        if (skinStatsEnabled())
+            camera.addInitialDrawCallback(new GLCapabilityReport);
     }
 
     RigGeometry::RigGeometry()
@@ -154,12 +224,12 @@ namespace SceneUtil
 
     void RigGeometry::setSourceGeometry(osg::ref_ptr<osg::Geometry> sourceGeometry)
     {
-        for (unsigned int i = 0; i < 2; ++i)
+        for (unsigned int i = 0; i < sMaxBuffers; ++i)
             mGeometry[i] = nullptr;
 
         mSourceGeometry = sourceGeometry;
 
-        for (unsigned int i = 0; i < 2; ++i)
+        for (unsigned int i = 0; i < skinBufferCount(); ++i)
         {
             const osg::Geometry& from = *sourceGeometry;
 
@@ -183,7 +253,7 @@ namespace SceneUtil
             // assign a dedicated VBO to make sure that modifications don't interfere with source geometry's VBO.
             osg::ref_ptr<osg::VertexBufferObject> vbo(new osg::VertexBufferObject);
             vbo->setUsage(GL_DYNAMIC_DRAW_ARB);
-            const bool respecify = skinRespecify() && from.getDrawCallback() == nullptr;
+            const bool respecify = (skinRespecify() || skinAppleMap()) && from.getDrawCallback() == nullptr;
             const auto arrayVbo = [&] {
                 if (!respecify)
                     return vbo;
@@ -299,7 +369,7 @@ namespace SceneUtil
         const auto skinStart
             = skinStatsEnabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
         if (mLastFrameNumber != 0)
-            mCurrentBuffer ^= 1u;
+            mCurrentBuffer = (mCurrentBuffer + 1) % skinBufferCount();
         mLastFrameNumber = traversalNumber;
         osg::Geometry& geom = *mGeometry[mCurrentBuffer];
 
@@ -439,7 +509,7 @@ namespace SceneUtil
             for (unsigned int i = 0; i < getNumParents(); ++i)
                 getParent(i)->dirtyBound();
 
-            for (unsigned int i = 0; i < 2; ++i)
+            for (unsigned int i = 0; i < skinBufferCount(); ++i)
             {
                 osg::Geometry& geom = *mGeometry[i];
                 static_cast<CopyBoundingBoxCallback*>(geom.getComputeBoundingBoxCallback())->boundingBox = _boundingBox;
