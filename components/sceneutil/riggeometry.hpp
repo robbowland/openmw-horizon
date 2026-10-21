@@ -1,6 +1,7 @@
 #ifndef OPENMW_COMPONENTS_NIFOSG_RIGGEOMETRY_H
 #define OPENMW_COMPONENTS_NIFOSG_RIGGEOMETRY_H
 
+#include <osg/Camera>
 #include <osg/Geometry>
 #include <osg/Matrixf>
 
@@ -38,6 +39,10 @@ namespace SceneUtil
         // geometries in separate frames but this method is only called once. Alternatively we could compile just the
         // static parts of the model.
         void compileGLObjects(osg::RenderInfo& renderInfo) const override {}
+
+        /// QA only (OPENMW_SKIN_PREUPLOAD=1): upload every rig skinned so far at the start of the camera's draw,
+        /// before its pre-render stages, instead of one by one as each rig is drawn. Does nothing when unset.
+        static void installPreUpload(osg::Camera& camera);
 
         struct BoneInfo
         {

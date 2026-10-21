@@ -9,6 +9,8 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <mutex>
+#include <vector>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/strings/algorithm.hpp>
@@ -44,6 +46,73 @@ namespace SceneUtil
             }();
             return value;
         }
+
+        // QA only: OPENMW_SKIN_FAR_DIST=units re-skins rigs farther than that from the eye every
+        // OPENMW_SKIN_FAR_EVERY (default 4) frames and nearer ones every frame, instead of OPENMW_SKIN_EVERY.
+        float skinFarDistance()
+        {
+            static const float value = [] {
+                const char* env = std::getenv("OPENMW_SKIN_FAR_DIST");
+                return env ? static_cast<float>(std::atof(env)) : 0.f;
+            }();
+            return value;
+        }
+
+        unsigned int skinFarEvery()
+        {
+            static const unsigned int value = [] {
+                const char* env = std::getenv("OPENMW_SKIN_FAR_EVERY");
+                const int n = env ? std::atoi(env) : 4;
+                return static_cast<unsigned int>(n > 1 ? n : 1);
+            }();
+            return value;
+        }
+
+        unsigned int skinEveryFor(osg::NodeVisitor& nv, const osg::Drawable& drawable)
+        {
+            const float farDistance = skinFarDistance();
+            if (farDistance <= 0.f)
+                return skinEvery();
+            return nv.getDistanceToViewPoint(drawable.getBound().center(), true) > farDistance ? skinFarEvery() : 1;
+        }
+
+        bool skinPreUpload()
+        {
+            static const bool value = std::getenv("OPENMW_SKIN_PREUPLOAD") != nullptr;
+            return value;
+        }
+
+        // Skinned copies waiting for upload. The cull thread adds a copy after writing and dirtying its arrays, so
+        // the draw thread may upload any copy it finds here, including one skinned for the next frame.
+        std::mutex sPendingUploadsMutex;
+        std::vector<osg::ref_ptr<osg::Geometry>> sPendingUploads;
+
+        class PreUploadCallback : public osg::Camera::DrawCallback
+        {
+        public:
+            void operator()(osg::RenderInfo& renderInfo) const override
+            {
+                std::vector<osg::ref_ptr<osg::Geometry>> due;
+                {
+                    std::lock_guard lock(sPendingUploadsMutex);
+                    due.swap(sPendingUploads);
+                }
+                if (due.empty())
+                    return;
+                osg::State& state = *renderInfo.getState();
+                for (const osg::ref_ptr<osg::Geometry>& geom : due)
+                {
+                    osg::Array* vertices = geom->getVertexArray();
+                    osg::VertexBufferObject* vbo = vertices ? vertices->getVertexBufferObject() : nullptr;
+                    if (vbo == nullptr)
+                        continue;
+                    osg::GLBufferObject* glbo = vbo->getOrCreateGLBufferObject(state.getContextID());
+                    if (glbo != nullptr && glbo->isDirty())
+                        state.bindVertexBufferObject(glbo);
+                }
+                state.unbindVertexBufferObject();
+            }
+        };
 
         bool skinStatsEnabled()
         {
@@ -203,7 +272,7 @@ namespace SceneUtil
         }
 
         unsigned int traversalNumber = nv->getTraversalNumber();
-        const unsigned int every = skinEvery();
+        const unsigned int every = skinEveryFor(*nv, *this);
         const bool skipThisFrame = every > 1 && mLastFrameNumber != 0 && mLastFrameNumber != traversalNumber
             && (traversalNumber + static_cast<unsigned int>(reinterpret_cast<std::uintptr_t>(this) >> 6)) % every != 0;
         if (skinStatsEnabled())
@@ -292,6 +361,12 @@ namespace SceneUtil
             tangentDst->dirty();
 
         geom.osg::Drawable::dirtyGLObjects();
+
+        if (skinPreUpload())
+        {
+            std::lock_guard lock(sPendingUploadsMutex);
+            sPendingUploads.emplace_back(&geom);
+        }
 
         if (skinStatsEnabled())
         {
@@ -464,6 +539,12 @@ namespace SceneUtil
     void RigGeometry::accept(osg::PrimitiveFunctor& func) const
     {
         getGeometry(mLastFrameNumber)->accept(func);
+    }
+
+    void RigGeometry::installPreUpload(osg::Camera& camera)
+    {
+        if (skinPreUpload())
+            camera.addInitialDrawCallback(new PreUploadCallback);
     }
 
     osg::Geometry* RigGeometry::getGeometry(unsigned int frame) const
