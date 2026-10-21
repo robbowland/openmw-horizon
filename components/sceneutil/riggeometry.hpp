@@ -85,7 +85,8 @@ namespace SceneUtil
         void cull(osg::NodeVisitor* nv);
         void updateBounds(osg::NodeVisitor* nv);
 
-        osg::ref_ptr<osg::Geometry> mGeometry[2];
+        static constexpr unsigned int sMaxBuffers = 4;
+        osg::ref_ptr<osg::Geometry> mGeometry[sMaxBuffers];
         osg::Geometry* getGeometry(unsigned int frame) const;
 
         osg::ref_ptr<osg::Geometry> mSourceGeometry;
