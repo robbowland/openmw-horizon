@@ -2,6 +2,15 @@ Shaders Settings
 ################
 
 .. omw-setting::
+   :title: hardware skinning
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   Skin NPCs and creatures on the GPU. Rigs with at most 64 bones keep their vertices and send a bone palette each
+   frame; the vertex shader blends at most four bones per vertex. Takes effect at startup.
+
+.. omw-setting::
    :title: force per pixel lighting
    :type: boolean
    :range: true, false

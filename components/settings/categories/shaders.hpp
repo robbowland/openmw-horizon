@@ -21,6 +21,7 @@ namespace Settings
         SettingValue<bool> mForcePerPixelLighting{ mIndex, "Shaders", "force per pixel lighting" };
         SettingValue<bool> mClampLighting{ mIndex, "Shaders", "clamp lighting" };
         SettingValue<bool> mParticlePointLighting{ mIndex, "Shaders", "particle point lighting" };
+        SettingValue<bool> mHardwareSkinning{ mIndex, "Shaders", "hardware skinning" };
         SettingValue<bool> mAutoUseObjectNormalMaps{ mIndex, "Shaders", "auto use object normal maps" };
         SettingValue<bool> mAutoUseObjectSpecularMaps{ mIndex, "Shaders", "auto use object specular maps" };
         SettingValue<bool> mAutoUseTerrainNormalMaps{ mIndex, "Shaders", "auto use terrain normal maps" };

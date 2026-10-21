@@ -224,6 +224,7 @@ namespace MWRender
         bool reverseZ = SceneUtil::AutoDepth::isReversed();
 
         SceneUtil::Skeleton::setUpdateLodDistance(Settings::game().mActorAnimationLodDistance);
+        SceneUtil::RigGeometry::setHardwareSkinning(Settings::shaders().mHardwareSkinning);
 
         resourceSystem->getSceneManager()->setParticleSystemMask(MWRender::Mask_ParticleSystem);
         resourceSystem->getSceneManager()->setAutoUseNormalMaps(Settings::shaders().mAutoUseObjectNormalMaps);
@@ -277,6 +278,8 @@ namespace MWRender
         globalDefines["exponentialFog"] = exponentialFog ? "1" : "0";
         globalDefines["skyBlending"] = mSkyBlending ? "1" : "0";
         globalDefines["particlePointLighting"] = Settings::shaders().mParticlePointLighting ? "1" : "0";
+        // Set per program by the shader visitor for rigs skinned on the GPU.
+        globalDefines["skinned"] = "0";
 
         for (auto itr = lightDefines.begin(); itr != lightDefines.end(); itr++)
             globalDefines[itr->first] = itr->second;

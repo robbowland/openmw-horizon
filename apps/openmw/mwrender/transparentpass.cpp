@@ -43,6 +43,7 @@ namespace MWRender
 
         mStateSet->setAttributeAndModes(new osg::BlendFunc, modeOff);
         mStateSet->setAttributeAndModes(shaderManager.getProgram("depthclipped", defines), modeOn);
+        mStateSet->addUniform(new osg::Uniform("skinned", false));
         mStateSet->setAttributeAndModes(new SceneUtil::AutoDepth, modeOn);
     }
 

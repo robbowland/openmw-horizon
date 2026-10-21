@@ -222,14 +222,100 @@ namespace SceneUtil
         setNumChildrenRequiringUpdateTraversal(1);
     }
 
+    bool RigGeometry::sHardwareSkinning = false;
+
+    void RigGeometry::setHardwareSkinning(bool enabled)
+    {
+        sHardwareSkinning = enabled;
+    }
+
+    bool RigGeometry::usesHardwareSkinning() const
+    {
+        return sHardwareSkinning && mData != nullptr && !mData->mBones.empty() && mData->mBones.size() <= sMaxGpuBones
+            && mSourceGeometry != nullptr && mSourceGeometry->getVertexArray() != nullptr;
+    }
+
+    unsigned int RigGeometry::bufferCount() const
+    {
+        return mHardware ? 2 : skinBufferCount();
+    }
+
     void RigGeometry::setSourceGeometry(osg::ref_ptr<osg::Geometry> sourceGeometry)
+    {
+        mSourceGeometry = sourceGeometry;
+        mSourceTangents = dynamic_cast<const osg::Vec4Array*>(sourceGeometry->getTexCoordArray(7));
+        setupGeometry();
+    }
+
+    namespace
+    {
+        // The four strongest bones of each vertex with weights renormalised to one, in the attribute layout of
+        // lib/core/skinning.glsl.
+        template <class Influences>
+        void buildGpuInfluences(const Influences& influences, std::size_t vertexCount, osg::Vec4ubArray& indices,
+            osg::Vec4Array& weights)
+        {
+            indices.assign(vertexCount, osg::Vec4ub(0, 0, 0, 0));
+            weights.assign(vertexCount, osg::Vec4(0.f, 0.f, 0.f, 0.f));
+            for (const auto& [boneWeights, vertices] : influences)
+            {
+                auto strongest = boneWeights;
+                std::sort(strongest.begin(), strongest.end(),
+                    [](const auto& left, const auto& right) { return left.second > right.second; });
+                if (strongest.size() > 4)
+                    strongest.resize(4);
+                float total = 0.f;
+                for (const auto& [index, weight] : strongest)
+                    total += weight;
+                osg::Vec4ub vertexIndices(0, 0, 0, 0);
+                osg::Vec4 vertexWeights(0.f, 0.f, 0.f, 0.f);
+                for (std::size_t i = 0; i < strongest.size(); ++i)
+                {
+                    vertexIndices[i] = static_cast<unsigned char>(strongest[i].first);
+                    vertexWeights[i] = total > 0.f ? strongest[i].second / total : 0.f;
+                }
+                for (unsigned short vertex : vertices)
+                {
+                    if (vertex >= vertexCount)
+                        continue;
+                    indices[vertex] = vertexIndices;
+                    weights[vertex] = vertexWeights;
+                }
+            }
+        }
+    }
+
+    void RigGeometry::setupGeometry()
     {
         for (unsigned int i = 0; i < sMaxBuffers; ++i)
             mGeometry[i] = nullptr;
+        mQueryGeometry = nullptr;
 
-        mSourceGeometry = sourceGeometry;
+        const osg::ref_ptr<osg::Geometry>& sourceGeometry = mSourceGeometry;
+        mHardware = usesHardwareSkinning();
 
-        for (unsigned int i = 0; i < skinBufferCount(); ++i)
+        osg::ref_ptr<osg::Vec4ubArray> gpuIndices;
+        osg::ref_ptr<osg::Vec4Array> gpuWeights;
+        if (mHardware)
+        {
+            std::lock_guard lock(mData->mGpuMutex);
+            if (mData->mGpuIndices == nullptr)
+            {
+                const std::size_t vertexCount = sourceGeometry->getVertexArray()->getNumElements();
+                osg::ref_ptr<osg::Vec4ubArray> indices = new osg::Vec4ubArray;
+                osg::ref_ptr<osg::Vec4Array> weights = new osg::Vec4Array;
+                buildGpuInfluences(mData->mInfluences, vertexCount, *indices, *weights);
+                // Own buffers: the copies share the source's buffer, which these arrays must not join.
+                indices->setVertexBufferObject(new osg::VertexBufferObject);
+                weights->setVertexBufferObject(new osg::VertexBufferObject);
+                mData->mGpuIndices = std::move(indices);
+                mData->mGpuWeights = std::move(weights);
+            }
+            gpuIndices = mData->mGpuIndices;
+            gpuWeights = mData->mGpuWeights;
+        }
+
+        for (unsigned int i = 0; i < bufferCount(); ++i)
         {
             const osg::Geometry& from = *sourceGeometry;
 
@@ -248,6 +334,20 @@ namespace SceneUtil
             to.setCullingActive(false); // make sure to disable culling since that's handled by this class
             to.setComputeBoundingBoxCallback(new CopyBoundingBoxCallback());
             to.setComputeBoundingSphereCallback(new CopyBoundingSphereCallback());
+
+            if (mHardware)
+            {
+                // The source vertices are drawn as they are; each copy carries its own palette, written in cull.
+                osg::ref_ptr<osg::StateSet> stateSet = from.getStateSet() != nullptr
+                    ? new osg::StateSet(*from.getStateSet(), osg::CopyOp::SHALLOW_COPY)
+                    : new osg::StateSet;
+                stateSet->addUniform(new osg::Uniform(osg::Uniform::FLOAT_MAT4, "bonePalette", sMaxGpuBones));
+                stateSet->addUniform(new osg::Uniform("skinned", true));
+                to.setStateSet(stateSet);
+                to.setVertexAttribArray(sBoneIndexAttribute, gpuIndices, osg::Array::BIND_PER_VERTEX);
+                to.setVertexAttribArray(sBoneWeightAttribute, gpuWeights, osg::Array::BIND_PER_VERTEX);
+                continue;
+            }
 
             // vertices and normals are modified every frame, so we need to deep copy them.
             // assign a dedicated VBO to make sure that modifications don't interfere with source geometry's VBO.
@@ -283,16 +383,13 @@ namespace SceneUtil
                 }
             }
 
-            if (const osg::Vec4Array* tangents = dynamic_cast<const osg::Vec4Array*>(from.getTexCoordArray(7)))
+            if (const osg::Vec4Array* tangents = mSourceTangents.get())
             {
-                mSourceTangents = tangents;
                 osg::ref_ptr<osg::Array> tangentArray
                     = static_cast<osg::Array*>(tangents->clone(osg::CopyOp::DEEP_COPY_ALL));
                 tangentArray->setVertexBufferObject(arrayVbo());
                 to.setTexCoordArray(7, tangentArray, osg::Array::BIND_PER_VERTEX);
             }
-            else
-                mSourceTangents = nullptr;
         }
     }
 
@@ -353,6 +450,10 @@ namespace SceneUtil
         unsigned int traversalNumber = nv->getTraversalNumber();
         if (skinStatsEnabled())
             reportSkinStats(traversalNumber);
+        // A rig built from its source before its bones were set (the NIF loader's order) picks its mode here, before
+        // any of its copies has been drawn.
+        if (mLastFrameNumber == 0 && mHardware != usesHardwareSkinning())
+            setupGeometry();
         // Reuse the last result when already skinned this frame, or when the bones have not moved since: the skeleton
         // is inactive, or its update was skipped this frame (off screen, or distant animation level of detail).
         if (mLastFrameNumber == traversalNumber
@@ -369,11 +470,39 @@ namespace SceneUtil
         const auto skinStart
             = skinStatsEnabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
         if (mLastFrameNumber != 0)
-            mCurrentBuffer = (mCurrentBuffer + 1) % skinBufferCount();
+            mCurrentBuffer = (mCurrentBuffer + 1) % bufferCount();
         mLastFrameNumber = traversalNumber;
         osg::Geometry& geom = *mGeometry[mCurrentBuffer];
 
         mSkeleton->updateBoneMatrices(traversalNumber);
+
+        if (mHardware)
+        {
+            osg::Matrixf skinTransform;
+            if (mSkinToSkelMatrix)
+                skinTransform = (*mSkinToSkelMatrix) * mData->mTransform;
+            else
+                skinTransform = mData->mTransform;
+
+            osg::Uniform* palette = geom.getStateSet()->getUniform("bonePalette");
+            mPalette.resize(mNodes.size());
+            for (std::size_t i = 0; i < mNodes.size(); ++i)
+            {
+                // A bone the skeleton lacks contributes nothing, as on the CPU.
+                if (mNodes[i] != nullptr)
+                    mPalette[i] = mData->mBones[i].mInvBindMatrix * mNodes[i]->mMatrixInSkeletonSpace * skinTransform;
+                else
+                    mPalette[i] = osg::Matrixf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                palette->setElement(static_cast<unsigned int>(i), mPalette[i]);
+            }
+            if (skinStatsEnabled())
+                ++sSkinnedRigs;
+
+            nv->pushOntoNodePath(&geom);
+            nv->apply(geom);
+            nv->popFromNodePath();
+            return;
+        }
 
         // skinning
         const osg::Vec3Array* positionSrc = static_cast<osg::Vec3Array*>(mSourceGeometry->getVertexArray());
@@ -509,7 +638,7 @@ namespace SceneUtil
             for (unsigned int i = 0; i < getNumParents(); ++i)
                 getParent(i)->dirtyBound();
 
-            for (unsigned int i = 0; i < skinBufferCount(); ++i)
+            for (unsigned int i = 0; i < bufferCount(); ++i)
             {
                 osg::Geometry& geom = *mGeometry[i];
                 static_cast<CopyBoundingBoxCallback*>(geom.getComputeBoundingBoxCallback())->boundingBox = _boundingBox;
@@ -623,7 +752,45 @@ namespace SceneUtil
 
     void RigGeometry::accept(osg::PrimitiveFunctor& func) const
     {
-        mGeometry[mCurrentBuffer]->accept(func);
+        if (!mHardware || mPalette.empty())
+        {
+            mGeometry[mCurrentBuffer]->accept(func);
+            return;
+        }
+
+        // Ray queries need posed vertices, which a GPU-skinned rig never has on the CPU: skin a private copy from the
+        // last palette, at most once per skinned frame.
+        if (mQueryGeometry == nullptr)
+        {
+            mQueryGeometry = new osg::Geometry(*mSourceGeometry, osg::CopyOp::SHALLOW_COPY);
+            osg::ref_ptr<osg::Array> positions
+                = static_cast<osg::Array*>(mSourceGeometry->getVertexArray()->clone(osg::CopyOp::DEEP_COPY_ALL));
+            // Its own buffer object: otherwise setVertexArray adds it to the source's buffer, which every GPU-skinned
+            // instance draws from, and rewriting or freeing it there races the draw thread.
+            positions->setVertexBufferObject(new osg::VertexBufferObject);
+            mQueryGeometry->setVertexArray(positions);
+            mQueryFrame = 0;
+        }
+        if (mQueryFrame != mLastFrameNumber)
+        {
+            const osg::Vec3Array* positionSrc = static_cast<const osg::Vec3Array*>(mSourceGeometry->getVertexArray());
+            osg::Vec3Array* positionDst = static_cast<osg::Vec3Array*>(mQueryGeometry->getVertexArray());
+            for (const auto& [influences, vertices] : mData->mInfluences)
+            {
+                osg::Matrixf resultMat(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                for (const auto& [index, weight] : influences)
+                {
+                    const float* boneMatPtr = mPalette[index].ptr();
+                    float* resultMatPtr = resultMat.ptr();
+                    for (int i = 0; i < 16; ++i, ++resultMatPtr, ++boneMatPtr)
+                        *resultMatPtr += *boneMatPtr * weight;
+                }
+                for (unsigned short vertex : vertices)
+                    (*positionDst)[vertex] = resultMat.preMult((*positionSrc)[vertex]);
+            }
+            mQueryFrame = mLastFrameNumber;
+        }
+        mQueryGeometry->accept(func);
     }
 
 }

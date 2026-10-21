@@ -87,26 +87,40 @@ uniform vec2 screenRes;
 
 centroid varying vec4 passColor;
 
+#if @skinned
+#include "lib/core/skinning.glsl"
+#endif
+
 void main(void)
 {
+    vec4 skinnedVertex = gl_Vertex;
+    vec3 skinnedNormal = gl_Normal;
+    vec4 skinnedTangent = gl_MultiTexCoord7;
+#if @skinned
+    mat4 skinning = skinMatrix();
+    skinnedVertex = skinning * gl_Vertex;
+    skinnedNormal = mat3(skinning) * gl_Normal;
+    skinnedTangent = vec4(mat3(skinning) * gl_MultiTexCoord7.xyz, gl_MultiTexCoord7.w);
+#endif
+
     Material material = getMaterial();
 
 #if @particleOcclusion
     mat4 model = osg_ViewMatrixInverse * gl_ModelViewMatrix;
-    orthoDepthMapCoord = ((depthSpaceMatrix * model) * vec4(gl_Vertex.xyz, 1.0)).xyz;
+    orthoDepthMapCoord = ((depthSpaceMatrix * model) * vec4(skinnedVertex.xyz, 1.0)).xyz;
 #endif
 
-    gl_Position = modelToClip(gl_Vertex);
+    gl_Position = modelToClip(skinnedVertex);
 
-    vec4 viewPos = modelToView(gl_Vertex);
+    vec4 viewPos = modelToView(skinnedVertex);
     gl_ClipVertex = viewPos;
     passColor = gl_Color;
     passViewPos = viewPos.xyz;
-    passNormal = gl_Normal.xyz;
+    passNormal = skinnedNormal.xyz;
     normalToViewMatrix = gl_NormalMatrix;
 
 #if @normalMap || @diffuseParallax
-    passTangent = gl_MultiTexCoord7.xyzw;
+    passTangent = skinnedTangent.xyzw;
     normalToViewMatrix *= generateTangentSpace(passTangent, passNormal);
 #endif
 

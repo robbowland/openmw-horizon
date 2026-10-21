@@ -5,6 +5,7 @@
 #include <osg/AlphaFunc>
 #include <osg/Program>
 #include <osg/StateSet>
+#include <osg/Uniform>
 #include <osgUtil/StateGraph>
 
 #include <components/sceneutil/material.hpp>
@@ -115,6 +116,14 @@ namespace SceneUtil
                 // under it unless GL_CULL_FACE is off or we flip face culling.
                 found = attributes.find(std::make_pair(osg::StateAttribute::FRONTFACE, 0));
                 if (found != attributes.end())
+                    state.mImportantState = true;
+            }
+
+            // A rig skinned on the GPU carries its palette in its own state, which the caster must keep.
+            if (const osg::Uniform* skinned = ss->getUniform("skinned"))
+            {
+                bool enabled = false;
+                if (skinned->get(enabled) && enabled)
                     state.mImportantState = true;
             }
 

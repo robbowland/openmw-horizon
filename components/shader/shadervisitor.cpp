@@ -156,6 +156,7 @@ namespace Shader
         , mReconstructNormalZ(false)
         , mTexStageRequiringTangents(-1)
         , mSoftParticles(false)
+        , mSkinned(false)
         , mNode(nullptr)
     {
     }
@@ -550,6 +551,7 @@ namespace Shader
         defineMap["diffuseParallax"] = reqs.mDiffuseHeight ? "1" : "0";
         defineMap["parallax"] = reqs.mNormalHeight ? "1" : "0";
         defineMap["reconstructNormalZ"] = reqs.mReconstructNormalZ ? "1" : "0";
+        defineMap["skinned"] = reqs.mSkinned ? "1" : "0";
         defineMap["alphaFunc"] = std::to_string(reqs.mAlphaFunc);
         defineMap["additiveBlending"] = reqs.mAdditiveBlending ? "1" : "0";
 
@@ -751,7 +753,10 @@ namespace Shader
 
     void ShaderVisitor::apply(osg::Drawable& drawable)
     {
-        bool needPop = drawable.getStateSet() || mRequirements.empty();
+        // A rig skinned on the GPU needs its own program variant, so it never shares its parent's requirements.
+        const auto* rigGeometry = dynamic_cast<const SceneUtil::RigGeometry*>(&drawable);
+        const bool gpuSkinned = rigGeometry != nullptr && rigGeometry->usesHardwareSkinning();
+        bool needPop = drawable.getStateSet() || mRequirements.empty() || gpuSkinned;
 
         // We need to push and pop a requirements object because particle systems can have
         // different shader requirements to other drawables, so might need a different shader variant.
@@ -765,6 +770,9 @@ namespace Shader
             if (drawable.getStateSet())
                 applyStateSet(drawable.getStateSet(), drawable);
         }
+
+        if (gpuSkinned)
+            mRequirements.back().mSkinned = true;
 
         const ShaderRequirements& reqs = mRequirements.back();
         createProgram(reqs);

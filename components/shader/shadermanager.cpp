@@ -19,6 +19,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/files/conversion.hpp>
+#include <components/sceneutil/riggeometry.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/conversion.hpp>
@@ -688,6 +689,10 @@ namespace Shader
                 : new SamplerProgram(samplers);
             program->addShader(vertexShader);
             program->addShader(fragmentShader);
+            // GPU skinning attributes (lib/core/skinning.glsl) at the locations RigGeometry feeds; unused names are
+            // ignored by programs without them.
+            program->addBindAttribLocation("aBoneIndex", SceneUtil::RigGeometry::sBoneIndexAttribute);
+            program->addBindAttribLocation("aBoneWeight", SceneUtil::RigGeometry::sBoneWeightAttribute);
             addLinkedShaders(vertexShader, program);
             addLinkedShaders(fragmentShader, program);
             found = mPrograms.insert(std::make_pair(std::make_pair(vertexShader, fragmentShader), program)).first;

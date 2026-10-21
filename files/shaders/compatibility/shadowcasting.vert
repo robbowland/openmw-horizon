@@ -13,14 +13,22 @@ uniform bool alphaTestShadows = true;
 uniform float alpha;
 uniform float actorFade;
 uniform mat4 texMat0;
+// Set by rigs skinned on the GPU; the casting programs override their own, so the switch is a uniform.
+uniform bool skinned;
+
+#include "lib/core/skinning.glsl"
 
 void main(void)
 {
     Material material = getMaterial();
 
-    gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+    vec4 vertex = gl_Vertex;
+    if (skinned)
+        vertex = skinMatrix() * gl_Vertex;
 
-    vec4 viewPos = (gl_ModelViewMatrix * gl_Vertex);
+    gl_Position = gl_ModelViewProjectionMatrix * vertex;
+
+    vec4 viewPos = (gl_ModelViewMatrix * vertex);
     gl_ClipVertex = viewPos;
 
     if (useDiffuseMapForShadowAlpha)

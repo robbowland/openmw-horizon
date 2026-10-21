@@ -6,6 +6,7 @@
 #include <osg/Matrixf>
 
 #include <memory>
+#include <mutex>
 #include <string_view>
 
 namespace SceneUtil
@@ -43,6 +44,15 @@ namespace SceneUtil
         /// QA only (OPENMW_SKIN_PREUPLOAD=1): upload every rig skinned so far at the start of the camera's draw,
         /// before its pre-render stages, instead of one by one as each rig is drawn. Does nothing when unset.
         static void installPreUpload(osg::Camera& camera);
+
+        /// GPU skinning ([Shaders] hardware skinning): a rig with at most sMaxGpuBones bones keeps its source vertices
+        /// and gets a bone palette uniform each frame instead of new vertices; the vertex shader blends at most four
+        /// bones per vertex (lib/core/skinning.glsl). Set before any rig is created.
+        static void setHardwareSkinning(bool enabled);
+        bool usesHardwareSkinning() const;
+        static constexpr unsigned int sMaxGpuBones = 64;
+        static constexpr unsigned int sBoneIndexAttribute = 6;
+        static constexpr unsigned int sBoneWeightAttribute = 7;
 
         struct BoneInfo
         {
@@ -90,6 +100,10 @@ namespace SceneUtil
         void cull(osg::NodeVisitor* nv);
         void updateBounds(osg::NodeVisitor* nv);
 
+        /// Builds the drawn copies of the source geometry for the current skinning mode.
+        void setupGeometry();
+        unsigned int bufferCount() const;
+
         static constexpr unsigned int sMaxBuffers = 4;
         osg::ref_ptr<osg::Geometry> mGeometry[sMaxBuffers];
 
@@ -106,6 +120,12 @@ namespace SceneUtil
             std::vector<std::pair<BoneWeights, VertexList>> mInfluences;
             osg::Matrixf mTransform;
             std::string mRootBone;
+
+            // GPU skinning: the four strongest bones of each vertex and their renormalised weights, shared by every
+            // instance of the rig and built on first use.
+            osg::ref_ptr<osg::Vec4ubArray> mGpuIndices;
+            osg::ref_ptr<osg::Vec4Array> mGpuWeights;
+            std::mutex mGpuMutex;
         };
         std::shared_ptr<InfluenceData> mData;
         std::vector<Bone*> mNodes;
@@ -115,6 +135,14 @@ namespace SceneUtil
         // thread may still be reading from the previous frame is never overwritten (reused results break frame % 2).
         unsigned int mCurrentBuffer{ 0 };
         bool mBoundsFirstFrame{ true };
+
+        // GPU skinning state: the copies share the source vertices; the last palette serves ray queries, which skin a
+        // CPU copy on demand.
+        bool mHardware{ false };
+        std::vector<osg::Matrixf> mPalette;
+        mutable osg::ref_ptr<osg::Geometry> mQueryGeometry;
+        mutable unsigned int mQueryFrame{ 0 };
+        static bool sHardwareSkinning;
 
         bool initFromParentSkeleton(osg::NodeVisitor* nv);
 

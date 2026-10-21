@@ -108,6 +108,9 @@ namespace Shader
 
             bool mSoftParticles;
 
+            // A rig skinned on the GPU: its program gets the skinning vertex path.
+            bool mSkinned;
+
             // the Node that requested these requirements
             osg::Node* mNode;
         };

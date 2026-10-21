@@ -1739,6 +1739,9 @@ void MWShadowTechnique::createShaders()
     unsigned int _baseTextureUnit = 0;
 
     _shadowCastingStateSet = new osg::StateSet;
+    // Casters skinned on the GPU switch this on in their own state; the casting programs keep uniform values between
+    // draws, so everything else needs it off.
+    _shadowCastingStateSet->addUniform(new osg::Uniform("skinned", false));
 
     ShadowSettings* settings = getShadowedScene()->getShadowSettings();
 
