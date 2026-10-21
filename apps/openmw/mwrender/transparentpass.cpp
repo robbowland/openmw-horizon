@@ -1,14 +1,22 @@
 #include "transparentpass.hpp"
 
+#include <chrono>
+#include <cstdlib>
+#include <set>
+#include <sstream>
+
 #include "water.hpp"
 
 #include <osg/AlphaFunc>
 #include <osg/BlendFunc>
+#include <osg/Geometry>
 #include <osg/Texture2D>
 #include <osg/Texture2DArray>
+#include <osg/UserDataContainer>
 
 #include <osgUtil/RenderStage>
 
+#include <components/debug/debuglog.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/shader/shadermanager.hpp>
@@ -19,6 +27,56 @@
 
 namespace MWRender
 {
+    namespace
+    {
+        // QA only (OPENMW_POSTPASS_SLOW_LOG=1): names post-pass draws that take over a millisecond on the CPU, once per
+        // drawable, with the state they draw with.
+        void logSlowLeaf(const osgUtil::RenderLeaf& leaf, const osgUtil::RenderLeaf* previous,
+            std::chrono::steady_clock::duration took)
+        {
+            static std::set<const osg::Drawable*> logged;
+            const auto ms = std::chrono::duration<double, std::milli>(took).count();
+            const osg::Drawable* drawable = leaf._drawable.get();
+            if (ms < 1.0 || logged.size() > 200 || !logged.insert(drawable).second)
+                return;
+            std::ostringstream out;
+            out << "POSTPASS_SLOW " << ms << "ms drawable=" << drawable->getName() << " class=" << drawable->className();
+            for (const osg::Node* node = drawable->getNumParents() ? drawable->getParent(0) : nullptr; node != nullptr;
+                 node = node->getNumParents() ? node->getParent(0) : nullptr)
+            {
+                out << " < " << node->className() << ":" << node->getName();
+                if (node->getUserDataContainer())
+                    for (unsigned int i = 0; i < node->getUserDataContainer()->getNumUserObjects(); ++i)
+                        out << "{" << node->getUserDataContainer()->getUserObject(i)->className() << "}";
+            }
+            if (const auto* geometry = drawable->asGeometry())
+            {
+                out << " attribs=";
+                for (unsigned int i = 0; i < geometry->getNumVertexAttribArrays(); ++i)
+                    if (const osg::Array* array = geometry->getVertexAttribArray(i))
+                        out << i << ":" << array->className() << "/" << array->getNumElements() << " ";
+                out << "texcoords=" << geometry->getNumTexCoordArrays() << " verts="
+                    << (geometry->getVertexArray() ? geometry->getVertexArray()->getNumElements() : 0);
+            }
+            for (const osgUtil::StateGraph* graph = leaf._parent; graph != nullptr; graph = graph->_parent)
+            {
+                const osg::StateSet* ss = graph->getStateSet();
+                if (ss == nullptr)
+                    continue;
+                out << " | ss";
+                for (const auto& [name, uniform] : ss->getUniformList())
+                    out << " u:" << name;
+                for (unsigned int unit = 0; unit < ss->getTextureAttributeList().size(); ++unit)
+                    if (const osg::StateAttribute* texture = ss->getTextureAttribute(unit, osg::StateAttribute::TEXTURE))
+                        out << " t" << unit << ":" << texture->className() << ":" << texture->getName();
+                for (const auto& [type, attribute] : ss->getAttributeList())
+                    out << " a:" << attribute.first->className();
+            }
+            out << " previous=" << (previous && previous->_drawable ? previous->_drawable->getName() : std::string("-"));
+            Log(Debug::Info) << out.str();
+        }
+    }
+
     TransparentDepthBinCallback::TransparentDepthBinCallback(
         Shader::ShaderManager& shaderManager, bool postPass, bool waterDepthPostpass)
         : mStateSet(new osg::StateSet)
@@ -112,7 +170,11 @@ namespace MWRender
                     continue;
             }
 
+            static const bool slowLog = std::getenv("OPENMW_POSTPASS_SLOW_LOG") != nullptr;
+            const auto renderStart = slowLog ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
             rl->render(renderInfo, previous);
+            if (slowLog)
+                logSlowLeaf(*rl, previous, std::chrono::steady_clock::now() - renderStart);
             previous = rl;
         }
         state.removeStateSet(insertStateSetPosition);
