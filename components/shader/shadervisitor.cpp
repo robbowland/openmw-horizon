@@ -756,6 +756,11 @@ namespace Shader
         // A rig skinned on the GPU needs its own program variant, so it never shares its parent's requirements.
         const auto* rigGeometry = dynamic_cast<const SceneUtil::RigGeometry*>(&drawable);
         const bool gpuSkinned = rigGeometry != nullptr && rigGeometry->usesHardwareSkinning();
+        // Without a state of its own the rig would share its parent's program, created on the parent's state. Create
+        // it there anyway: object paging draws static copies of the rig's source geometry with the parent's state,
+        // which would otherwise keep no program and the fixed-function alpha test (a software fallback on macOS).
+        if (gpuSkinned && !drawable.getStateSet() && !mRequirements.empty())
+            createProgram(mRequirements.back());
         bool needPop = drawable.getStateSet() || mRequirements.empty() || gpuSkinned;
 
         // We need to push and pop a requirements object because particle systems can have
