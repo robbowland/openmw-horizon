@@ -30,6 +30,51 @@ namespace SceneUtil
             return value;
         }
 
+        // QA only: OPENMW_SKIN_RESPECIFY=1 gives each skinned array its own GL_STATIC_DRAW buffer and replaces the
+        // whole store with glBufferData just before the copy is drawn, instead of letting OSG update it in place with
+        // glBufferSubData. Apple's OpenGL-on-Metal driver waits for (or copies around) queued draws that may still read
+        // a store updated in place, but hands a replaced store's old memory to those draws (see AlchemyViewer PR #494).
+        bool skinRespecify()
+        {
+            static const bool value = std::getenv("OPENMW_SKIN_RESPECIFY") != nullptr;
+            return value;
+        }
+
+        class RespecifyUploadCallback : public osg::Drawable::DrawCallback
+        {
+        public:
+            void markPending() { mPending = true; }
+
+            void drawImplementation(osg::RenderInfo& renderInfo, const osg::Drawable* drawable) const override
+            {
+                if (mPending.exchange(false))
+                {
+                    const osg::Geometry& geom = static_cast<const osg::Geometry&>(*drawable);
+                    osg::State& state = *renderInfo.getState();
+                    osg::GLExtensions* ext = state.get<osg::GLExtensions>();
+                    state.unbindVertexBufferObject();
+                    for (const osg::Array* array : { geom.getVertexArray(), geom.getNormalArray(), geom.getTexCoordArray(7) })
+                    {
+                        if (array == nullptr || array->getVertexBufferObject() == nullptr)
+                            continue;
+                        osg::GLBufferObject* glbo = const_cast<osg::VertexBufferObject*>(array->getVertexBufferObject())
+                                                        ->getOrCreateGLBufferObject(state.getContextID());
+                        // Not created or not compiled yet: OSG uploads the current data when it first binds it.
+                        if (glbo == nullptr || glbo->getGLObjectID() == 0 || glbo->isDirty())
+                            continue;
+                        ext->glBindBuffer(GL_ARRAY_BUFFER_ARB, glbo->getGLObjectID());
+                        ext->glBufferData(
+                            GL_ARRAY_BUFFER_ARB, array->getTotalDataSize(), array->getDataPointer(), GL_STATIC_DRAW_ARB);
+                    }
+                    ext->glBindBuffer(GL_ARRAY_BUFFER_ARB, 0);
+                }
+                drawable->drawImplementation(renderInfo);
+            }
+
+        private:
+            mutable std::atomic<bool> mPending{ false };
+        };
+
         bool skinPreUpload()
         {
             static const bool value = std::getenv("OPENMW_SKIN_PREUPLOAD") != nullptr;
@@ -138,12 +183,22 @@ namespace SceneUtil
             // assign a dedicated VBO to make sure that modifications don't interfere with source geometry's VBO.
             osg::ref_ptr<osg::VertexBufferObject> vbo(new osg::VertexBufferObject);
             vbo->setUsage(GL_DYNAMIC_DRAW_ARB);
+            const bool respecify = skinRespecify() && from.getDrawCallback() == nullptr;
+            const auto arrayVbo = [&] {
+                if (!respecify)
+                    return vbo;
+                osg::ref_ptr<osg::VertexBufferObject> own(new osg::VertexBufferObject);
+                own->setUsage(GL_STATIC_DRAW_ARB);
+                return own;
+            };
+            if (respecify)
+                to.setDrawCallback(new RespecifyUploadCallback);
 
             osg::ref_ptr<osg::Array> vertexArray
                 = static_cast<osg::Array*>(from.getVertexArray()->clone(osg::CopyOp::DEEP_COPY_ALL));
             if (vertexArray)
             {
-                vertexArray->setVertexBufferObject(vbo);
+                vertexArray->setVertexBufferObject(arrayVbo());
                 to.setVertexArray(vertexArray);
             }
 
@@ -153,7 +208,7 @@ namespace SceneUtil
                     = static_cast<osg::Array*>(normals->clone(osg::CopyOp::DEEP_COPY_ALL));
                 if (normalArray)
                 {
-                    normalArray->setVertexBufferObject(vbo);
+                    normalArray->setVertexBufferObject(arrayVbo());
                     to.setNormalArray(normalArray, osg::Array::BIND_PER_VERTEX);
                 }
             }
@@ -163,7 +218,7 @@ namespace SceneUtil
                 mSourceTangents = tangents;
                 osg::ref_ptr<osg::Array> tangentArray
                     = static_cast<osg::Array*>(tangents->clone(osg::CopyOp::DEEP_COPY_ALL));
-                tangentArray->setVertexBufferObject(vbo);
+                tangentArray->setVertexBufferObject(arrayVbo());
                 to.setTexCoordArray(7, tangentArray, osg::Array::BIND_PER_VERTEX);
             }
             else
@@ -309,11 +364,16 @@ namespace SceneUtil
             }
         }
 
-        positionDst->dirty();
-        if (normalDst)
-            normalDst->dirty();
-        if (tangentDst)
-            tangentDst->dirty();
+        if (auto* respecify = dynamic_cast<RespecifyUploadCallback*>(geom.getDrawCallback()))
+            respecify->markPending();
+        else
+        {
+            positionDst->dirty();
+            if (normalDst)
+                normalDst->dirty();
+            if (tangentDst)
+                tangentDst->dirty();
+        }
 
         geom.osg::Drawable::dirtyGLObjects();
 
