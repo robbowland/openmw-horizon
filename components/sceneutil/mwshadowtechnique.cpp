@@ -19,6 +19,11 @@
 
 #include "mwshadowtechnique.hpp"
 
+#include <cstdlib>
+
+#include <components/debug/debuglog.hpp>
+#include <components/misc/constants.hpp>
+
 #include <osgShadow/ShadowedScene>
 #include <osg/CullFace>
 #include <osg/Geometry>
@@ -1193,12 +1198,21 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         && vdd->_shadowRevision == _shadowRevision && vdd->_reuseProjection == viewProjectionMatrix
         && vdd->_shadowReuse.reuse(_shadowUpdateInterval, currentTime, _shadowReuseMaxAge))
     {
+        // QA: OPENMW_SHADOW_REUSE_LOG logs each main-view frame's choice (1 = maps reused, 0 = drawn)
+        static const bool reuseLog = std::getenv("OPENMW_SHADOW_REUSE_LOG") != nullptr;
+        if (reuseLog && cv.getCurrentCamera() && cv.getCurrentCamera()->getName() == Constants::SceneCamera)
+            Log(Debug::Info) << "SHADOW_REUSE " << frameStamp->getFrameNumber() << " 1";
         copyShadowStateSettings(cv, vdd);
         prepareStateSetForRenderingShadow(*vdd, cv.getTraversalNumber());
         cv.setComputeNearFarMode(cachedNearFarMode);
         return;
     }
     vdd->_shadowReuse.invalidate();
+    {
+        static const bool reuseLog = std::getenv("OPENMW_SHADOW_REUSE_LOG") != nullptr;
+        if (reuseLog && frameStamp && cv.getCurrentCamera() && cv.getCurrentCamera()->getName() == Constants::SceneCamera)
+            Log(Debug::Info) << "SHADOW_REUSE " << frameStamp->getFrameNumber() << " 0";
+    }
 
     if (cv.getComputeNearFarMode()!=osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR)
     {
