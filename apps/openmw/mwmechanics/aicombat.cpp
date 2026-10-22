@@ -232,6 +232,8 @@ namespace MWMechanics
                 // Upstream 0.52 aims every frame rather than predicting target
                 // movement. Aim at the exposed upper body for surface archery;
                 // projectile release corrects gravity using the actual speed.
+                const ESM::Weapon* weapon
+                    = storage.mCurrentAction.get() ? storage.mCurrentAction->getWeapon() : nullptr;
                 if (weapon
                     && (weapon->mData.mType == ESM::WeaponType::MarksmanBow
                         || weapon->mData.mType == ESM::WeaponType::MarksmanCrossbow)
