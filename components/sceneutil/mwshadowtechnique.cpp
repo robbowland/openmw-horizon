@@ -1139,6 +1139,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     osg::CullSettings::ComputeNearFarMode cachedNearFarMode = cv.getComputeNearFarMode();
 
     const osg::Matrixd viewProjectionMatrix = *cv.getProjectionMatrix();
+    const osg::Matrixd viewMatrix = *cv.getModelViewMatrix();
 
     // check whether this main views projection is perspective or orthographic
     bool orthographicViewFrustum = viewProjectionMatrix(0,3)==0.0 &&
@@ -1187,11 +1188,23 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     // them for several frames and then rendering all at once, which evens out frame times.
     const bool stagger = _staggerShadowUpdates && _shadowUpdateInterval > 1 && !_customFrustumCallback && !_debugHud
         && frameStamp;
+    // A map covers only the view it was drawn for (its frustum is fitted to that view), so once the camera has turned
+    // or moved further than this, the edge it turns towards would have no shadows until the next update.
+    const auto viewStillCovered = [&] {
+        constexpr double maxTurnCosine = 0.99991; // 0.75 degrees
+        constexpr double maxMove = 24.0;
+        const osg::Vec3d forward(-viewMatrix(0, 2), -viewMatrix(1, 2), -viewMatrix(2, 2));
+        const osg::Vec3d previousForward(-vdd->_reuseView(0, 2), -vdd->_reuseView(1, 2), -vdd->_reuseView(2, 2));
+        const osg::Vec3d eye = osg::Matrixd::inverse(viewMatrix).getTrans();
+        const osg::Vec3d previousEye = osg::Matrixd::inverse(vdd->_reuseView).getTrans();
+        return forward * previousForward >= maxTurnCosine * forward.length() * previousForward.length()
+            && (eye - previousEye).length2() <= maxMove * maxMove;
+    };
     const bool canReuseMaps = stagger && vdd->numValidShadows() > 0 && vdd->_shadowRevision == _shadowRevision
-        && vdd->_reuseProjection == viewProjectionMatrix;
+        && vdd->_reuseProjection == viewProjectionMatrix && viewStillCovered();
     if (!stagger && !_customFrustumCallback && !_debugHud && frameStamp && vdd->numValidShadows() > 0
         && vdd->_shadowRevision == _shadowRevision && vdd->_reuseProjection == viewProjectionMatrix
-        && vdd->_shadowReuse.reuse(_shadowUpdateInterval, currentTime, _shadowReuseMaxAge))
+        && viewStillCovered() && vdd->_shadowReuse.reuse(_shadowUpdateInterval, currentTime, _shadowReuseMaxAge))
     {
         copyShadowStateSettings(cv, vdd);
         prepareStateSetForRenderingShadow(*vdd, cv.getTraversalNumber());
@@ -1672,6 +1685,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         vdd->_shadowReuse.recordUpdate(currentTime);
         vdd->_shadowRevision = _shadowRevision;
         vdd->_reuseProjection = viewProjectionMatrix;
+        vdd->_reuseView = viewMatrix;
     }
 
     if (numValidShadows>0)
