@@ -25,6 +25,8 @@ namespace MWRender
         // black flash shows up in the log whatever the screenshot timing. The image is also split into 12x16 tiles:
         // tile= is the largest change of one tile's brightness since the previous frame and where (row from the
         // bottom, column from the left), so a local flash shows up even when the frame's average hardly moves.
+        // edges= is the mean brightness of the left and right tile columns (a turning camera's trailing and leading
+        // screen edges).
         void logFrameBrightness(osg::State& state, osg::GLExtensions* ext, unsigned int framebuffer)
         {
             static const bool enabled = std::getenv("OPENMW_PP_FLASH_LOG") != nullptr;
@@ -77,12 +79,19 @@ namespace MWRender
                     maxTile = tile;
                 }
             }
+            double edgeLeft = 0, edgeRight = 0;
+            for (int row = 0; row < rows; ++row)
+            {
+                edgeLeft += tiles[row * columns];
+                edgeRight += tiles[row * columns + columns - 1];
+            }
             previousTiles = tiles;
             havePreviousTiles = true;
             Log(Debug::Info) << "PP_FRAME " << state.getFrameStamp()->getFrameNumber() << " avg="
                              << sum / static_cast<double>(count)
                              << " black=" << static_cast<double>(black) / static_cast<double>(count)
-                             << " tile=" << maxDelta << "@" << maxTile / columns << "," << maxTile % columns;
+                             << " tile=" << maxDelta << "@" << maxTile / columns << "," << maxTile % columns
+                             << " edges=" << edgeLeft / rows << "," << edgeRight / rows;
         }
     }
 

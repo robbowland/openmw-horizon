@@ -19,6 +19,8 @@
 
 #include "mwshadowtechnique.hpp"
 
+#include <cstdlib>
+
 #include <osgShadow/ShadowedScene>
 #include <osg/CullFace>
 #include <osg/Geometry>
@@ -1191,6 +1193,10 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     // A map covers only the view it was drawn for (its frustum is fitted to that view), so once the camera has turned
     // or moved further than this, the edge it turns towards would have no shadows until the next update.
     const auto viewStillCovered = [&] {
+        // QA only: OPENMW_SHADOW_REUSE_ANY_VIEW=1 restores the old rule (reuse whatever the view)
+        static const bool anyView = std::getenv("OPENMW_SHADOW_REUSE_ANY_VIEW") != nullptr;
+        if (anyView)
+            return true;
         constexpr double maxTurnCosine = 0.99991; // 0.75 degrees
         constexpr double maxMove = 24.0;
         const osg::Vec3d forward(-viewMatrix(0, 2), -viewMatrix(1, 2), -viewMatrix(2, 2));
