@@ -250,8 +250,6 @@ namespace SceneUtil {
             mutable ShadowReuse _shadowReuse;
             unsigned int _shadowRevision = 0;
             osg::Matrixd _reuseProjection;
-            // The camera's view when the maps were drawn: a reused map covers only that view.
-            osg::Matrixd _reuseView;
         };
 
         virtual ViewDependentData* createViewDependentData(osgUtil::CullVisitor* cv);
