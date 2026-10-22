@@ -1,6 +1,7 @@
 #include "actors.hpp"
 
 #include <array>
+#include <cstdlib>
 #include <optional>
 
 #include <components/esm3/esmreader.hpp>
@@ -369,11 +370,22 @@ namespace MWMechanics
             ctrl.setHeadTrackTarget(headTrackTarget);
         }
 
+        bool luaControlsEffective()
+        {
+            static const bool value = std::getenv("OPENMW_LUA_CONTROLS_EFFECTIVE") != nullptr;
+            return value;
+        }
+
         void updateLuaControls(const MWWorld::Ptr& ptr, bool isPlayer, MWBase::LuaManager::ActorControls& controls)
         {
             Movement& mov = ptr.getClass().getMovementSettings(ptr);
             CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
-            const float speedFactor = isPlayer ? 1.f : mov.mSpeedFactor;
+            // NPCs show scripts the movement their AI asks for this frame. The speed factor is the character
+            // controller's result from the previous frame (smoothing, slowing down to turn), which already contains
+            // any earlier script change: a script scaling what it reads (an uphill slowdown) compounded it every frame
+            // until the NPC walked in place, and any other control write (yawChange) fed it back as the new movement.
+            // QA: OPENMW_LUA_CONTROLS_EFFECTIVE=1 restores the old readback.
+            const float speedFactor = isPlayer || !luaControlsEffective() ? 1.f : mov.mSpeedFactor;
             const osg::Vec2f movement = osg::Vec2f(mov.mPosition[0], mov.mPosition[1]) * speedFactor;
             const float rotationX = mov.mRotation[0];
             const float rotationZ = mov.mRotation[2];
