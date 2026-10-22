@@ -1,6 +1,9 @@
 #include "pingpongcanvas.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdlib>
 #include <vector>
 
@@ -19,7 +22,9 @@ namespace MWRender
     namespace
     {
         // QA: OPENMW_PP_FLASH_LOG logs every frame's final-image brightness (12 sampled rows) so a one-frame
-        // black flash shows up in the log whatever the screenshot timing.
+        // black flash shows up in the log whatever the screenshot timing. The image is also split into 12x16 tiles:
+        // tile= is the largest change of one tile's brightness since the previous frame and where (row from the
+        // bottom, column from the left), so a local flash shows up even when the frame's average hardly moves.
         void logFrameBrightness(osg::State& state, osg::GLExtensions* ext, unsigned int framebuffer)
         {
             static const bool enabled = std::getenv("OPENMW_PP_FLASH_LOG") != nullptr;
@@ -33,7 +38,12 @@ namespace MWRender
             if (width <= 0 || height <= 0)
                 return;
             constexpr int rows = 12;
+            constexpr int columns = 16;
             static std::vector<unsigned char> pixels;
+            static std::array<double, rows * columns> previousTiles{};
+            static bool havePreviousTiles = false;
+            std::array<double, rows * columns> tiles{};
+            std::array<int, rows * columns> tileCounts{};
             pixels.resize(static_cast<size_t>(width) * 4);
             ext->glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, framebuffer);
             double sum = 0;
@@ -47,14 +57,32 @@ namespace MWRender
                     const unsigned char* px = &pixels[static_cast<size_t>(x) * 4];
                     const double lum = (0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2]) / 255.0;
                     sum += lum;
+                    const int tile = row * columns + std::min(columns - 1, x * columns / width);
+                    tiles[tile] += lum;
+                    ++tileCounts[tile];
                     if (px[0] < 6 && px[1] < 6 && px[2] < 6)
                         ++black;
                     ++count;
                 }
             }
+            double maxDelta = 0;
+            int maxTile = 0;
+            for (int tile = 0; tile < rows * columns; ++tile)
+            {
+                tiles[tile] /= std::max(1, tileCounts[tile]);
+                const double delta = tiles[tile] - previousTiles[tile];
+                if (havePreviousTiles && std::abs(delta) > std::abs(maxDelta))
+                {
+                    maxDelta = delta;
+                    maxTile = tile;
+                }
+            }
+            previousTiles = tiles;
+            havePreviousTiles = true;
             Log(Debug::Info) << "PP_FRAME " << state.getFrameStamp()->getFrameNumber() << " avg="
                              << sum / static_cast<double>(count)
-                             << " black=" << static_cast<double>(black) / static_cast<double>(count);
+                             << " black=" << static_cast<double>(black) / static_cast<double>(count)
+                             << " tile=" << maxDelta << "@" << maxTile / columns << "," << maxTile % columns;
         }
     }
 
