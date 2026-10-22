@@ -17,6 +17,7 @@
 
 #include <osgViewer/Viewer>
 
+#include <components/nifosg/controller.hpp>
 #include <components/nifosg/nifloader.hpp>
 
 #include <components/debug/debuglog.hpp>
@@ -821,6 +822,13 @@ namespace MWRender
 
             float windSpeed = mSky->getBaseWindSpeed();
             mSharedUniformStateUpdater->setWindSpeed(windSpeed);
+            // Breezify's trees are built at storm strength: still air (fog, snow: wind 0) moves them 0.35 of it,
+            // clear weather (0.1) half, rain (0.3) 0.8, thunderstorms and stronger (0.5+) all of it.
+            // QA: OPENMW_WIND_BONE_SCALE=<fraction> holds it fixed.
+            static const char* const fixedWindScale = std::getenv("OPENMW_WIND_BONE_SCALE");
+            NifOsg::KeyframeController::setWindScale(fixedWindScale != nullptr
+                    ? static_cast<float>(std::atof(fixedWindScale))
+                    : std::clamp(0.35f + 1.5f * windSpeed, 0.f, 1.f));
             mSharedUniformStateUpdater->setPlayerPos(playerPos);
         }
 

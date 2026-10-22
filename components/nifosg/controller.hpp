@@ -1,6 +1,7 @@
 #ifndef COMPONENTS_NIFOSG_CONTROLLER_H
 #define COMPONENTS_NIFOSG_CONTROLLER_H
 
+#include <atomic>
 #include <set>
 #include <type_traits>
 
@@ -251,7 +252,15 @@ namespace NifOsg
 
         void operator()(NifOsg::MatrixTransform*, osg::NodeVisitor*);
 
+        /// Wind bones (nodes named "Wind*", Breezify's trees: animated by translation from a rest position at the
+        /// origin) move by this fraction of their keyframes. Set from the weather's wind each frame.
+        static void setWindScale(float scale);
+
     private:
+        // Whether the target node is a wind bone; unknown until the first update.
+        signed char mWindBone{ -1 };
+        static std::atomic<float> sWindScale;
+
         QuaternionInterpolator mRotations;
 
         FloatInterpolator mXRotations;

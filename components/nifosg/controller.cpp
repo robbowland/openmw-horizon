@@ -75,6 +75,13 @@ namespace NifOsg
         return mStopTime;
     }
 
+    std::atomic<float> KeyframeController::sWindScale{ 1.f };
+
+    void KeyframeController::setWindScale(float scale)
+    {
+        sWindScale.store(scale, std::memory_order_relaxed);
+    }
+
     KeyframeController::KeyframeController() {}
 
     KeyframeController::KeyframeController(const KeyframeController& copy, const osg::CopyOp& copyop)
@@ -191,7 +198,13 @@ namespace NifOsg
         }
 
         if (translation)
+        {
+            if (mWindBone < 0)
+                mWindBone = node->getName().starts_with("Wind");
+            if (mWindBone)
+                *translation *= sWindScale.load(std::memory_order_relaxed);
             node->setTranslation(*translation);
+        }
 
         if (scale)
             node->setScale(*scale);
