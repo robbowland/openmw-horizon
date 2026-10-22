@@ -5,6 +5,7 @@
 #include <osg/Geometry>
 #include <osg/Matrixf>
 
+#include <array>
 #include <memory>
 #include <mutex>
 #include <string_view>
@@ -103,6 +104,8 @@ namespace SceneUtil
         /// Builds the drawn copies of the source geometry for the current skinning mode.
         void setupGeometry();
         unsigned int bufferCount() const;
+        /// GPU skinning: the state set shared by the copies of this rig posed like this one this frame, or null.
+        osg::StateSet* sharedPaletteState(unsigned int traversalNumber);
 
         static constexpr unsigned int sMaxBuffers = 4;
         osg::ref_ptr<osg::Geometry> mGeometry[sMaxBuffers];
@@ -126,6 +129,14 @@ namespace SceneUtil
             osg::ref_ptr<osg::Vec4ubArray> mGpuIndices;
             osg::ref_ptr<osg::Vec4Array> mGpuWeights;
             std::mutex mGpuMutex;
+
+            // GPU skinning: copies posed alike (a model animated by its own controllers, on the same clock) draw with
+            // one palette per frame, written by the first copy skinned that frame, so it is uploaded once per run of
+            // their draws instead of once per copy. One state set per frame parity, like the copies' buffers.
+            osg::ref_ptr<const osg::Geometry> mSharedSource;
+            std::array<osg::ref_ptr<osg::StateSet>, 2> mSharedStates;
+            std::array<std::vector<osg::Matrixf>, 2> mSharedPalettes;
+            std::array<unsigned int, 2> mSharedFrames{ ~0u, ~0u };
         };
         std::shared_ptr<InfluenceData> mData;
         std::vector<Bone*> mNodes;
@@ -140,6 +151,8 @@ namespace SceneUtil
         // CPU copy on demand.
         bool mHardware{ false };
         std::vector<osg::Matrixf> mPalette;
+        // Each buffer's own palette state, drawn when no shared one fits.
+        osg::ref_ptr<osg::StateSet> mOwnStates[sMaxBuffers];
         mutable osg::ref_ptr<osg::Geometry> mQueryGeometry;
         mutable unsigned int mQueryFrame{ 0 };
         static bool sHardwareSkinning;

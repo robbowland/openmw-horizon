@@ -57,6 +57,30 @@ namespace SceneUtil
             return value;
         }
 
+        // QA only: OPENMW_SKIN_SHARE_OFF=1 gives every GPU-skinned copy its own palette, as before shared palettes.
+        bool skinShareOff()
+        {
+            static const bool value = std::getenv("OPENMW_SKIN_SHARE_OFF") != nullptr;
+            return value;
+        }
+
+        osg::ref_ptr<osg::StateSet> makePaletteState(const osg::Geometry& source)
+        {
+            osg::ref_ptr<osg::StateSet> stateSet = source.getStateSet() != nullptr
+                ? new osg::StateSet(*source.getStateSet(), osg::CopyOp::SHALLOW_COPY)
+                : new osg::StateSet;
+            stateSet->addUniform(new osg::Uniform(osg::Uniform::FLOAT_MAT4, "bonePalette", RigGeometry::sMaxGpuBones));
+            stateSet->addUniform(new osg::Uniform("skinned", true));
+            return stateSet;
+        }
+
+        void writePalette(osg::StateSet& stateSet, const std::vector<osg::Matrixf>& palette)
+        {
+            osg::Uniform* uniform = stateSet.getUniform("bonePalette");
+            for (std::size_t i = 0; i < palette.size(); ++i)
+                uniform->setElement(static_cast<unsigned int>(i), palette[i]);
+        }
+
         // QA only: OPENMW_SKIN_RESPECIFY=1 gives each skinned array its own GL_STATIC_DRAW buffer and replaces the
         // whole store with glBufferData just before the copy is drawn, instead of letting OSG update it in place with
         // glBufferSubData. Apple's OpenGL-on-Metal driver waits for (or copies around) queued draws that may still read
@@ -152,6 +176,7 @@ namespace SceneUtil
         std::atomic<std::uint64_t> sSkinnedRigs{ 0 };
         std::atomic<std::uint64_t> sSkinnedVertices{ 0 };
         std::atomic<std::uint64_t> sReusedRigs{ 0 };
+        std::atomic<std::uint64_t> sSharedRigs{ 0 };
         std::atomic<std::uint64_t> sSkinNanoseconds{ 0 };
         std::atomic<unsigned int> sStatsFrame{ 0 };
 
@@ -163,6 +188,7 @@ namespace SceneUtil
             const double frames = last == 0 ? 1.0 : static_cast<double>(traversalNumber - last);
             Log(Debug::Info) << "SKIN_STATS frame " << traversalNumber << " rigs/frame "
                              << sSkinnedRigs.exchange(0) / frames << " reused/frame " << sReusedRigs.exchange(0) / frames
+                             << " shared/frame " << sSharedRigs.exchange(0) / frames
                              << " vertices/frame " << sSkinnedVertices.exchange(0) / frames << " cpu_ms/frame "
                              << sSkinNanoseconds.exchange(0) / frames / 1e6;
         }
@@ -288,7 +314,10 @@ namespace SceneUtil
     void RigGeometry::setupGeometry()
     {
         for (unsigned int i = 0; i < sMaxBuffers; ++i)
+        {
             mGeometry[i] = nullptr;
+            mOwnStates[i] = nullptr;
+        }
         mQueryGeometry = nullptr;
 
         const osg::ref_ptr<osg::Geometry>& sourceGeometry = mSourceGeometry;
@@ -337,13 +366,10 @@ namespace SceneUtil
 
             if (mHardware)
             {
-                // The source vertices are drawn as they are; each copy carries its own palette, written in cull.
-                osg::ref_ptr<osg::StateSet> stateSet = from.getStateSet() != nullptr
-                    ? new osg::StateSet(*from.getStateSet(), osg::CopyOp::SHALLOW_COPY)
-                    : new osg::StateSet;
-                stateSet->addUniform(new osg::Uniform(osg::Uniform::FLOAT_MAT4, "bonePalette", sMaxGpuBones));
-                stateSet->addUniform(new osg::Uniform("skinned", true));
-                to.setStateSet(stateSet);
+                // The source vertices are drawn as they are; each copy carries its own palette, written in cull, unless
+                // it draws with a palette shared by copies posed alike.
+                mOwnStates[i] = makePaletteState(from);
+                to.setStateSet(mOwnStates[i]);
                 to.setVertexAttribArray(sBoneIndexAttribute, gpuIndices, osg::Array::BIND_PER_VERTEX);
                 to.setVertexAttribArray(sBoneWeightAttribute, gpuWeights, osg::Array::BIND_PER_VERTEX);
                 continue;
@@ -461,6 +487,15 @@ namespace SceneUtil
         {
             if (skinStatsEnabled() && mLastFrameNumber != traversalNumber)
                 ++sReusedRigs;
+            if (mHardware && mLastFrameNumber != traversalNumber
+                && mGeometry[mCurrentBuffer]->getStateSet() != mOwnStates[mCurrentBuffer])
+            {
+                // Copies still animating rewrite the shared palette this pose was drawn with: keep the pose in this
+                // copy's own state, in the buffer the draw thread is done with.
+                mCurrentBuffer = (mCurrentBuffer + 1) % bufferCount();
+                writePalette(*mOwnStates[mCurrentBuffer], mPalette);
+                mGeometry[mCurrentBuffer]->setStateSet(mOwnStates[mCurrentBuffer]);
+            }
             osg::Geometry& geom = *mGeometry[mCurrentBuffer];
             nv->pushOntoNodePath(&geom);
             nv->apply(geom);
@@ -484,7 +519,6 @@ namespace SceneUtil
             else
                 skinTransform = mData->mTransform;
 
-            osg::Uniform* palette = geom.getStateSet()->getUniform("bonePalette");
             mPalette.resize(mNodes.size());
             for (std::size_t i = 0; i < mNodes.size(); ++i)
             {
@@ -493,8 +527,17 @@ namespace SceneUtil
                     mPalette[i] = mData->mBones[i].mInvBindMatrix * mNodes[i]->mMatrixInSkeletonSpace * skinTransform;
                 else
                     mPalette[i] = osg::Matrixf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-                palette->setElement(static_cast<unsigned int>(i), mPalette[i]);
             }
+            osg::StateSet* stateSet = sharedPaletteState(traversalNumber);
+            if (stateSet == nullptr)
+            {
+                stateSet = mOwnStates[mCurrentBuffer].get();
+                writePalette(*stateSet, mPalette);
+            }
+            else if (skinStatsEnabled())
+                ++sSharedRigs;
+            if (geom.getStateSet() != stateSet)
+                geom.setStateSet(stateSet);
             if (skinStatsEnabled())
                 ++sSkinnedRigs;
 
@@ -593,6 +636,33 @@ namespace SceneUtil
         nv->pushOntoNodePath(&geom);
         nv->apply(geom);
         nv->popFromNodePath();
+    }
+
+    osg::StateSet* RigGeometry::sharedPaletteState(unsigned int traversalNumber)
+    {
+        if (skinShareOff())
+            return nullptr;
+        InfluenceData& data = *mData;
+        std::lock_guard lock(data.mGpuMutex);
+        if (data.mSharedSource == nullptr)
+        {
+            data.mSharedSource = mSourceGeometry;
+            for (osg::ref_ptr<osg::StateSet>& state : data.mSharedStates)
+                state = makePaletteState(*mSourceGeometry);
+        }
+        if (data.mSharedSource != mSourceGeometry)
+            return nullptr;
+        const unsigned int slot = traversalNumber % 2;
+        if (data.mSharedFrames[slot] != traversalNumber)
+        {
+            // The first copy skinned this frame sets the shared pose; copies posed otherwise keep their own.
+            data.mSharedFrames[slot] = traversalNumber;
+            data.mSharedPalettes[slot] = mPalette;
+            writePalette(*data.mSharedStates[slot], mPalette);
+        }
+        else if (data.mSharedPalettes[slot] != mPalette)
+            return nullptr;
+        return data.mSharedStates[slot].get();
     }
 
     void RigGeometry::updateBounds(osg::NodeVisitor* nv)
