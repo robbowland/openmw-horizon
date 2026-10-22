@@ -1,6 +1,8 @@
 #include "actors.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 
@@ -648,7 +650,7 @@ namespace MWMechanics
         const osg::Vec3f actor1Pos(actor1.getRefData().getPosition().asVec3());
         const osg::Vec3f actor2Pos(actor2.getRefData().getPosition().asVec3());
         const float sqrDist = (actor1Pos - actor2Pos).length2();
-        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+        const int actorsProcessingRange = getActorsProcessingRange();
 
         if (sqrDist > actorsProcessingRange * actorsProcessingRange)
             return;
@@ -1275,7 +1277,7 @@ namespace MWMechanics
 
         const float dist
             = (player.getRefData().getPosition().asVec3() - ptr.getRefData().getPosition().asVec3()).length();
-        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+        const int actorsProcessingRange = getActorsProcessingRange();
         if (dist > actorsProcessingRange)
         {
             ptr.getRefData().getBaseNode()->setNodeMask(0);
@@ -1454,7 +1456,7 @@ namespace MWMechanics
         // Otherwise check if any actor in AI processing range sees the target actor
         std::vector<MWWorld::Ptr> neighbors;
         osg::Vec3f position(actor.getRefData().getPosition().asVec3());
-        getObjectsInRange(position, static_cast<float>(Settings::game().mActorsProcessingRange), neighbors);
+        getObjectsInRange(position, static_cast<float>(getActorsProcessingRange()), neighbors);
         for (const MWWorld::Ptr& neighbor : neighbors)
         {
             if (neighbor == actor)
@@ -1664,6 +1666,43 @@ namespace MWMechanics
         }
     }
 
+    int Actors::updateProcessingRange(const MWWorld::Ptr& player, float duration)
+    {
+        const int maxRange = Settings::game().mActorsProcessingRange;
+        const int minRange = std::min<int>(Settings::game().mActorsProcessingMinRange, maxRange);
+        const std::size_t budget = static_cast<std::size_t>(Settings::game().mActorsProcessingBudget.get());
+        const osg::Vec3f playerPos = player.getRefData().getPosition().asVec3();
+
+        mProcessingDistances.clear();
+        for (const Actor& actor : mActors)
+            if (!actor.isInvalid() && actor.getPtr() != player)
+                mProcessingDistances.push_back((actor.getPtr().getRefData().getPosition().asVec3() - playerPos).length2());
+
+        // The range reaching the nearest actor beyond the budget, so that it covers about that many.
+        float target = static_cast<float>(maxRange);
+        if (budget > 0 && mProcessingDistances.size() > budget)
+        {
+            std::nth_element(mProcessingDistances.begin(), mProcessingDistances.begin() + budget,
+                mProcessingDistances.end());
+            target = std::sqrt(mProcessingDistances[budget]);
+        }
+        target = std::clamp(target, static_cast<float>(minRange), static_cast<float>(maxRange));
+
+        // Move gradually: actors fade over the last tenth of the range instead of popping.
+        constexpr float rangeSpeed = 600.f; // units per second
+        if (budget == 0 || mProcessingRange <= 0.f)
+            mProcessingRange = target;
+        else
+            mProcessingRange += std::clamp(target - mProcessingRange, -rangeSpeed * duration, rangeSpeed * duration);
+
+        const int range = static_cast<int>(mProcessingRange);
+        setActorsProcessingRange(range);
+        const float rangeSqr = mProcessingRange * mProcessingRange;
+        mActorsInProcessingRange = static_cast<std::size_t>(std::count_if(mProcessingDistances.begin(),
+            mProcessingDistances.end(), [&](float distSqr) { return distSqr <= rangeSqr; }));
+        return range;
+    }
+
     void Actors::update(float duration, bool paused)
     {
         if (!paused)
@@ -1724,7 +1763,7 @@ namespace MWMechanics
                 if (!playerHitAttemptActor.isInCell())
                     player.getClass().getCreatureStats(player).setHitAttemptActor({});
             }
-            const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+            const int actorsProcessingRange = updateProcessingRange(player, duration);
 
             // AI and magic effects update
             int actorIndex = 0;
@@ -2078,7 +2117,7 @@ namespace MWMechanics
 
         const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
         const osg::Vec3f playerPos = player.getRefData().getPosition().asVec3();
-        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+        const int actorsProcessingRange = getActorsProcessingRange();
 
         for (const Actor& actor : mActors)
         {
@@ -2146,7 +2185,7 @@ namespace MWMechanics
 
             std::vector<MWWorld::Ptr> observers;
             const osg::Vec3f position(player.getRefData().getPosition().asVec3());
-            const float radius = std::min(fSneakUseDist, static_cast<float>(Settings::game().mActorsProcessingRange));
+            const float radius = std::min(fSneakUseDist, static_cast<float>(getActorsProcessingRange()));
             getObjectsInRange(position, radius, observers);
 
             std::set<MWWorld::Ptr> sidingActors;
@@ -2450,7 +2489,7 @@ namespace MWMechanics
         std::vector<MWWorld::Ptr> list;
         std::vector<MWWorld::Ptr> neighbors;
         const osg::Vec3f position(actor.getRefData().getPosition().asVec3());
-        getObjectsInRange(position, static_cast<float>(Settings::game().mActorsProcessingRange), neighbors);
+        getObjectsInRange(position, static_cast<float>(getActorsProcessingRange()), neighbors);
         for (const MWWorld::Ptr& neighbor : neighbors)
         {
             if (neighbor == actor)
@@ -2471,7 +2510,7 @@ namespace MWMechanics
         std::vector<MWWorld::Ptr> list;
         std::vector<MWWorld::Ptr> neighbors;
         osg::Vec3f position(actor.getRefData().getPosition().asVec3());
-        getObjectsInRange(position, static_cast<float>(Settings::game().mActorsProcessingRange), neighbors);
+        getObjectsInRange(position, static_cast<float>(getActorsProcessingRange()), neighbors);
 
         std::set<MWWorld::Ptr> followers;
         getActorsFollowing(actor, followers);

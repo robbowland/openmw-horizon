@@ -44,6 +44,8 @@ namespace MWMechanics
         std::list<Actor>::const_iterator begin() const { return mActors.begin(); }
         std::list<Actor>::const_iterator end() const { return mActors.end(); }
         std::size_t size() const { return mActors.size(); }
+        /// Actors (the player not counted) within the current processing range, for statistics.
+        std::size_t getActorsInProcessingRange() const { return mActorsInProcessingRange; }
 
         void notifyDied(const MWWorld::Ptr& actor);
 
@@ -179,6 +181,12 @@ namespace MWMechanics
         float mSneakSkillTimer = 0; // Times sneak skill progress from "avoid notice"
         // Experiment D: frame counter for amortized raycast occlusion (1/4 actors tested per frame)
         int mOcclusionFrameCounter = 0;
+        // The processing range as the actors processing budget moves it; 0 until the first update.
+        float mProcessingRange = 0.f;
+        std::size_t mActorsInProcessingRange = 0;
+        std::vector<float> mProcessingDistances;
+
+        int updateProcessingRange(const MWWorld::Ptr& player, float duration);
 
         void updateVisibility(Actor& actorState, CharacterController& ctrl, const osg::Polytope* frustum,
             const osg::Vec3f& cameraPos, const osg::Vec3f& cameraRight, int actorIndex);

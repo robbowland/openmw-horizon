@@ -29,6 +29,10 @@ namespace Settings
         // complete (bug #1876)
         SettingValue<int> mActorsProcessingRange{ mIndex, "Game", "actors processing range",
             makeClampSanitizerInt(3584, 7168) };
+        SettingValue<int> mActorsProcessingMinRange{ mIndex, "Game", "actors processing min range",
+            makeClampSanitizerInt(3584, 7168) };
+        SettingValue<int> mActorsProcessingBudget{ mIndex, "Game", "actors processing budget",
+            makeMaxSanitizerInt(0) };
         SettingValue<float> mActorAnimationLodDistance{ mIndex, "Game", "actor animation lod distance",
             makeMaxSanitizerFloat(0) };
         SettingValue<bool> mClassicReflectedAbsorbSpellsBehavior{ mIndex, "Game",

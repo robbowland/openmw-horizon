@@ -10,9 +10,28 @@
 #include "../mwmechanics/magiceffects.hpp"
 
 #include <components/esm3/loadmgef.hpp>
+#include <components/settings/values.hpp>
+
+#include <atomic>
 
 namespace MWMechanics
 {
+    namespace
+    {
+        std::atomic<int> sActorsProcessingRange{ 0 };
+    }
+
+    int getActorsProcessingRange()
+    {
+        const int range = sActorsProcessingRange.load(std::memory_order_relaxed);
+        return range > 0 ? range : Settings::game().mActorsProcessingRange.get();
+    }
+
+    void setActorsProcessingRange(int range)
+    {
+        sActorsProcessingRange.store(range, std::memory_order_relaxed);
+    }
+
     MWWorld::Ptr getPlayer()
     {
         return MWBase::Environment::get().getWorld()->getPlayerPtr();

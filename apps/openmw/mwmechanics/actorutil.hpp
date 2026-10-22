@@ -13,6 +13,11 @@ namespace MWMechanics
     bool canActorMoveByZAxis(const MWWorld::Ptr& actor);
     bool hasWaterWalking(const MWWorld::Ptr& actor);
     bool isTargetMagicallyHidden(const MWWorld::Ptr& actor);
+
+    /// The distance from the player within which actors are processed (AI, animation, physics) and drawn: [Game]
+    /// actors processing range, or less where the actors processing budget limits it (set by Actors::update).
+    int getActorsProcessingRange();
+    void setActorsProcessingRange(int range);
 }
 
 #endif

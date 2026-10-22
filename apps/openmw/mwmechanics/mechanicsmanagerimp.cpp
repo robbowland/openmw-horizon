@@ -1996,6 +1996,8 @@ namespace MWMechanics
     {
         stats.setAttribute(frameNumber, "Mechanics Actors", static_cast<double>(mActors.size()));
         stats.setAttribute(frameNumber, "Mechanics Objects", static_cast<double>(mObjects.size()));
+        stats.setAttribute(frameNumber, "Mechanics Actors In Range", static_cast<double>(mActors.getActorsInProcessingRange()));
+        stats.setAttribute(frameNumber, "Mechanics Processing Range", static_cast<double>(getActorsProcessingRange()));
     }
 
     int MechanicsManager::getGreetingTimer(const MWWorld::Ptr& ptr) const
