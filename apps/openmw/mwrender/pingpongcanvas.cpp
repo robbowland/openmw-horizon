@@ -5,6 +5,8 @@
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include <components/debug/debuglog.hpp>
@@ -26,12 +28,13 @@ namespace MWRender
         // tile= is the largest change of one tile's brightness since the previous frame and where (row from the
         // bottom, column from the left), so a local flash shows up even when the frame's average hardly moves.
         // edges= is the mean brightness of the left and right tile columns (a turning camera's trailing and leading
-        // screen edges).
+        // screen edges). OPENMW_PP_FLASH_LOG=2 also logs every tile (PP_TILES).
         void logFrameBrightness(osg::State& state, osg::GLExtensions* ext, unsigned int framebuffer)
         {
-            static const bool enabled = std::getenv("OPENMW_PP_FLASH_LOG") != nullptr;
-            if (!enabled)
+            static const char* const level = std::getenv("OPENMW_PP_FLASH_LOG");
+            if (level == nullptr)
                 return;
+            static const bool allTiles = std::string_view(level) == "2";
             const osg::Viewport* viewport = state.getCurrentViewport();
             if (!viewport)
                 return;
@@ -92,6 +95,19 @@ namespace MWRender
                              << " black=" << static_cast<double>(black) / static_cast<double>(count)
                              << " tile=" << maxDelta << "@" << maxTile / columns << "," << maxTile % columns
                              << " edges=" << edgeLeft / rows << "," << edgeRight / rows;
+            if (allTiles)
+            {
+                // OPENMW_PP_FLASH_LOG=2: every tile's brightness (in 1/255), rows from the bottom
+                std::string line;
+                line.reserve(rows * columns * 4);
+                for (int tile = 0; tile < rows * columns; ++tile)
+                {
+                    line += std::to_string(static_cast<int>(tiles[tile] * 255.0 + 0.5));
+                    line += ' ';
+                }
+                line.pop_back();
+                Log(Debug::Info) << "PP_TILES " << state.getFrameStamp()->getFrameNumber() << " " << line;
+            }
         }
     }
 
