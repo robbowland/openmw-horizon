@@ -474,6 +474,60 @@ namespace MWRender
         osg::ref_ptr<osg::StateSet> mStateSet;
     };
 
+    /// Draws a lower body part of the first person model (hips, legs, feet and what is worn there) with the world,
+    /// in the scene's opaque bin with the depth test, instead of after it with the depth cleared: grass, water and
+    /// whatever else stands in front of the legs covers them, as it does an NPC's. The arms, torso and weapon stay on
+    /// top so they never cut into a wall.
+    class FirstPersonWorldPartCallback
+        : public SceneUtil::NodeCallback<FirstPersonWorldPartCallback, osg::Node*, osgUtil::CullVisitor*>
+    {
+    public:
+        void operator()(osg::Node* node, osgUtil::CullVisitor* cv)
+        {
+            // In FirstPersonOpaqueCopyCallback's copy the part would be drawn a second time in the same bin.
+            if (cv->getCurrentRenderBin()->getBinNum() != RenderBin_FirstPerson)
+                return;
+            cv->pushStateSet(worldStateSet());
+            traverse(node, cv);
+            cv->popStateSet();
+        }
+
+        static bool isLowerBody(ESM::PartReferenceType type)
+        {
+            switch (type)
+            {
+                case ESM::PRT_Groin:
+                case ESM::PRT_Skirt:
+                case ESM::PRT_RLeg:
+                case ESM::PRT_LLeg:
+                case ESM::PRT_RKnee:
+                case ESM::PRT_LKnee:
+                case ESM::PRT_RAnkle:
+                case ESM::PRT_LAnkle:
+                case ESM::PRT_RFoot:
+                case ESM::PRT_LFoot:
+                case ESM::PRT_Tail:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+    private:
+        static osg::StateSet* worldStateSet()
+        {
+            // As FirstPersonOpaqueCopyCallback's: PROTECTED escapes the DepthClear override, not nested.
+            static const osg::ref_ptr<osg::StateSet> stateSet = [] {
+                osg::ref_ptr<osg::StateSet> result = new osg::StateSet;
+                result->setRenderBinDetails(
+                    RenderBin_Default, "RenderBin", osg::StateSet::OVERRIDE_PROTECTED_RENDERBIN_DETAILS);
+                result->setNestRenderBins(false);
+                return result;
+            }();
+            return stateSet.get();
+        }
+    };
+
     /// Overrides Field of View to given value for rendering the subgraph.
     /// Must be added as cull callback.
     class OverrideFieldOfViewCallback : public osg::NodeCallback
@@ -908,6 +962,8 @@ namespace MWRender
             // attachment bone
             const std::string_view bonefilter = (type == ESM::PRT_Hair) ? std::string_view{ "hair" } : bonename;
             mObjectParts[type] = insertBoundedPart(mesh, bonename, bonefilter, enchantedGlow, glowColor, isLight);
+            if (mViewMode == VM_FirstPerson && FirstPersonWorldPartCallback::isLowerBody(type))
+                mObjectParts[type]->getNode()->addCullCallback(new FirstPersonWorldPartCallback);
         }
         catch (std::exception& e)
         {
