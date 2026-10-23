@@ -353,6 +353,18 @@
 -- @field openmw.util#Vector2 delta The wheel delta on the X and Y axis. The values are usually -1, 0 or 1, but may be different for high-precision wheels such as fraction values.
 
 ---
+-- The player's paper doll, as the inventory window draws it, for an Image widget (player scripts only).
+-- `size` is the widget's size in UI units; the engine renders the doll upright at the pixels that covers on screen
+-- (at most 512 x 1024) and redraws it whenever the inventory window's doll is redrawn (equipment changes). Call again
+-- with another size to resize it.
+-- @function [parent=#ui] inventoryPreview
+-- @param openmw.util#Vector2 size
+-- @return #TextureResource
+-- @usage
+-- local doll = ui.create { layer = 'Windows', type = ui.TYPE.Image,
+--   props = { resource = ui.inventoryPreview(util.vector2(240, 480)), size = util.vector2(240, 480) } }
+
+---
 -- Register a new texture resource. Can be used to manually atlas UI textures.
 -- @function [parent=#ui] texture
 -- @param #TextureResourceOptions options

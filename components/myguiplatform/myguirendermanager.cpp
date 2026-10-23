@@ -516,6 +516,13 @@ namespace MyGUIPlatform
         return &it->second;
     }
 
+    MyGUI::ITexture* RenderManager::registerTexture(
+        const std::string& name, osg::Texture2D* texture, osg::StateSet* injectState)
+    {
+        const auto it = mTextures.insert_or_assign(name, OSGTexture(name, texture, injectState)).first;
+        return &it->second;
+    }
+
     void RenderManager::destroyTexture(MyGUI::ITexture* texture)
     {
         if (texture == nullptr)

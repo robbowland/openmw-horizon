@@ -522,9 +522,10 @@ namespace MWRender
         return mResourceSystem;
     }
 
-    std::unique_ptr<InventoryPreview> RenderingManager::createInventoryPreview(const MWWorld::Ptr& character)
+    std::unique_ptr<InventoryPreview> RenderingManager::createInventoryPreview(
+        const MWWorld::Ptr& character, bool upright)
     {
-        return std::make_unique<InventoryPreview>(mRootNode, mResourceSystem, character);
+        return std::make_unique<InventoryPreview>(mRootNode, mResourceSystem, character, upright);
     }
 
     std::unique_ptr<RaceSelectionPreview> RenderingManager::createRaceSelectionPreview()

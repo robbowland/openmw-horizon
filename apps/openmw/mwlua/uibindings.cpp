@@ -1,5 +1,6 @@
 #include "uibindings.hpp"
 
+#include <algorithm>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -28,6 +29,8 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
+#include "../mwgui/inventorywindow.hpp"
+#include "../mwrender/characterpreview.hpp"
 
 #include <format>
 
@@ -322,6 +325,30 @@ namespace MWLua
                 data.mSize = size.as<osg::Vec2f>();
             return luaManager->uiResourceManager()->registerTexture(std::move(data));
         };
+
+        if (!menu)
+        {
+            // The player's paper doll for Lua windows: an upright copy of the inventory window's doll, rendered at
+            // the pixel size `size` covers on screen (the GUI is scaled) and redrawn whenever that doll is
+            // (equipment changes).
+            api["inventoryPreview"] = [luaManager = context.mLuaManager, windowManager](const osg::Vec2f& size) {
+                const float scale = windowManager->getScalingFactor();
+                const int width = std::clamp(
+                    static_cast<int>(std::round(size.x() * scale)), 1, MWRender::InventoryPreview::sTextureWidth);
+                const int height = std::clamp(
+                    static_cast<int>(std::round(size.y() * scale)), 1, MWRender::InventoryPreview::sTextureHeight);
+                luaManager->addAction(
+                    [width, height] {
+                        MWBase::Environment::get().getWindowManager()->getInventoryWindow()->requestLuaPreview(
+                            width, height);
+                    },
+                    "Inventory preview");
+                LuaUi::TextureData data;
+                data.mPath = VFS::Path::Normalized(MWGui::InventoryWindow::sLuaPreviewTexture);
+                data.mSize = osg::Vec2f(static_cast<float>(width), static_cast<float>(height));
+                return luaManager->uiResourceManager()->registerTexture(std::move(data));
+            };
+        }
 
         api["cursor"] = [luaManager = context.mLuaManager, menu](const sol::table& options) {
             LuaUi::CursorData data;

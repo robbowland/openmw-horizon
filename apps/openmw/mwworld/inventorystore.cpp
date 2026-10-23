@@ -698,6 +698,7 @@ void MWWorld::InventoryStore::setInvListener(InventoryStoreListener* listener)
 
 void MWWorld::InventoryStore::fireEquipmentChangedEvent()
 {
+    ++mEquipmentRevision;
     if (!mUpdatesEnabled)
         return;
     if (mInventoryListener)

@@ -2,6 +2,7 @@
 #define GAME_MWWORLD_INVENTORYSTORE_H
 
 #include "containerstore.hpp"
+#include <cstdint>
 
 namespace ESM
 {
@@ -63,6 +64,9 @@ namespace MWWorld
 
         bool mFirstAutoEquip = true;
 
+        // Counts equipment changes, so views without a listener (the Lua doll) can tell when to redraw
+        std::uint32_t mEquipmentRevision = 0;
+
         typedef std::vector<ContainerStoreIterator> TSlots;
 
         TSlots mSlots;
@@ -97,6 +101,9 @@ namespace MWWorld
             res->updateRefNums();
             return res;
         }
+
+        /// Changes whenever items are equipped or unequipped.
+        std::uint32_t getEquipmentRevision() const { return mEquipmentRevision; }
 
         ContainerStoreIterator add(
             const ConstPtr& itemPtr, int count, bool allowAutoEquip = true, bool resolve = true) override;

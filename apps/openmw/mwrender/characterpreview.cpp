@@ -5,6 +5,7 @@
 #include <osg/BlendFunc>
 #include <osg/Camera>
 #include <osg/Fog>
+#include <osg/FrontFace>
 #include <osg/PositionAttitudeTransform>
 #include <osg/Texture2D>
 #include <osg/ValueObject>
@@ -13,6 +14,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/fallback/fallback.hpp>
+#include <components/myguiplatform/myguirendermanager.hpp>
 #include <components/myguiplatform/myguitexture.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
@@ -146,16 +148,24 @@ namespace MWRender
     class CharacterPreviewRTTNode : public SceneUtil::RTTNode
     {
     public:
-        CharacterPreviewRTTNode(uint32_t sizeX, uint32_t sizeY)
+        CharacterPreviewRTTNode(uint32_t sizeX, uint32_t sizeY, bool upright)
             : RTTNode(sizeX, sizeY, Settings::video().mAntialiasing, false, 0,
-                StereoAwareness::Unaware_MultiViewShaders, shouldAddMSAAIntermediateTarget())
+                  StereoAwareness::Unaware_MultiViewShaders, shouldAddMSAAIntermediateTarget())
             , mAspectRatio(static_cast<float>(sizeX) / static_cast<float>(sizeY))
+            , mUpright(upright)
         {
             if (SceneUtil::AutoDepth::isReversed())
                 mPerspectiveMatrix = static_cast<osg::Matrixf>(
                     SceneUtil::getReversedZProjectionMatrixAsPerspective(fovYDegrees, mAspectRatio, znear, zfar));
             else
                 mPerspectiveMatrix = osg::Matrixf::perspective(fovYDegrees, mAspectRatio, znear, zfar);
+            if (mUpright)
+            {
+                // Mirror Y in clip space: the image's top lands on texture row 0. Mirroring reverses the winding,
+                // so front faces are clockwise.
+                mPerspectiveMatrix = mPerspectiveMatrix * osg::Matrixf::scale(1.f, -1.f, 1.f);
+                mGroup->getOrCreateStateSet()->setAttributeAndModes(new osg::FrontFace(osg::FrontFace::CLOCKWISE));
+            }
             mGroup->getOrCreateStateSet()->addUniform(new osg::Uniform("projectionMatrix", mPerspectiveMatrix));
             mViewMatrix = osg::Matrixf::identity();
             setColorBufferInternalFormat(GL_RGBA);
@@ -170,6 +180,8 @@ namespace MWRender
             camera->setClearColor(osg::Vec4(0.f, 0.f, 0.f, 0.f));
             camera->setClearMask(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
             camera->setProjectionMatrixAsPerspective(fovYDegrees, mAspectRatio, znear, zfar);
+            if (mUpright)
+                camera->setProjectionMatrix(camera->getProjectionMatrix() * osg::Matrixd::scale(1.0, -1.0, 1.0));
             camera->setViewport(0, 0, width(), height());
             camera->setRenderOrder(osg::Camera::PRE_RENDER);
             camera->setCullMask(~(Mask_UpdateVisitor));
@@ -201,6 +213,7 @@ namespace MWRender
         osg::Matrixf mViewMatrix;
         osg::ref_ptr<osg::StateSet> mCameraStateset;
         float mAspectRatio;
+        bool mUpright;
 
         static constexpr float fovYDegrees = 12.3f;
         static constexpr float znear = 4.0f;
@@ -208,7 +221,8 @@ namespace MWRender
     };
 
     CharacterPreview::CharacterPreview(osg::Group* parent, Resource::ResourceSystem* resourceSystem,
-        const MWWorld::Ptr& character, int sizeX, int sizeY, const osg::Vec3f& position, const osg::Vec3f& lookAt)
+        const MWWorld::Ptr& character, int sizeX, int sizeY, const osg::Vec3f& position, const osg::Vec3f& lookAt,
+        bool upright)
         : mParent(parent)
         , mResourceSystem(resourceSystem)
         , mPosition(position)
@@ -221,7 +235,7 @@ namespace MWRender
         mTextureStateSet = new osg::StateSet;
         mTextureStateSet->setAttribute(new osg::BlendFunc(osg::BlendFunc::ONE, osg::BlendFunc::ONE_MINUS_SRC_ALPHA));
 
-        mRTTNode = new CharacterPreviewRTTNode(sizeX, sizeY);
+        mRTTNode = new CharacterPreviewRTTNode(sizeX, sizeY, upright);
         mRTTNode->setNodeMask(Mask_RenderToTexture);
 
         osg::ref_ptr<SceneUtil::LightManager> lightManager = new SceneUtil::LightManager(
@@ -333,6 +347,12 @@ namespace MWRender
             static_cast<osg::Texture2D*>(mRTTNode->getColorTexture(nullptr)), mTextureStateSet);
     }
 
+    void CharacterPreview::registerGuiTexture(const std::string& name)
+    {
+        static_cast<MyGUIPlatform::RenderManager&>(MyGUI::RenderManager::getInstance())
+            .registerTexture(name, static_cast<osg::Texture2D*>(mRTTNode->getColorTexture(nullptr)), mTextureStateSet);
+    }
+
     void CharacterPreview::rebuild()
     {
         mAnimation = nullptr;
@@ -354,8 +374,9 @@ namespace MWRender
     // --------------------------------------------------------------------------------------------------
 
     InventoryPreview::InventoryPreview(
-        osg::Group* parent, Resource::ResourceSystem* resourceSystem, const MWWorld::Ptr& character)
-        : CharacterPreview(parent, resourceSystem, character, 512, 1024, osg::Vec3f(0, 700, 71), osg::Vec3f(0, 0, 71))
+        osg::Group* parent, Resource::ResourceSystem* resourceSystem, const MWWorld::Ptr& character, bool upright)
+        : CharacterPreview(parent, resourceSystem, character, sTextureWidth, sTextureHeight, osg::Vec3f(0, 700, 71),
+              osg::Vec3f(0, 0, 71), upright)
     {
     }
 

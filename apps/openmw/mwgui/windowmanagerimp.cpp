@@ -1007,7 +1007,10 @@ namespace MWGui
             = MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_NoGame;
 
         if (gameRunning)
+        {
             updateMap();
+            mInventoryWindow->updateLuaPreview();
+        }
 
         if (!mGuiModes.empty())
         {

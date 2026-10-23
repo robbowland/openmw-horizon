@@ -91,12 +91,17 @@ namespace MWGui
         , mLastYSize(0)
         , mPreview(MWBase::Environment::get().getWorld()->getRenderingManager()->createInventoryPreview(
               MWMechanics::getPlayer()))
+        , mLuaPreview(MWBase::Environment::get().getWorld()->getRenderingManager()->createInventoryPreview(
+              MWMechanics::getPlayer(), true))
         , mTrading(false)
         , mUpdateNextFrame(false)
         , mPendingControllerAction(ControllerAction::None)
     {
         mPreviewTexture = mPreview->makeGuiTexture();
         mPreview->rebuild();
+        // Registered up front so a Lua image finds the texture in its first frame; the doll itself is only built
+        // once a script asks for it (requestLuaPreview).
+        mLuaPreview->registerGuiTexture(std::string(sLuaPreviewTexture));
 
         mMainWidget->castType<MyGUI::Window>()->eventWindowChangeCoord
             += MyGUI::newDelegate(this, &InventoryWindow::onWindowResize);
@@ -193,6 +198,9 @@ namespace MWGui
         mPreview->updatePtr(mPtr);
         mPreview->rebuild();
         mPreview->update();
+        mLuaPreview->updatePtr(mPtr);
+        if (mLuaPreviewRequested)
+            mLuaPreview->rebuild();
 
         dirtyPreview();
 
@@ -795,9 +803,32 @@ namespace MWGui
         mTrading = trading;
     }
 
+    void InventoryWindow::requestLuaPreview(int width, int height)
+    {
+        if (!mLuaPreviewRequested)
+        {
+            mLuaPreviewRequested = true;
+            mLuaPreview->rebuild();
+        }
+        mLuaPreview->setViewport(width, height);
+        mLuaPreview->update();
+    }
+
+    void InventoryWindow::updateLuaPreview()
+    {
+        if (!mLuaPreviewRequested || mPtr.isEmpty())
+            return;
+        const std::uint32_t revision = mPtr.getClass().getInventoryStore(mPtr).getEquipmentRevision();
+        if (revision == mLuaPreviewRevision)
+            return;
+        mLuaPreviewRevision = revision;
+        mLuaPreview->update();
+    }
+
     void InventoryWindow::dirtyPreview()
     {
         mPreview->update();
+        mLuaPreview->update();
 
         updateArmorRating();
     }

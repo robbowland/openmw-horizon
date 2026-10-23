@@ -41,6 +41,7 @@ namespace MyGUIPlatform
     public:
         OSGTexture(const std::string& name, Resource::ImageManager* imageManager);
         OSGTexture(osg::Texture2D* texture, osg::StateSet* injectState = nullptr);
+        OSGTexture(const std::string& name, osg::Texture2D* texture, osg::StateSet* injectState);
         ~OSGTexture() override;
 
         osg::StateSet* getInjectState() { return mInjectState; }

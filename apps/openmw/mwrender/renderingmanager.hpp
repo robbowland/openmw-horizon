@@ -131,7 +131,7 @@ namespace MWRender
 
         Resource::ResourceSystem* getResourceSystem();
 
-        std::unique_ptr<InventoryPreview> createInventoryPreview(const MWWorld::Ptr& character);
+        std::unique_ptr<InventoryPreview> createInventoryPreview(const MWWorld::Ptr& character, bool upright = false);
         std::unique_ptr<RaceSelectionPreview> createRaceSelectionPreview();
         std::unique_ptr<LocalMap> createLocalMap();
 

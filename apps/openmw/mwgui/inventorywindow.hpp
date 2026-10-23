@@ -10,7 +10,9 @@
 
 #include <osg/Vec2i>
 
+#include <cstdint>
 #include <memory>
+#include <string_view>
 
 namespace MWRender
 {
@@ -59,6 +61,13 @@ namespace MWGui
         void updateItemView();
 
         void updatePlayer();
+
+        /// The doll for Lua windows (openmw.ui.inventoryPreview): a second, upright copy of this window's doll,
+        /// registered as the GUI texture sLuaPreviewTexture, sized by the script and redrawn with this window's doll.
+        static constexpr std::string_view sLuaPreviewTexture = "openmw/inventorypreview";
+        void requestLuaPreview(int width, int height);
+        /// Redraws the Lua doll after equipment changes; this window's own doll redraws when the window opens.
+        void updateLuaPreview();
 
         void clear() override;
 
@@ -115,6 +124,9 @@ namespace MWGui
 
         std::unique_ptr<MyGUI::ITexture> mPreviewTexture;
         std::unique_ptr<MWRender::InventoryPreview> mPreview;
+        std::unique_ptr<MWRender::InventoryPreview> mLuaPreview;
+        bool mLuaPreviewRequested = false;
+        std::uint32_t mLuaPreviewRevision = 0;
 
         bool mTrading;
         bool mUpdateNextFrame;

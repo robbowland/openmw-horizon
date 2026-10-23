@@ -26,6 +26,7 @@ namespace osg
     class Camera;
     class RenderInfo;
     class StateSet;
+    class Texture2D;
 }
 
 namespace MyGUIPlatform
@@ -94,6 +95,8 @@ namespace MyGUIPlatform
         void destroyTexture(MyGUI::ITexture* texture) override;
         /** @see RenderManager::getTexture */
         MyGUI::ITexture* getTexture(const std::string& name) override;
+        /// Registers an existing texture (a render target) under a name, so that widgets can refer to it by name.
+        MyGUI::ITexture* registerTexture(const std::string& name, osg::Texture2D* texture, osg::StateSet* injectState);
 
         // Called by the update traversal
         void update();

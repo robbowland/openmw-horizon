@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <osg/ref_ptr>
+#include <string>
 
 #include <osg/PositionAttitudeTransform>
 
@@ -36,8 +37,10 @@ namespace MWRender
     class CharacterPreview
     {
     public:
+        // An upright preview renders with the image's top at texture row 0, so a GUI image shows it without the
+        // inverted texture coordinates the inventory window uses.
         CharacterPreview(osg::Group* parent, Resource::ResourceSystem* resourceSystem, const MWWorld::Ptr& character,
-            int sizeX, int sizeY, const osg::Vec3f& position, const osg::Vec3f& lookAt);
+            int sizeX, int sizeY, const osg::Vec3f& position, const osg::Vec3f& lookAt, bool upright = false);
         virtual ~CharacterPreview();
 
         int getTextureWidth() const;
@@ -48,6 +51,9 @@ namespace MWRender
         void rebuild();
 
         std::unique_ptr<MyGUI::ITexture> makeGuiTexture();
+
+        /// Registers the render target as a named GUI texture, which widgets (Lua images) can then use by name.
+        void registerGuiTexture(const std::string& name);
 
     private:
         CharacterPreview(const CharacterPreview&);
@@ -80,7 +86,11 @@ namespace MWRender
     class InventoryPreview : public CharacterPreview
     {
     public:
-        InventoryPreview(osg::Group* parent, Resource::ResourceSystem* resourceSystem, const MWWorld::Ptr& character);
+        static constexpr int sTextureWidth = 512;
+        static constexpr int sTextureHeight = 1024;
+
+        InventoryPreview(osg::Group* parent, Resource::ResourceSystem* resourceSystem, const MWWorld::Ptr& character,
+            bool upright = false);
 
         void updatePtr(const MWWorld::Ptr& ptr);
 
