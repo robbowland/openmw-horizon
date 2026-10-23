@@ -258,6 +258,33 @@ bool Config::GameSettings::writeFile(QTextStream& stream)
     return true;
 }
 
+bool Config::GameSettings::userSettingsMatch(QTextStream& stream)
+{
+    QMultiMap<QString, SettingValue> onDisk;
+    if (!readFile(stream, onDisk, getUserContext()))
+        return false;
+    if (onDisk.uniqueKeys() != mUserSettings.uniqueKeys())
+        return false;
+    for (const QString& key : mUserSettings.uniqueKeys())
+    {
+        // The data files page names plugins as they are spelled on disk, which need not be how openmw.cfg has them.
+        const Qt::CaseSensitivity sensitivity = key == QLatin1String("content") || key == QLatin1String("groundcover")
+                || key == QLatin1String("fallback-archive")
+            ? Qt::CaseInsensitive
+            : Qt::CaseSensitive;
+        const QList<SettingValue> current = mUserSettings.values(key);
+        const QList<SettingValue> saved = onDisk.values(key);
+        if (current.size() != saved.size())
+            return false;
+        for (qsizetype i = 0; i < current.size(); ++i)
+        {
+            if (QString::compare(current[i].value, saved[i].value, sensitivity) != 0)
+                return false;
+        }
+    }
+    return true;
+}
+
 bool Config::GameSettings::isOrderedLine(const QString& line)
 {
     return line.contains(QRegularExpression("^\\s*fallback-archive\\s*="))

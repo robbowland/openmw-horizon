@@ -499,19 +499,33 @@ bool Launcher::MainDialog::writeSettings()
     // Game settings
     QFile file(userPath / Files::openmwCfgFile);
 
-    if (!file.open(QIODevice::ReadWrite | QIODevice::Text))
+    // Leave openmw.cfg as it is when it already says the same: rewriting it respells plugin names, quotes paths and
+    // moves lines and comments, which a generated configuration (a modlist's) should not see on every start.
+    bool unchanged = false;
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text))
     {
-        // File cannot be opened or created
-        cfgError(tr("Error writing OpenMW configuration file"),
-            tr("<br><b>Could not open or create %0 for writing</b><br><br>"
-               "Please make sure you have the right permissions "
-               "and try again.<br>")
-                .arg(file.fileName().toHtmlEscaped()));
-        return false;
+        QTextStream existing(&file);
+        Misc::ensureUtf8Encoding(existing);
+        unchanged = mGameSettings.userSettingsMatch(existing);
+        file.close();
     }
 
-    mGameSettings.writeFileWithComments(file);
-    file.close();
+    if (!unchanged)
+    {
+        if (!file.open(QIODevice::ReadWrite | QIODevice::Text))
+        {
+            // File cannot be opened or created
+            cfgError(tr("Error writing OpenMW configuration file"),
+                tr("<br><b>Could not open or create %0 for writing</b><br><br>"
+                   "Please make sure you have the right permissions "
+                   "and try again.<br>")
+                    .arg(file.fileName().toHtmlEscaped()));
+            return false;
+        }
+
+        mGameSettings.writeFileWithComments(file);
+        file.close();
+    }
 
     // Graphics settings
     const auto settingsPath = mCfgMgr.getUserConfigPath() / "settings.cfg";

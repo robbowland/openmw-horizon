@@ -92,6 +92,10 @@ namespace Config
         bool writeFile(QTextStream& stream);
         bool writeFileWithComments(QFile& file);
 
+        /// Whether the user settings are what the openmw.cfg read from the stream already holds: the same keys and,
+        /// in order, the same values, plugin and archive names compared without regard to case.
+        bool userSettingsMatch(QTextStream& stream);
+
         QList<SettingValue> getArchiveList() const;
         void setContentList(
             const QList<SettingValue>& dirNames, const QList<SettingValue>& archiveNames, const QStringList& fileNames);
