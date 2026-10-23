@@ -108,6 +108,8 @@ namespace MWRender
 
         void setupTransparentBin(const Water* water);
 
+        const Water* getWater() const { return mWater; }
+
         void traverse(osg::NodeVisitor& nv) override;
 
         osg::ref_ptr<osg::FrameBufferObject> getFbo(FBOIndex index, unsigned int frameId)
@@ -257,6 +259,7 @@ namespace MWRender
         bool mHDR = false;
         bool mNormals = false;
         bool mUnderwater = false;
+        const Water* mWater = nullptr;
         bool mPassLights = false;
         bool mPrevNormals = false;
         bool mExteriorFlag = false;

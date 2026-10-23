@@ -1,13 +1,18 @@
 #include "npcanimation.hpp"
 
+#include <osg/ClipPlane>
 #include <osg/Depth>
 #include <osg/MatrixTransform>
+#include <osg/Plane>
 
 #include <osgUtil/CullVisitor>
 #include <osgUtil/RenderBin>
+#include <osgUtil/RenderStage>
+#include <osgUtil/StateGraph>
 
 #include <components/debug/debuglog.hpp>
 
+#include <components/misc/constants.hpp>
 #include <components/misc/rng.hpp>
 
 #include <components/misc/resourcehelpers.hpp>
@@ -20,6 +25,7 @@
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/lightcommon.hpp>
+#include <components/sceneutil/nodecallback.hpp>
 #include <components/sceneutil/textkeymap.hpp>
 #include <components/sceneutil/userdata.hpp>
 #include <components/sceneutil/visitor.hpp>
@@ -46,6 +52,7 @@
 #include "renderingmanager.hpp"
 #include "rotatecontroller.hpp"
 #include "vismask.hpp"
+#include "water.hpp"
 
 namespace
 {
@@ -321,9 +328,15 @@ namespace MWRender
     /// Switches depth attachments to a proxy renderbuffer, reattaches original depth then redraws first person root.
     /// This gives a complete depth buffer which can be used for postprocessing, buffer resolves as if depth was never
     /// cleared.
+    /// The first person model is drawn after the water with the depth cleared, so the water could never cover it: a
+    /// full first person body (Full Body Awareness) wading to the knees looked as if it stood on the surface. While
+    /// the water is shown, everything of the model on the far side of the water plane from the camera is clipped.
     class DepthClearCallback : public osgUtil::RenderBin::DrawCallback
     {
     public:
+        // 0 is the water reflection's, 1 the water-aware transparent bin's, 2 DetailClip's.
+        static constexpr unsigned int sWaterClipPlane = 3;
+
         DepthClearCallback()
         {
             mDepth = new SceneUtil::AutoDepth;
@@ -331,6 +344,8 @@ namespace MWRender
 
             mStateSet = new osg::StateSet;
             mStateSet->setAttributeAndModes(new osg::ColorMask(false, false, false, false), osg::StateAttribute::ON);
+
+            mWaterClipStateSet = new osg::StateSet;
         }
 
         void drawImplementation(
@@ -343,6 +358,8 @@ namespace MWRender
             state->applyAttribute(mDepth);
 
             unsigned int frameId = state->getFrameStamp()->getFrameNumber() % 2;
+
+            const bool waterClip = pushWaterClip(*bin, postProcessor->getWater(), *state, previous);
 
             postProcessor->getFbo(PostProcessor::FBO_FirstPerson, frameId)->apply(*state);
             glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
@@ -362,10 +379,98 @@ namespace MWRender
 
             primaryFBO->apply(*state);
 
+            if (waterClip)
+                popWaterClip(*state, previous);
+
             state->checkGLErrors("after DepthClearCallback::drawImplementation");
         }
 
+    private:
+        // The plane is given in view space with an identity modelview, as WaterAwareTransparentBin does, and kept
+        // under the leaves' own state (OVERRIDE | PROTECTED) so no leaf re-applies it in its object space.
+        bool pushWaterClip(
+            osgUtil::RenderBin& bin, const Water* water, osg::State& state, osgUtil::RenderLeaf*& previous)
+        {
+            if (water == nullptr || !water->isVisible())
+                return false;
+
+            const osg::Matrixd inverseView = osg::Matrixd::inverse(*bin.getStage()->getInitialViewMatrix());
+            const double waterHeight = water->getHeight();
+            const double direction = (osg::Vec3d() * inverseView).z() < waterHeight ? -1.0 : 1.0;
+
+            osg::Plane viewPlane(0.0, 0.0, direction, -direction * waterHeight);
+            viewPlane.transformProvidingInverse(inverseView);
+            mWaterClipStateSet->setAttributeAndModes(new osg::ClipPlane(sWaterClipPlane, viewPlane),
+                osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED);
+
+            if (previous)
+                osgUtil::StateGraph::moveToRootStateGraph(state, previous->_parent->_parent);
+
+            state.applyModelViewMatrix(osg::Matrixd::identity());
+            state.pushStateSet(mWaterClipStateSet);
+            state.apply();
+
+            previous = nullptr;
+            return true;
+        }
+
+        void popWaterClip(osg::State& state, osgUtil::RenderLeaf*& previous)
+        {
+            if (previous)
+                osgUtil::StateGraph::moveToRootStateGraph(state, previous->_parent->_parent);
+            state.popStateSet();
+            state.apply();
+
+            if (previous)
+            {
+                osgUtil::StateGraph::moveStateGraph(state, nullptr, previous->_parent->_parent);
+                state.apply(previous->_parent->getStateSet());
+            }
+        }
+
         osg::ref_ptr<osg::Depth> mDepth;
+        osg::ref_ptr<osg::StateSet> mStateSet;
+        osg::ref_ptr<osg::StateSet> mWaterClipStateSet;
+    };
+
+    /// Near the water, culls the first person model a second time into the scene's opaque bin. The water refracts
+    /// the opaque scene, so the submerged part of the body then shows through it as any actor's does, while
+    /// DepthClearCallback clips the copy drawn on top at the water plane. The opaque copy is otherwise hidden under
+    /// the copy on top (same geometry and projection while the first person field of view matches the scene's).
+    class FirstPersonOpaqueCopyCallback
+        : public SceneUtil::NodeCallback<FirstPersonOpaqueCopyCallback, osg::Node*, osgUtil::CullVisitor*>
+    {
+    public:
+        FirstPersonOpaqueCopyCallback()
+            : mStateSet(new osg::StateSet)
+        {
+            // PROTECTED escapes the model root's OVERRIDE of the DepthClear bin; not nested, so the bin is the
+            // stage's own opaque bin and not one inside DepthClear.
+            mStateSet->setRenderBinDetails(
+                RenderBin_Default, "RenderBin", osg::StateSet::OVERRIDE_PROTECTED_RENDERBIN_DETAILS);
+            mStateSet->setNestRenderBins(false);
+        }
+
+        void operator()(osg::Node* node, osgUtil::CullVisitor* cv)
+        {
+            const osg::Camera* camera = cv->getCurrentCamera();
+            const auto* postProcessor
+                = camera != nullptr ? dynamic_cast<const PostProcessor*>(camera->getUserData()) : nullptr;
+            const Water* water = postProcessor != nullptr ? postProcessor->getWater() : nullptr;
+            if (water != nullptr && water->isVisible() && camera->getName() == Constants::SceneCamera
+                && camera->getInverseViewMatrix().getTrans().z() < water->getHeight() + sReach)
+            {
+                cv->pushStateSet(mStateSet);
+                traverse(node, cv);
+                cv->popStateSet();
+            }
+            traverse(node, cv);
+        }
+
+    private:
+        // From the eye down past the feet of the tallest race.
+        static constexpr double sReach = 256.0;
+
         osg::ref_ptr<osg::StateSet> mStateSet;
     };
 
@@ -545,6 +650,7 @@ namespace MWRender
             mObjectRoot->setNodeMask(Mask_FirstPerson);
             mObjectRoot->addCullCallback(new OverrideFieldOfViewCallback(
                 mFirstPersonFieldOfView, MWBase::Environment::get().getWorld()->getRenderingManager()));
+            mObjectRoot->addCullCallback(new FirstPersonOpaqueCopyCallback);
         }
 
         mWeaponAnimationTime->updateStartTime();

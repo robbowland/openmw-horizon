@@ -241,6 +241,7 @@ namespace MWRender
 
     void PostProcessor::setupTransparentBin(const Water* water)
     {
+        mWater = water;
         mTransparentDepthPostPass->setWater(water);
         osg::ref_ptr<WaterAwareTransparentBin> transparentBin
             = new WaterAwareTransparentBin(mOpaqueColorResolve, water);
