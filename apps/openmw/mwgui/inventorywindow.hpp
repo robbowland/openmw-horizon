@@ -51,6 +51,7 @@ namespace MWGui
         void pickUpObject(MWWorld::Ptr object);
 
         MWWorld::Ptr getAvatarSelectedItem(int x, int y);
+        MWWorld::Ptr getShownItemInSlot(int slot);
 
         void rebuildAvatar();
 
@@ -68,6 +69,9 @@ namespace MWGui
         void requestLuaPreview(int width, int height);
         /// Redraws the Lua doll after equipment changes; this window's own doll redraws when the window opens.
         void updateLuaPreview();
+        /// The worn item drawn at a point of the Lua doll (x and y from 0 to 1, from its top left corner), or an empty
+        /// Ptr.
+        MWWorld::Ptr getLuaPreviewItemAt(float x, float y);
 
         void clear() override;
 
@@ -127,6 +131,7 @@ namespace MWGui
         std::unique_ptr<MWRender::InventoryPreview> mLuaPreview;
         bool mLuaPreviewRequested = false;
         std::uint32_t mLuaPreviewRevision = 0;
+        osg::Vec2i mLuaPreviewSize;
 
         bool mTrading;
         bool mUpdateNextFrame;

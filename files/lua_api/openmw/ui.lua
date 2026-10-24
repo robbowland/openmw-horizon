@@ -365,6 +365,18 @@
 --   props = { resource = ui.inventoryPreview(util.vector2(240, 480)), size = util.vector2(240, 480) } }
 
 ---
+-- Finds the worn item drawn at a point of the doll (@{#ui.inventoryPreview}) and passes it to `callback`: nil when the
+-- point shows no item or no doll was asked for yet (player scripts only). The engine looks after this frame's Lua
+-- update, so the callback runs on a later frame.
+-- @function [parent=#ui] asyncInventoryPreviewItemAt
+-- @param openmw.async#Callback callback Called with the item (openmw.core#GameObject) or nil
+-- @param openmw.util#Vector2 position From (0, 0), the doll's top left corner, to (1, 1), its bottom right corner
+-- @usage
+-- ui.asyncInventoryPreviewItemAt(async:callback(function(item)
+--   if item then print(item.recordId) end
+-- end), util.vector2(e.offset.x / dollSize.x, e.offset.y / dollSize.y))
+
+---
 -- Register a new texture resource. Can be used to manually atlas UI textures.
 -- @function [parent=#ui] texture
 -- @param #TextureResourceOptions options

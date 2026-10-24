@@ -750,8 +750,11 @@ namespace MWGui
     MWWorld::Ptr InventoryWindow::getAvatarSelectedItem(int x, int y)
     {
         const osg::Vec2i viewportCoords = mapPreviewWindowToViewport(x, y);
-        int slot = mPreview->getSlotSelected(viewportCoords.x(), viewportCoords.y());
+        return getShownItemInSlot(mPreview->getSlotSelected(viewportCoords.x(), viewportCoords.y()));
+    }
 
+    MWWorld::Ptr InventoryWindow::getShownItemInSlot(int slot)
+    {
         if (slot == -1)
             return MWWorld::Ptr();
 
@@ -810,8 +813,18 @@ namespace MWGui
             mLuaPreviewRequested = true;
             mLuaPreview->rebuild();
         }
+        mLuaPreviewSize = osg::Vec2i(width, height);
         mLuaPreview->setViewport(width, height);
         mLuaPreview->update();
+    }
+
+    MWWorld::Ptr InventoryWindow::getLuaPreviewItemAt(float x, float y)
+    {
+        if (!mLuaPreviewRequested || mPtr.isEmpty())
+            return MWWorld::Ptr();
+        // The Lua doll is upright: its projection grows downwards like the image, so y needs no flip.
+        return getShownItemInSlot(mLuaPreview->getSlotSelected(
+            static_cast<int>(x * mLuaPreviewSize.x()), static_cast<int>(y * mLuaPreviewSize.y())));
     }
 
     void InventoryWindow::updateLuaPreview()

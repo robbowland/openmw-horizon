@@ -348,6 +348,21 @@ namespace MWLua
                 data.mSize = osg::Vec2f(static_cast<float>(width), static_cast<float>(height));
                 return luaManager->uiResourceManager()->registerTexture(std::move(data));
             };
+            // The worn item at `position` (0 to 1 from the doll's top left corner), passed to `callback` (nil when
+            // none); asks on the main thread after the Lua update, as the doll's scene is not Lua's to traverse.
+            api["asyncInventoryPreviewItemAt"] = [context](const sol::table& callback, const osg::Vec2f& position) {
+                context.mLuaManager->addAction(
+                    [context, callback = LuaUtil::Callback::fromLua(callback), position] {
+                        const MWWorld::Ptr item
+                            = MWBase::Environment::get().getWindowManager()->getInventoryWindow()->getLuaPreviewItemAt(
+                                position.x(), position.y());
+                        sol::state_view lua = context.mLua->unsafeState();
+                        context.mLuaManager->queueCallback(callback,
+                            item.isEmpty() ? sol::main_object(lua, sol::in_place, sol::lua_nil)
+                                           : sol::main_object(lua, sol::in_place, LObject(item)));
+                    },
+                    "Inventory preview item");
+            };
         }
 
         api["cursor"] = [luaManager = context.mLuaManager, menu](const sol::table& options) {
