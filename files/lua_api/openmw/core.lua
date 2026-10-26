@@ -27,6 +27,13 @@
 -- @return #number
 
 ---
+-- The clock shaders animate on (`osg_SimulationTime`), in seconds. It advances with the simulation time but is not
+-- saved: it starts at 0 when the engine starts, so after a load it differs from getSimulationTime. Use it to
+-- keep a script in step with an animated shader. Not available in load scripts.
+-- @function [parent=#core] getRenderingSimulationTime
+-- @return #number
+
+---
 -- The scale of simulation time relative to real time. Not available in load scripts.
 -- @function [parent=#core] getSimulationTimeScale
 -- @return #number

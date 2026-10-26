@@ -60,6 +60,9 @@ namespace MWLua
         MWWorld::DateTimeManager* timeManager = MWBase::Environment::get().getWorld()->getTimeManager();
 
         api["getSimulationTime"] = [timeManager]() { return timeManager->getSimulationTime(); };
+        // The clock the shaders animate on (osg_SimulationTime): it advances with the simulation but is not saved,
+        // so after a load it differs from getSimulationTime.
+        api["getRenderingSimulationTime"] = [timeManager]() { return timeManager->getRenderingSimulationTime(); };
         api["getSimulationTimeScale"] = [timeManager]() { return timeManager->getSimulationTimeScale(); };
         api["getGameTime"] = [timeManager]() { return timeManager->getGameTime(); };
         api["getGameTimeScale"] = [timeManager]() { return timeManager->getGameTimeScale(); };
