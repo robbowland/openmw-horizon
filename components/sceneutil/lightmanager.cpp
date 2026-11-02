@@ -130,6 +130,9 @@ namespace SceneUtil
             lightManager->update(nv->getTraversalNumber());
 
             traverse(node, nv);
+
+            // lights the traversal skipped this frame (a distant actor's torch, see below)
+            lightManager->keepSkippedLights(nv->getTraversalNumber());
         }
     };
 
@@ -519,6 +522,45 @@ namespace SceneUtil
         lightSource->getLight(frameNum)->setPosition(osg::Vec4f(pos, 1.f));
 
         mLights.push_back(l);
+
+        SeenLight& seen = mSeenLights[lightSource];
+        seen.mLightSource = lightSource;
+        seen.mWorldMatrix = worldMat;
+        seen.mFrame = frameNum;
+    }
+
+    void LightManager::keepSkippedLights(size_t frameNum)
+    {
+        // A distant actor's skeleton skips the update traversal on most frames (animation LOD, every 2nd to 4th frame),
+        // and with it the torch in its hand, which then went missing from those frames' lights: the torch blinked at
+        // half the frame rate or less. A light seen in the last few frames stays, where it was last seen, with the
+        // colours its controller last gave it (this frame's buffer of the light was not updated, and the distance
+        // fade multiplies it in place); a removed one goes (its observer is gone).
+        constexpr size_t maxSkippedFrames = 4;
+        for (auto it = mSeenLights.begin(); it != mSeenLights.end();)
+        {
+            SeenLight& seen = it->second;
+            osg::ref_ptr<LightSource> lightSource;
+            if (!seen.mLightSource.lock(lightSource) || frameNum - seen.mFrame > maxSkippedFrames)
+            {
+                it = mSeenLights.erase(it);
+                continue;
+            }
+            Light* light = lightSource->getLight(frameNum);
+            if (seen.mFrame == frameNum)
+            {
+                seen.mDiffuse = light->getDiffuse();
+                seen.mSpecular = light->getSpecular();
+            }
+            else
+            {
+                light->setPosition(osg::Vec4f(seen.mWorldMatrix.getTrans(), 1.f));
+                light->setDiffuse(seen.mDiffuse);
+                light->setSpecular(seen.mSpecular);
+                mLights.push_back({ lightSource.get(), seen.mWorldMatrix });
+            }
+            ++it;
+        }
     }
 
     void LightManager::setSunlight(std::shared_ptr<Light> sun)

@@ -233,6 +233,9 @@ namespace SceneUtil
         /// Internal use only, called automatically by the LightSource's UpdateCallback
         void addLight(LightSource* lightSource, const osg::Matrixf& worldMat, size_t frameNum);
 
+        /// Internal use only, after the update traversal: keeps lights it skipped this frame (distant actors' torches).
+        void keepSkippedLights(size_t frameNum);
+
         /// The lights gathered by this frame's update traversal (valid until the next one starts).
         const std::vector<LightSourceTransform>& getLights() const { return mLights; }
 
@@ -292,6 +295,16 @@ namespace SceneUtil
         Resource::ResourceSystem* mResourceSystem;
 
         std::vector<LightSourceTransform> mLights;
+
+        struct SeenLight
+        {
+            osg::observer_ptr<LightSource> mLightSource;
+            osg::Matrixf mWorldMatrix;
+            osg::Vec4f mDiffuse;
+            osg::Vec4f mSpecular;
+            size_t mFrame = 0;
+        };
+        std::unordered_map<const LightSource*, SeenLight> mSeenLights;
         std::map<int, int> mLampShadowSlots;
         bool mLampShadowsActive = false;
 
