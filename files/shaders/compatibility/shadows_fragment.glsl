@@ -19,7 +19,47 @@
 #if @perspectiveShadowMaps
         varying vec4 shadowRegionCoords@shadow_texture_unit_index;
 #endif
+
+#if @shadowOcclusion
+        uniform sampler2D shadowOcclusionMap@shadow_texture_unit_index;
+        uniform mat4 shadowToWorld@shadow_texture_unit_index;
+#endif
     @endforeach
+
+
+#if @shadowOcclusion
+// How far below the caster's floor its shadow may still fall (steps, a ramp), in world units.
+#ifndef SHADOW_OCCLUSION_FLOOR_DROP
+#define SHADOW_OCCLUSION_FLOOR_DROP 64.0
+#endif
+
+// Indoors only actors cast shadows, so nothing would stop one at a floor or wall. The occlusion map keeps, per texel,
+// the depth of the first world surface behind the casters and the floor height of the caster in front: the shadow
+// lands on that surface and anything before it, never beyond it nor far below the caster's floor (a balcony's drop).
+// Where no caster is in the texel (depth 0) the shadow is dropped too: there the soft filter only has the edges of
+// neighbouring texels, which would leave the outline of a dropped shadow. Decided for the four texels round the point
+// and blended like the hardware's own filtering, so a kept shadow's edge fades over a texel instead of stepping.
+// 1 where the shadow may land here.
+float shadowOcclusionTexel(sampler2D occlusionMap, vec2 uv, float depth, float height)
+{
+    vec2 occlusion = texture2D(occlusionMap, uv).rg;
+    return depth > occlusion.r || height < occlusion.g - SHADOW_OCCLUSION_FLOOR_DROP ? 0.0 : 1.0;
+}
+
+float shadowOcclusion(sampler2D occlusionMap, mat4 shadowToWorld, vec4 shadowCoords, vec3 shadowXYZ)
+{
+    vec4 world = shadowToWorld * shadowCoords;
+    float height = world.z / world.w;
+    vec2 texel = shadowXYZ.xy * @shadowMapResolution - 0.5;
+    vec2 weight = fract(texel);
+    vec2 uv = (floor(texel) + 0.5) / @shadowMapResolution;
+    vec2 texelStep = vec2(1.0 / @shadowMapResolution, 0.0);
+    return mix(mix(shadowOcclusionTexel(occlusionMap, uv, shadowXYZ.z, height),
+                   shadowOcclusionTexel(occlusionMap, uv + texelStep.xy, shadowXYZ.z, height), weight.x),
+               mix(shadowOcclusionTexel(occlusionMap, uv + texelStep.yx, shadowXYZ.z, height),
+                   shadowOcclusionTexel(occlusionMap, uv + texelStep.xx, shadowXYZ.z, height), weight.x), weight.y);
+}
+#endif
 
 // ============================================================================
 // Soft Shadow Filtering (8-tap spiral disc with PCSS penumbra)
@@ -152,14 +192,20 @@ float unshadowedLightRatio(float distance)
             if (all(lessThan(shadowXYZ.xy, vec2(1.0, 1.0))) && all(greaterThan(shadowXYZ.xy, vec2(0.0, 0.0))))
             {
 #if @softShadows
-                shadowing = min(getFilteredShadowing(
+                float mapShadowing = getFilteredShadowing(
                     shadowTexture@shadow_texture_unit_index,
                     shadowSpaceCoords@shadow_texture_unit_index,
                     shadowSpaceMatrix@shadow_texture_unit_index
-                ), shadowing);
+                );
 #else
-                shadowing = min(shadow2DProj(shadowTexture@shadow_texture_unit_index, shadowSpaceCoords@shadow_texture_unit_index).r, shadowing);
+                float mapShadowing = shadow2DProj(shadowTexture@shadow_texture_unit_index, shadowSpaceCoords@shadow_texture_unit_index).r;
 #endif
+#if @shadowOcclusion
+                if (mapShadowing < 1.0)
+                    mapShadowing = mix(1.0, mapShadowing, shadowOcclusion(shadowOcclusionMap@shadow_texture_unit_index,
+                        shadowToWorld@shadow_texture_unit_index, shadowSpaceCoords@shadow_texture_unit_index, shadowXYZ));
+#endif
+                shadowing = min(mapShadowing, shadowing);
 
                 doneShadows = all(lessThan(shadowXYZ, vec3(0.95, 0.95, 1.0))) && all(greaterThan(shadowXYZ, vec3(0.05, 0.05, 0.0)));
 #if @perspectiveShadowMaps

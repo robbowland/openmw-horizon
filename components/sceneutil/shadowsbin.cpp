@@ -119,12 +119,24 @@ namespace SceneUtil
                     state.mImportantState = true;
             }
 
-            // A rig skinned on the GPU carries its palette in its own state, which the caster must keep.
-            if (const osg::Uniform* skinned = ss->getUniform("skinned"))
+            if (!ss->getUniformList().empty())
             {
-                bool enabled = false;
-                if (skinned->get(enabled) && enabled)
-                    state.mImportantState = true;
+                // A rig skinned on the GPU carries its palette in its own state, which the caster must keep.
+                if (const osg::Uniform* skinned = ss->getUniform("skinned"))
+                {
+                    bool enabled = false;
+                    if (skinned->get(enabled) && enabled)
+                        state.mImportantState = true;
+                }
+
+                // So does an actor its floor height (indoor shadow occlusion, see MWShadowTechnique); the casting
+                // state's default (no floor, -1e30) sits above every caster and must not count.
+                if (const osg::Uniform* floor = ss->getUniform("shadowCasterFloor"))
+                {
+                    float height = 0.f;
+                    if (floor->get(height) && height > -1e29f)
+                        state.mImportantState = true;
+                }
             }
 
             if ((*itr) != sg && !state.interesting())
@@ -234,6 +246,41 @@ namespace SceneUtil
         if (!noTestRoot->_leaves.empty())
             newList.push_back(noTestRoot);
         _stateGraphList = std::move(newList);
+    }
+
+    void ShadowOcclusionBin::sortImplementation()
+    {
+        // The pass draws depth alone with its own program, so no object's state matters: move every leaf under the
+        // scene root, as ShadowsBin does for casters that need no alpha test.
+        if (_stateGraphList.empty())
+            return;
+        StateGraph* root = _stateGraphList[0];
+        while (root->_parent)
+        {
+            root = root->_parent;
+            const osg::StateSet* ss = root->getStateSet();
+            if (ss
+                && (ss->getMode(GL_NORMALIZE) & osg::StateAttribute::ON
+                    || ss->getAttribute(osg::StateAttribute::VIEWPORT)))
+                break;
+            if (!root->_parent)
+                return;
+        }
+        StateGraph* target = root->find_or_insert(mStateSet.get());
+        for (StateGraph* graph : _stateGraphList)
+        {
+            if (graph == target)
+                continue;
+            for (RenderLeaf* leaf : graph->_leaves)
+            {
+                leaf->_parent = target;
+                target->_leaves.push_back(leaf);
+            }
+            graph->_leaves.clear();
+        }
+        _stateGraphList.clear();
+        if (!target->_leaves.empty())
+            _stateGraphList.push_back(target);
     }
 
 }

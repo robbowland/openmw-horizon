@@ -40,8 +40,11 @@ namespace SceneUtil
         const int numberOfShadowMapsPerLight = settings.mNumberOfShadowMaps;
 
         mShadowSettings->setNumShadowMapsPerLight(numberOfShadowMapsPerLight);
+        // Indoor shadow occlusion samples one more map per shadow map, on the units after the shadow maps.
+        const bool occlusion = settings.mIndoorShadowOcclusion;
         mShadowSettings->setBaseShadowTextureUnit(shaderManager.reserveGlobalTextureUnits(
-            Shader::ShaderManager::Slot::ShadowMaps, numberOfShadowMapsPerLight));
+            Shader::ShaderManager::Slot::ShadowMaps, numberOfShadowMapsPerLight * (occlusion ? 2 : 1)));
+        mShadowTechnique->setOcclusionEnabled(occlusion);
 
         const float maximumShadowMapDistance = settings.mMaximumShadowMapDistance;
         if (maximumShadowMapDistance > 0)
@@ -105,6 +108,21 @@ namespace SceneUtil
         mIndoorShadowCastingMask = mask;
     }
 
+    void ShadowManager::setIndoorOcclusionMask(unsigned int mask)
+    {
+        mShadowTechnique->setOcclusionTraversalMask(mask);
+    }
+
+    bool ShadowManager::isIndoorMode() const
+    {
+        return mIndoorMode;
+    }
+
+    bool ShadowManager::isOcclusionActive() const
+    {
+        return mShadowTechnique->isOcclusionRunning();
+    }
+
     void ShadowManager::setupShaders(Shader::ShaderManager& shaderManager) const
     {
         mShadowTechnique->setupCastingShader(shaderManager);
@@ -128,6 +146,18 @@ namespace SceneUtil
             stateset.addUniform(new osg::Uniform(
                 ("shadowTexture" + std::to_string(i - mShadowSettings->getBaseShadowTextureUnit())).c_str(),
                 static_cast<int>(i)));
+        }
+        if (mShadowTechnique->isOcclusionEnabled())
+        {
+            const unsigned int numberOfShadowMaps = mShadowSettings->getNumShadowMapsPerLight();
+            for (unsigned int i = 0; i < numberOfShadowMaps; ++i)
+            {
+                const unsigned int unit = mShadowSettings->getBaseShadowTextureUnit() + numberOfShadowMaps + i;
+                stateset.setTextureAttribute(unit, mShadowTechnique->getFallbackOcclusionTexture(),
+                    osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED);
+                stateset.addUniform(
+                    new osg::Uniform(("shadowOcclusionMap" + std::to_string(i)).c_str(), static_cast<int>(unit)));
+            }
         }
         stateset.addUniform(new osg::Uniform("maximumShadowMapDistance", 0.00001f));
         stateset.addUniform(new osg::Uniform("shadowFadeStart", 0.0f));
@@ -199,6 +229,11 @@ namespace SceneUtil
         definesWithShadows["softShadows"] = settings.mSoftShadows ? "1" : "0";
         definesWithShadows["shadowMapResolution"] = std::to_string(settings.mShadowMapResolution) + ".0";
 
+        // Compiled in only while indoors (RenderingManager swaps the define at the door): even skipped at run time,
+        // the occlusion code cost the receiving shaders 0.3-0.5 ms of GPU time in Balmora.
+        definesWithShadows["shadowOcclusion"]
+            = settings.mIndoorShadowOcclusion && settings.mEnableIndoorShadows && mIndoorMode ? "1" : "0";
+
         return definesWithShadows;
     }
 
@@ -223,6 +258,8 @@ namespace SceneUtil
         definesWithoutShadows["softShadows"] = "0";
         definesWithoutShadows["shadowMapResolution"] = "1024.0";
 
+        definesWithoutShadows["shadowOcclusion"] = "0";
+
         return definesWithoutShadows;
     }
 
@@ -232,6 +269,7 @@ namespace SceneUtil
         if (!mIndoorMode)
             mShadowTechnique->invalidateShadowMaps();
         mIndoorMode = true;
+        mShadowTechnique->setOcclusionActive(settings.mEnableIndoorShadows);
         if (settings.mEnableIndoorShadows)
             mShadowSettings->setCastsShadowTraversalMask(mIndoorShadowCastingMask);
         else
@@ -243,6 +281,7 @@ namespace SceneUtil
         if (mIndoorMode)
             mShadowTechnique->invalidateShadowMaps();
         mIndoorMode = false;
+        mShadowTechnique->setOcclusionActive(false);
         if (mEnableShadows)
             mShadowTechnique->enableShadows();
         mShadowSettings->setCastsShadowTraversalMask(mOutdoorShadowCastingMask);

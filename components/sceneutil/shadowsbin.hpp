@@ -2,6 +2,7 @@
 #define OPENMW_COMPONENTS_SCENEUTIL_SHADOWBIN_H
 
 #include <array>
+#include <osg/StateSet>
 #include <osgUtil/RenderBin>
 #include <unordered_set>
 
@@ -75,6 +76,27 @@ namespace SceneUtil
         osg::ref_ptr<osg::StateSet> mShaderAlphaTestStateSet;
 
         Array<osg::ref_ptr<osg::StateSet>> mAlphaFuncShaders;
+    };
+
+    /// renderbin for the indoor shadow occlusion pass: every leaf drawn with the pass's own state alone
+    class ShadowOcclusionBin : public osgUtil::RenderBin
+    {
+    public:
+        META_Object(SceneUtil, ShadowOcclusionBin)
+        ShadowOcclusionBin()
+            : mStateSet(new osg::StateSet)
+        {
+        }
+        ShadowOcclusionBin(const ShadowOcclusionBin& rhs, const osg::CopyOp& copyop)
+            : osgUtil::RenderBin(rhs, copyop)
+            , mStateSet(rhs.mStateSet)
+        {
+        }
+
+        void sortImplementation() override;
+
+    private:
+        osg::ref_ptr<osg::StateSet> mStateSet;
     };
 }
 

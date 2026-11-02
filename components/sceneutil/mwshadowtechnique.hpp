@@ -210,6 +210,14 @@ namespace SceneUtil {
             osg::Matrixd                       _validRegionViewProjection;
             // Staggered updates: when this map's texture was last rendered (-1 = never).
             double                             _lastRenderTime = -1.0;
+
+            // Indoor shadow occlusion: the casters' floor heights (the casting pass's colour) and, from the
+            // occlusion pass, per texel the depth of the first world surface behind the casters and the floor
+            // height of the caster in front of it.
+            void setupOcclusion();
+            osg::ref_ptr<osg::Texture2D>        _floorTexture;
+            osg::ref_ptr<osg::Texture2D>        _occlusionTexture;
+            osg::ref_ptr<osg::Camera>           _occlusionCamera;
         };
 
         typedef std::list< osg::ref_ptr<ShadowData> > ShadowDataList;
@@ -284,6 +292,8 @@ namespace SceneUtil {
 
         virtual void cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Camera* camera) const;
 
+        void cullShadowOcclusion(osgUtil::CullVisitor& cv, ShadowData& sd);
+
         virtual osg::StateSet* prepareStateSetForRenderingShadow(ViewDependentData& vdd, unsigned int traversalNumber) const;
 
         void setWorldMask(unsigned int worldMask) { _worldMask = worldMask; }
@@ -299,6 +309,18 @@ namespace SceneUtil {
             _frustumExpansionPerSkip = perSkip;
         }
         void invalidateShadowMaps() { ++_shadowRevision; }
+
+        /// Indoor shadow occlusion (setting): an extra pass per shadow map draws the world objects behind the
+        /// casters, and receivers drop shadows from beyond them or from far below the caster's floor. The receiving
+        /// shaders need the shadowOcclusion define and the texture units after the shadow maps.
+        void setOcclusionEnabled(bool enabled);
+        bool isOcclusionEnabled() const { return _occlusionEnabled; }
+        /// Whether the pass runs: indoors, where only actors cast.
+        void setOcclusionActive(bool active) { _occlusionActive = active; }
+        bool isOcclusionRunning() const { return _occlusionEnabled && _occlusionActive && _enableShadows; }
+        void setOcclusionTraversalMask(unsigned int mask) { _occlusionTraversalMask = mask; }
+        osg::Texture2D* getFallbackOcclusionTexture() const { return _fallbackOcclusionTexture.get(); }
+        osg::ref_ptr<osg::StateSet> getOrCreateOcclusionBinStateSet();
 
         osg::ref_ptr<osg::StateSet> getOrCreateShadowsBinStateSet();
 
@@ -349,6 +371,15 @@ namespace SceneUtil {
         double                                  _frustumExpansionBase = 0.0;
         double                                  _frustumExpansionPerSkip = 0.0;
 
+        bool                                    _occlusionEnabled = false;
+        bool                                    _occlusionActive = false;
+        unsigned int                            _occlusionTraversalMask = 0;
+        osg::ref_ptr<osg::StateSet>             _occlusionStateSet;
+        osg::ref_ptr<osg::Texture2D>            _fallbackOcclusionTexture;
+        osg::ref_ptr<osg::NodeCallback>         _occlusionCullCallback;
+        // the occlusion maps' samplers, applied only while occlusion runs
+        std::array<Uniforms, 2>                 _occlusionUniforms;
+
         class DebugHUD final : public osg::Referenced
         {
         public:
@@ -377,6 +408,9 @@ namespace SceneUtil {
         const std::string _shadowsBinName = "ShadowsBin_" + std::to_string(reinterpret_cast<std::uint64_t>(this));
         osg::ref_ptr<osgUtil::RenderBin> _shadowsBin;
         osg::ref_ptr<osg::StateSet> _shadowsBinStateSet;
+        const std::string _occlusionBinName = "ShadowOcclusionBin_" + std::to_string(reinterpret_cast<std::uint64_t>(this));
+        osg::ref_ptr<osgUtil::RenderBin> _occlusionBin;
+        osg::ref_ptr<osg::StateSet> _occlusionBinStateSet;
     };
 
 }

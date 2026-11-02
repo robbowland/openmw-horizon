@@ -19,6 +19,7 @@
 
 #include "mwshadowtechnique.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 
 #include <components/debug/debuglog.hpp>
@@ -353,6 +354,57 @@ void VDSMCameraCullCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
     _projectionMatrix = cv->getProjectionMatrix();
 }
 
+///////////////////////////////////////////////////////////////////////////////////////////////
+//
+// Indoor shadow occlusion
+//
+// Indoors only actors cast shadows (a ceiling would shade everything), so nothing stopped an actor's shadow at a
+// floor or wall: an NPC upstairs shadowed the room below. A second pass per shadow map draws the world objects from
+// the light, keeping per texel the first surface behind the casters; receivers beyond it, or far below the floor of
+// the caster in front, drop that shadow (shadows_fragment.glsl). Same approach as Indoor Shadow Occlusion
+// (Nexus 60842, kelimz), built into the shadow technique.
+class OcclusionCameraCullCallback : public osg::NodeCallback
+{
+    public:
+        explicit OcclusionCameraCullCallback(MWShadowTechnique* vdsm) : _vdsm(vdsm) {}
+
+        void operator()(osg::Node*, osg::NodeVisitor* nv) override
+        {
+            osgUtil::CullVisitor* cv = static_cast<osgUtil::CullVisitor*>(nv);
+            cv->pushStateSet(_vdsm->getOrCreateOcclusionBinStateSet());
+            if (_vdsm->getShadowedScene())
+                _vdsm->getShadowedScene()->osg::Group::traverse(*nv);
+            cv->popStateSet();
+        }
+
+    protected:
+        MWShadowTechnique* _vdsm;
+};
+
+const char* const occlusionVertexShaderSource = R"GLSL(#version 120
+void main()
+{
+    gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+)GLSL";
+
+const char* const occlusionFragmentShaderSource = R"GLSL(#version 120
+uniform sampler2DShadow casterDepth;
+uniform sampler2D casterFloor;
+uniform vec2 occlusionMapSize;
+void main()
+{
+    vec2 uv = gl_FragCoord.xy / occlusionMapSize;
+    // 1 where this surface is no further from the light than the casters: in front of them (a ceiling), or no caster
+    if (shadow2D(casterDepth, vec3(uv, gl_FragCoord.z)).r > 0.5)
+        discard;
+    gl_FragData[0] = vec4(gl_FragCoord.z, texture2D(casterFloor, uv).r, 0.0, 1.0);
+}
+)GLSL";
+
+// A caster's floor where none is known: no floor check.
+constexpr float noOcclusionFloor = -1e30f;
+
 } // namespace
 
 MWShadowTechnique::ComputeLightSpaceBounds::ComputeLightSpaceBounds() :
@@ -642,6 +694,61 @@ void MWShadowTechnique::ShadowData::releaseGLObjects(osg::State* state) const
     OSG_INFO<<"MWShadowTechnique::ShadowData::releaseGLObjects"<<std::endl;
     _texture->releaseGLObjects(state);
     _camera->releaseGLObjects(state);
+    if (_occlusionCamera)
+    {
+        _floorTexture->releaseGLObjects(state);
+        _occlusionTexture->releaseGLObjects(state);
+        _occlusionCamera->releaseGLObjects(state);
+    }
+}
+
+void MWShadowTechnique::ShadowData::setupOcclusion()
+{
+    if (_occlusionCamera)
+        return;
+
+    const int width = _texture->getTextureWidth();
+    const int height = _texture->getTextureHeight();
+    const auto makeTexture = [&](GLint internalFormat, GLenum sourceFormat) {
+        osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D;
+        texture->setTextureSize(width, height);
+        texture->setInternalFormat(internalFormat);
+        texture->setSourceFormat(sourceFormat);
+        texture->setSourceType(GL_FLOAT);
+        texture->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture2D::NEAREST);
+        texture->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::NEAREST);
+        texture->setWrap(osg::Texture2D::WRAP_S, osg::Texture2D::CLAMP_TO_EDGE);
+        texture->setWrap(osg::Texture2D::WRAP_T, osg::Texture2D::CLAMP_TO_EDGE);
+        return texture;
+    };
+
+    // The casting pass writes each caster's floor height (shadowcasting.frag) beside its depth.
+    _floorTexture = makeTexture(GL_R32F, GL_RED);
+    _camera->attach(osg::Camera::COLOR_BUFFER0, _floorTexture.get());
+
+    _occlusionTexture = makeTexture(GL_RG32F, GL_RG);
+    _occlusionCamera = new osg::Camera;
+    _occlusionCamera->setName("ShadowOcclusionCamera");
+    _occlusionCamera->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
+    // Its depths must match the casting pass texel for texel: never refit near and far to the world objects.
+    _occlusionCamera->setInheritanceMask(_occlusionCamera->getInheritanceMask() & ~osg::CullSettings::COMPUTE_NEAR_FAR_MODE);
+    _occlusionCamera->setComputeNearFarMode(osg::Camera::DO_NOT_COMPUTE_NEAR_FAR);
+    // Where no caster is in front of a world surface, depth 0 drops any shadow sample: a filtered sample there only has
+    // the edge of a neighbouring caster's texel, which would otherwise leave the outline of an occluded shadow.
+    _occlusionCamera->setClearColor(osg::Vec4(0.f, noOcclusionFloor, 0.f, 0.f));
+    _occlusionCamera->setClearMask(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
+    // After the casting pass: both are pre-render stages of the same order, drawn in the order they are culled.
+    _occlusionCamera->setRenderOrder(osg::Camera::PRE_RENDER);
+    _occlusionCamera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
+    _occlusionCamera->setViewport(0, 0, width, height);
+    _occlusionCamera->attach(osg::Camera::COLOR_BUFFER0, _occlusionTexture.get());
+    _occlusionCamera->attach(osg::Camera::DEPTH_BUFFER, GL_DEPTH_COMPONENT24);
+
+    osg::StateSet* stateset = _occlusionCamera->getOrCreateStateSet();
+    const unsigned int forced = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED;
+    stateset->setTextureAttribute(0, _texture.get(), forced);
+    stateset->setTextureAttribute(1, _floorTexture.get(), forced);
+    stateset->addUniform(new osg::Uniform("occlusionMapSize", osg::Vec2f(width, height)));
 }
 
 void MWShadowTechnique::ShadowData::updateTextureSize()
@@ -657,6 +764,18 @@ void MWShadowTechnique::ShadowData::updateTextureSize()
     _camera->dirtyAttachmentMap();
 
     _camera->setViewport(0, 0, textureSize.x(), textureSize.y());
+
+    if (_occlusionCamera)
+    {
+        for (osg::Texture2D* texture : { _floorTexture.get(), _occlusionTexture.get() })
+        {
+            texture->setTextureSize(textureSize.x(), textureSize.y());
+            texture->dirtyTextureObject();
+        }
+        _occlusionCamera->dirtyAttachmentMap();
+        _occlusionCamera->setViewport(0, 0, textureSize.x(), textureSize.y());
+        _occlusionCamera->getStateSet()->getUniform("occlusionMapSize")->set(osg::Vec2f(textureSize.x(), textureSize.y()));
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////
@@ -848,6 +967,15 @@ MWShadowTechnique::MWShadowTechnique():
 {
     _shadowRecievingPlaceholderStateSet = new osg::StateSet;
     mSetDummyStateWhenDisabled = false;
+
+    osg::ref_ptr<osg::Image> image = new osg::Image;
+    image->allocateImage(1, 1, 1, GL_RG, GL_FLOAT);
+    reinterpret_cast<float*>(image->data())[0] = 1.f;
+    reinterpret_cast<float*>(image->data())[1] = noOcclusionFloor;
+    _fallbackOcclusionTexture = new osg::Texture2D(image);
+    _fallbackOcclusionTexture->setInternalFormat(GL_RG32F);
+    _fallbackOcclusionTexture->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture2D::NEAREST);
+    _fallbackOcclusionTexture->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::NEAREST);
 }
 
 MWShadowTechnique::MWShadowTechnique(const MWShadowTechnique& vdsm, const osg::CopyOp& copyop):
@@ -863,12 +991,27 @@ MWShadowTechnique::MWShadowTechnique(const MWShadowTechnique& vdsm, const osg::C
     _staggerShadowUpdates = vdsm._staggerShadowUpdates;
     _frustumExpansionBase = vdsm._frustumExpansionBase;
     _frustumExpansionPerSkip = vdsm._frustumExpansionPerSkip;
+    _occlusionEnabled = vdsm._occlusionEnabled;
+    _occlusionActive = vdsm._occlusionActive;
+    _occlusionTraversalMask = vdsm._occlusionTraversalMask;
+    _fallbackOcclusionTexture = vdsm._fallbackOcclusionTexture;
 }
 
 MWShadowTechnique::~MWShadowTechnique()
 {
     if (_shadowsBin != nullptr)
         osgUtil::RenderBin::removeRenderBinPrototype(_shadowsBin);
+    if (_occlusionBin != nullptr)
+        osgUtil::RenderBin::removeRenderBinPrototype(_occlusionBin);
+}
+
+void MWShadowTechnique::setOcclusionEnabled(bool enabled)
+{
+    if (_occlusionEnabled == enabled)
+        return;
+    _occlusionEnabled = enabled;
+    // The receiving uniforms are made with the shaders.
+    dirty();
 }
 
 
@@ -1055,6 +1198,9 @@ void SceneUtil::MWShadowTechnique::copyShadowMap(osgUtil::CullVisitor& cv, ViewD
         lhs_sd->_camera = rhs_sd->_camera;
         lhs_sd->_textureUnit = rhs_sd->_textureUnit;
         lhs_sd->_texture = rhs_sd->_texture;
+        lhs_sd->_floorTexture = rhs_sd->_floorTexture;
+        lhs_sd->_occlusionTexture = rhs_sd->_occlusionTexture;
+        lhs_sd->_occlusionCamera = rhs_sd->_occlusionCamera;
         lhs_sd->_sm_i = rhs_sd->_sm_i;
         lhs_sd->_validRegionViewProjection = rhs_sd->_validRegionViewProjection;
         sdl.push_back(lhs_sd);
@@ -1105,6 +1251,15 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                 dummyState->setTextureAttribute(i, _fallbackShadowMapTexture, osg::StateAttribute::ON);
                 dummyState->addUniform(new osg::Uniform(("shadowTexture" + std::to_string(i - baseUnit)).c_str(), i));
             }
+            if (_occlusionEnabled)
+            {
+                const int numMaps = endUnit - baseUnit;
+                for (int i = endUnit; i < endUnit + numMaps; ++i)
+                {
+                    dummyState->setTextureAttribute(i, _fallbackOcclusionTexture, osg::StateAttribute::ON);
+                    dummyState->addUniform(new osg::Uniform(("shadowOcclusionMap" + std::to_string(i - endUnit)).c_str(), i));
+                }
+            }
 
             cv.pushStateSet(dummyState);
         }
@@ -1136,6 +1291,8 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     }
     
     Uniforms& vddUniforms = vdd->_uniforms[cv.getTraversalNumber() % 2];
+
+    const bool occlusion = _occlusionEnabled && _occlusionActive && !getShadowedScene()->getShadowSettings()->getDebugDraw();
 
     ShadowSettings* settings = getShadowedScene()->getShadowSettings();
 
@@ -1649,6 +1806,10 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             osg::ref_ptr<VDSMCameraCullCallback> vdsmCallback = new VDSMCameraCullCallback(this, local_polytope);
             camera->setCullCallback(vdsmCallback.get());
 
+            // the casting pass needs its floor-height target before it is culled
+            if (occlusion)
+                sd->setupOcclusion();
+
             // 4.3 traverse RTT camera
             //
 
@@ -1672,6 +1833,10 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                     vdsmCallback->getProjectionMatrix()->set(camera->getProjectionMatrix());
                 }
             }
+
+            // 4.35 indoors, the world objects behind the casters (indoor shadow occlusion)
+            if (occlusion)
+                cullShadowOcclusion(cv, *sd);
  
             // 4.4 compute main scene graph TexGen + uniform settings + setup state
             //
@@ -1830,6 +1995,16 @@ void MWShadowTechnique::createShaders()
             for (auto& perFrameUniformList : _uniforms)
                 perFrameUniformList.emplace_back(shadowTextureSampler.get());
         }
+        if (sm_i == 0)
+            for (auto& perFrameUniformList : _occlusionUniforms)
+                perFrameUniformList.clear();
+        if (_occlusionEnabled)
+        {
+            osg::ref_ptr<osg::Uniform> occlusionSampler = new osg::Uniform(("shadowOcclusionMap" + std::to_string(sm_i)).c_str(),
+                static_cast<int>(settings->getBaseShadowTextureUnit() + settings->getNumShadowMapsPerLight() + sm_i));
+            for (auto& perFrameUniformList : _occlusionUniforms)
+                perFrameUniformList.emplace_back(occlusionSampler.get());
+        }
     }
 
     switch(settings->getShaderHint())
@@ -1894,8 +2069,50 @@ void MWShadowTechnique::createShaders()
     _shadowCastingStateSet->setAttribute(clipcontrol, osg::StateAttribute::ON|osg::StateAttribute::OVERRIDE);
     _shadowCastingStateSet->setAttribute(depth, osg::StateAttribute::ON|osg::StateAttribute::OVERRIDE);
     _shadowCastingStateSet->setMode(GL_DEPTH_CLAMP, osg::StateAttribute::ON);
+    // Actors carry their own (ActorAnimation); everything else has no floor to keep its shadow to.
+    _shadowCastingStateSet->addUniform(new osg::Uniform("shadowCasterFloor", noOcclusionFloor));
 
     // TODO: compare performance when alpha testing is handled here versus using a discard in the fragment shader
+
+    // The occlusion pass: world objects' depth from the light, beyond the casters only (see OcclusionCameraCullCallback).
+    {
+        osg::ref_ptr<osg::Program> program = new osg::Program;
+        program->setName("ShadowOcclusion");
+        program->addShader(new osg::Shader(osg::Shader::VERTEX, occlusionVertexShaderSource));
+        program->addShader(new osg::Shader(osg::Shader::FRAGMENT, occlusionFragmentShaderSource));
+        const unsigned int forced = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE;
+        _occlusionStateSet = new osg::StateSet;
+        _occlusionStateSet->setAttributeAndModes(program, forced);
+        _occlusionStateSet->setAttribute(clipcontrol, forced);
+        _occlusionStateSet->setAttribute(new osg::Depth(osg::Depth::LESS, 0.0, 1.0, true), forced);
+        _occlusionStateSet->setMode(GL_DEPTH_TEST, forced);
+        _occlusionStateSet->setMode(GL_DEPTH_CLAMP, forced);
+        // The same offset as the casters: a surface receiving a shadow lies just in front of its own occlusion depth.
+        _occlusionStateSet->setAttribute(_polygonOffset.get(), forced);
+        _occlusionStateSet->setMode(GL_POLYGON_OFFSET_FILL, forced);
+        _occlusionStateSet->setMode(GL_CULL_FACE, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+        _occlusionStateSet->setMode(GL_BLEND, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+        _occlusionStateSet->addUniform(new osg::Uniform("casterDepth", 0));
+        _occlusionStateSet->addUniform(new osg::Uniform("casterFloor", 1));
+    }
+}
+
+void MWShadowTechnique::cullShadowOcclusion(osgUtil::CullVisitor& cv, ShadowData& sd)
+{
+    osg::Camera* camera = sd._occlusionCamera.get();
+    // The casting camera's final matrices (after the perspective adjustment), so the depths compare texel for texel.
+    camera->setViewMatrix(sd._camera->getViewMatrix());
+    camera->setProjectionMatrix(sd._camera->getProjectionMatrix());
+    if (!_occlusionCullCallback)
+        _occlusionCullCallback = new OcclusionCameraCullCallback(this);
+    camera->setCullCallback(_occlusionCullCallback);
+
+    const unsigned int traversalMask = cv.getTraversalMask();
+    cv.setTraversalMask(traversalMask & _occlusionTraversalMask);
+    cv.pushStateSet(_occlusionStateSet.get());
+    camera->accept(cv);
+    cv.popStateSet();
+    cv.setTraversalMask(traversalMask);
 }
 
 osg::Polytope MWShadowTechnique::computeLightViewFrustumPolytope(Frustum& frustum, LightData& positionedLight)
@@ -3281,6 +3498,35 @@ void MWShadowTechnique::assignShadowStateSettings(osgUtil::CullVisitor& cv, osg:
     }
 
     shadowSpaceUniform->set(shadowSpaceMatrix);
+
+    // Only while occlusion runs: outdoors every extra uniform is applied with each program for nothing.
+    const std::string shadowToWorldUniformName = "shadowToWorld" + std::to_string(sm_i);
+    if (!isOcclusionRunning())
+    {
+        uniforms.erase(std::remove_if(uniforms.begin(), uniforms.end(),
+                           [&](const osg::ref_ptr<osg::Uniform>& u) { return u->getName() == shadowToWorldUniformName; }),
+            uniforms.end());
+        return;
+    }
+
+    // Indoor shadow occlusion compares a receiver's height with the caster's floor.
+    const osg::Matrix shadowToWorld = osg::Matrix::inverse(camera->getViewMatrix() * camera->getProjectionMatrix()
+        * osg::Matrix::translate(1.0, 1.0, 1.0) * osg::Matrix::scale(0.5, 0.5, 0.5));
+    osg::ref_ptr<osg::Uniform> shadowToWorldUniform;
+    for (const auto& uniform : uniforms)
+    {
+        if (uniform->getName() == shadowToWorldUniformName)
+        {
+            shadowToWorldUniform = uniform;
+            break;
+        }
+    }
+    if (!shadowToWorldUniform)
+    {
+        shadowToWorldUniform = new osg::Uniform(osg::Uniform::FLOAT_MAT4, shadowToWorldUniformName);
+        uniforms.push_back(shadowToWorldUniform);
+    }
+    shadowToWorldUniform->set(shadowToWorld);
 }
 
 void SceneUtil::MWShadowTechnique::assignValidRegionSettings(osgUtil::CullVisitor & cv, osg::Camera* camera, unsigned int sm_i, Uniforms & uniforms)
@@ -3368,6 +3614,10 @@ osg::StateSet* MWShadowTechnique::prepareStateSetForRenderingShadow(ViewDependen
         stateset->addUniform(uniform);
     }
 
+    if (isOcclusionRunning())
+        for (const auto& uniform : _occlusionUniforms[traversalNumber % 2])
+            stateset->addUniform(uniform);
+
     if (_program.valid())
     {
         stateset->setAttribute(_program.get());
@@ -3414,6 +3664,10 @@ osg::StateSet* MWShadowTechnique::prepareStateSetForRenderingShadow(ViewDependen
         OSG_INFO<<"   ShadowData for "<<sd._textureUnit<<std::endl;
 
         stateset->setTextureAttribute(sd._textureUnit, sd._texture.get(), shadowMapModeValue);
+        // Only while occlusion runs, like its uniforms: outdoors two more bound textures cost every draw.
+        if (isOcclusionRunning())
+            stateset->setTextureAttribute(sd._textureUnit + settings->getNumShadowMapsPerLight(),
+                sd._occlusionTexture ? sd._occlusionTexture.get() : _fallbackOcclusionTexture.get(), shadowMapModeValue);
     }
 
     return stateset;
@@ -3576,6 +3830,21 @@ void SceneUtil::MWShadowTechnique::DebugHUD::addAnotherShadowMap()
 
     for(auto& uniformVector : mFrustumUniforms)
         uniformVector.push_back(new osg::Uniform(osg::Uniform::FLOAT_MAT4, "transform"));
+}
+
+osg::ref_ptr<osg::StateSet> SceneUtil::MWShadowTechnique::getOrCreateOcclusionBinStateSet()
+{
+    if (_occlusionBinStateSet == nullptr)
+    {
+        if (_occlusionBin == nullptr)
+        {
+            _occlusionBin = new ShadowOcclusionBin;
+            osgUtil::RenderBin::addRenderBinPrototype(_occlusionBinName, _occlusionBin);
+        }
+        _occlusionBinStateSet = new osg::StateSet;
+        _occlusionBinStateSet->setRenderBinDetails(osg::StateSet::OPAQUE_BIN, _occlusionBinName, osg::StateSet::OVERRIDE_PROTECTED_RENDERBIN_DETAILS);
+    }
+    return _occlusionBinStateSet;
 }
 
 osg::ref_ptr<osg::StateSet> SceneUtil::MWShadowTechnique::getOrCreateShadowsBinStateSet()

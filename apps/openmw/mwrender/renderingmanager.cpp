@@ -265,6 +265,7 @@ namespace MWRender
         mShadowManager = std::make_unique<SceneUtil::ShadowManager>(sceneRoot, mRootNode, getOutdoorShadowCastingMask(),
             getIndoorShadowCastingMask(), Mask_Terrain | Mask_Object | Mask_Static, Settings::shadows(),
             mResourceSystem->getSceneManager()->getShaderManager());
+        mShadowManager->setIndoorOcclusionMask(Mask_Scene | Mask_Object | Mask_Static);
 
         Shader::ShaderManager::DefineMap globalDefines = Shader::getDefaultDefines();
         mAppliedShadowDefines = mShadowManager->getShadowDefines(Settings::shadows());
@@ -748,11 +749,34 @@ namespace MWRender
     void RenderingManager::setSkyEnabled(bool enabled)
     {
         mSky->setEnabled(enabled);
+        // Weather repeats this every indoor frame; the shadow defines change only at the door (indoor shadow occlusion).
+        const bool wasIndoors = mShadowManager->isIndoorMode();
         if (enabled)
             mShadowManager->enableOutdoorMode();
         else
             mShadowManager->enableIndoorMode(Settings::shadows());
+        if (wasIndoors == enabled)
+            applyShadowDefines(true);
         mPostProcessor->getStateUpdater()->setIsInterior(!enabled);
+    }
+
+    void RenderingManager::applyShadowDefines(bool stopThreading)
+    {
+        Shader::ShaderManager::DefineMap shadowDefines = mShadowManager->getShadowDefines(Settings::shadows());
+        if (mAppliedShadowDefines == shadowDefines)
+            return;
+        // The draw thread must not use the shaders while their sources change.
+        if (stopThreading)
+            mViewer->stopThreading();
+        auto defines = mResourceSystem->getSceneManager()->getShaderManager().getGlobalDefines();
+        for (const auto& [key, value] : mAppliedShadowDefines)
+            defines.erase(key);
+        for (const auto& [key, value] : shadowDefines)
+            defines[key] = value;
+        mResourceSystem->getSceneManager()->getShaderManager().setGlobalDefines(defines);
+        mAppliedShadowDefines = std::move(shadowDefines);
+        if (stopThreading)
+            mViewer->startThreading();
     }
 
     bool RenderingManager::toggleBorders()
@@ -1633,17 +1657,7 @@ namespace MWRender
                 else
                     mShadowManager->enableIndoorMode(Settings::shadows());
 
-                Shader::ShaderManager::DefineMap shadowDefines = mShadowManager->getShadowDefines(Settings::shadows());
-                if (mAppliedShadowDefines != shadowDefines)
-                {
-                    auto defines = mResourceSystem->getSceneManager()->getShaderManager().getGlobalDefines();
-                    for (const auto& [key, value] : mAppliedShadowDefines)
-                        defines.erase(key);
-                    for (const auto& [key, value] : shadowDefines)
-                        defines[key] = value;
-                    mResourceSystem->getSceneManager()->getShaderManager().setGlobalDefines(defines);
-                    mAppliedShadowDefines = std::move(shadowDefines);
-                }
+                applyShadowDefines(false);
                 mViewer->startThreading();
             }
             else if (it->first == "Post Processing" && it->second == "enabled")

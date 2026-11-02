@@ -41,6 +41,7 @@
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/lightutil.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
+#include <components/sceneutil/shadow.hpp>
 #include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/statesetupdater.hpp>
 #include <components/sceneutil/util.hpp>
@@ -451,6 +452,47 @@ namespace MWRender
     private:
         float mActorFade;
         float mAlpha;
+    };
+
+    // The height of the floor an actor stands on, for its shadow casters: indoors, a receiver well below it (the room
+    // below an open balcony) drops the actor's shadow (SceneUtil::MWShadowTechnique, shadows_fragment.glsl).
+    class ShadowFloorUpdater : public SceneUtil::StateSetUpdater
+    {
+    public:
+        // Only while indoor shadow occlusion runs: otherwise the uniform would keep the actor's shadow casters out of
+        // ShadowsBin's merged state for nothing.
+        bool run(osg::Object* object, osg::Object* data) override
+        {
+            if (SceneUtil::ShadowManager::instance().isOcclusionActive())
+                return SceneUtil::StateSetUpdater::run(object, data);
+            return osg::Callback::traverse(object, data);
+        }
+
+        // Flying or swimming: nothing below to keep the shadow to.
+        static constexpr float sNoFloor = -1e30f;
+
+        void update(float z, bool onGround, bool unsupported)
+        {
+            if (unsupported)
+                mFloor = sNoFloor;
+            // in the air (a jump), the floor it left, until it falls below it
+            else if (onGround || mFloor == sNoFloor || z < mFloor)
+                mFloor = z;
+        }
+
+    protected:
+        void setDefaults(osg::StateSet* stateset) override
+        {
+            stateset->addUniform(new osg::Uniform("shadowCasterFloor", mFloor));
+        }
+
+        void apply(osg::StateSet* stateset, osg::NodeVisitor* /*nv*/) override
+        {
+            stateset->getUniform("shadowCasterFloor")->set(mFloor);
+        }
+
+    private:
+        float mFloor = sNoFloor;
     };
 
     struct Animation::AnimSource
@@ -1328,8 +1370,24 @@ namespace MWRender
         position += off - osg::componentMultiply(mAccumCtrl->getTranslation(oldtime), mAccumulate);
     }
 
+    void Animation::enableShadowFloor()
+    {
+        if (mShadowFloorUpdater)
+            return;
+        mShadowFloorUpdater = new ShadowFloorUpdater;
+        if (mObjectRoot)
+            mObjectRoot->addCullCallback(mShadowFloorUpdater);
+    }
+
     osg::Vec3f Animation::runAnimation(float duration)
     {
+        if (mShadowFloorUpdater && SceneUtil::ShadowManager::instance().isOcclusionActive())
+        {
+            const MWBase::World& world = *MWBase::Environment::get().getWorld();
+            mShadowFloorUpdater->update(mPtr.getRefData().getPosition().pos[2], world.isOnGround(mPtr),
+                world.isFlying(mPtr) || world.isSwimming(mPtr));
+        }
+
         osg::Vec3f movement(0.f, 0.f, 0.f);
         AnimStateMap::iterator stateiter = mStates.begin();
         while (stateiter != mStates.end())
@@ -1548,6 +1606,8 @@ namespace MWRender
                 mObjectRoot->removeCullCallback(mLightListCallback);
             if (mTransparencyUpdater)
                 mObjectRoot->removeCullCallback(mTransparencyUpdater);
+            if (mShadowFloorUpdater)
+                mObjectRoot->removeCullCallback(mShadowFloorUpdater);
             previousStateset = mObjectRoot->getStateSet();
             mObjectRoot->getParent(0)->removeChild(mObjectRoot);
         }
@@ -1650,6 +1710,8 @@ namespace MWRender
         mObjectRoot->addCullCallback(mLightListCallback);
         if (mTransparencyUpdater)
             mObjectRoot->addCullCallback(mTransparencyUpdater);
+        if (mShadowFloorUpdater)
+            mObjectRoot->addCullCallback(mShadowFloorUpdater);
     }
 
     osg::Group* Animation::getObjectRoot()

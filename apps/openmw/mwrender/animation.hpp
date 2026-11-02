@@ -53,6 +53,7 @@ namespace MWRender
     class ResetAccumRootCallback;
     class RotateController;
     class TransparencyUpdater;
+    class ShadowFloorUpdater;
 
     using ActiveControllersVector = std::vector<std::pair<osg::ref_ptr<osg::Node>, osg::ref_ptr<osg::Callback>>>;
 
@@ -242,6 +243,7 @@ namespace MWRender
         osg::ref_ptr<SceneUtil::LightSource> mGlowLight;
         osg::ref_ptr<SceneUtil::GlowUpdater> mGlowUpdater;
         osg::ref_ptr<TransparencyUpdater> mTransparencyUpdater;
+        osg::ref_ptr<ShadowFloorUpdater> mShadowFloorUpdater;
         osg::ref_ptr<SceneUtil::LightSource> mExtraLightSource;
 
         float mAlpha;
@@ -481,6 +483,8 @@ namespace MWRender
         virtual void setWeaponGroup(const std::string& group, bool relativeDuration) {}
         virtual void setVampire(bool vampire) {}
         void setAlpha(float actorFade, float alpha);
+        /// Give this actor's shadow casters its floor height (indoor shadow occlusion), updated in runAnimation.
+        void enableShadowFloor();
         virtual void setPitchFactor(float factor) {}
         virtual void attachArrow() {}
         virtual void detachArrow() {}

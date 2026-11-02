@@ -12,12 +12,14 @@ varying float alphaPassthrough;
 uniform bool useDiffuseMapForShadowAlpha;
 uniform bool alphaTestShadows;
 uniform float alphaRef;
+// The caster's floor height, for indoor shadow occlusion (MWShadowTechnique; the colour target holds it, when there is one)
+uniform float shadowCasterFloor;
 
 #include "lib/material/alpha.glsl"
 
 void main()
 {
-    gl_FragData[0].rgb = vec3(1.0);
+    gl_FragData[0].rgb = vec3(shadowCasterFloor, 1.0, 1.0);
     if (useDiffuseMapForShadowAlpha)
         gl_FragData[0].a = texture2D(diffuseMap, diffuseMapUV).a * alphaPassthrough;
     else

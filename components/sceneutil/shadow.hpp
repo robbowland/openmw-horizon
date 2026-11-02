@@ -38,6 +38,8 @@ namespace SceneUtil
         void setupShadowSettings(const Settings::ShadowsCategory& settings, Shader::ShaderManager& shaderManager);
         void setOutdoorShadowCastingMask(unsigned int mask);
         void setIndoorShadowCastingMask(unsigned int mask);
+        /// What stops actor shadows indoors (indoor shadow occlusion): the scene and its world objects.
+        void setIndoorOcclusionMask(unsigned int mask);
 
         void setupShaders(Shader::ShaderManager& shaderManager) const;
 
@@ -48,6 +50,11 @@ namespace SceneUtil
         void enableIndoorMode(const Settings::ShadowsCategory& settings);
 
         void enableOutdoorMode();
+
+        /// Indoor shadow occlusion is on and running (indoors): actors need their floor heights.
+        bool isOcclusionActive() const;
+
+        bool isIndoorMode() const;
 
     protected:
         static ShadowManager* sInstance;

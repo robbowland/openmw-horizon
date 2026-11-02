@@ -63,6 +63,8 @@ namespace MWRender
         // Make sure we cleaned object from effects, just in cast if we re-use node
         removeEffects();
 
+        enableShadowFloor();
+
         // The player is never posed: first person, the inventory preview and the camera rely on
         // an upright model.
         if (Settings::game().mCreatureSlopeAlignment && mPtr != MWMechanics::getPlayer())
