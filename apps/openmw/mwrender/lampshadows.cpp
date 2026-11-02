@@ -1,0 +1,238 @@
+#include "lampshadows.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <limits>
+#include <cstdlib>
+#include <sstream>
+
+#include <osg/Group>
+#include <osg/NodeCallback>
+
+#include <components/debug/debuglog.hpp>
+#include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/positionattitudetransform.hpp>
+#include <components/sceneutil/shadow.hpp>
+
+#include "../mwbase/environment.hpp"
+#include "../mwbase/mechanicsmanager.hpp"
+#include "../mwbase/world.hpp"
+#include "../mwmechanics/actorutil.hpp"
+#include "../mwworld/class.hpp"
+
+namespace MWRender
+{
+    namespace
+    {
+        // Actors further than this from the player get no lamp shadow.
+        constexpr float sActorRange = 2048.f;
+        // A rival lamp must be this much stronger to take an actor over from its current one.
+        constexpr float sHysteresis = 1.3f;
+        // Light gathered at the chest, not the feet.
+        constexpr float sChestHeight = 90.f;
+        // How far below the lowest actor's feet a tile still shadows (steps, a ramp).
+        constexpr float sFloorMargin = 64.f;
+
+        class LampShadowsUpdateCallback : public osg::NodeCallback
+        {
+        public:
+            explicit LampShadowsUpdateCallback(LampShadows* lampShadows)
+                : mLampShadows(lampShadows)
+            {
+            }
+
+            void operator()(osg::Node* node, osg::NodeVisitor* nv) override
+            {
+                // the lights add themselves to the light manager while the scene below is traversed
+                traverse(node, nv);
+                mLampShadows->update();
+            }
+
+        private:
+            LampShadows* mLampShadows;
+        };
+
+        float luminance(const osg::Vec4f& colour)
+        {
+            return 0.2126f * colour.r() + 0.7152f * colour.g() + 0.0722f * colour.b();
+        }
+
+        // Whether the light hangs below the actor's node: its torch or a Light spell, which shadow nothing of it.
+        bool carriedBy(const SceneUtil::LightSource* light, const osg::Node* actorNode)
+        {
+            const osg::Node* node = light;
+            for (int depth = 0; depth < 12 && node && node->getNumParents() > 0; ++depth)
+            {
+                node = node->getParent(0);
+                if (node == actorNode)
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    LampShadows::LampShadows(
+        osg::Group* rootNode, SceneUtil::LightManager* lightRoot, SceneUtil::ShadowManager* shadowManager)
+        : mRootNode(rootNode)
+        , mLightRoot(lightRoot)
+        , mShadowManager(shadowManager)
+        , mCallback(new LampShadowsUpdateCallback(this))
+    {
+        mRootNode->addUpdateCallback(mCallback);
+    }
+
+    LampShadows::~LampShadows()
+    {
+        mRootNode->removeUpdateCallback(mCallback);
+    }
+
+    void LampShadows::update()
+    {
+        const bool hadTiles = !mTiles.empty();
+        mTiles.clear();
+        if (!mEnabled)
+        {
+            mChoices.clear();
+            if (hadTiles)
+            {
+                mShadowManager->setLampTiles({});
+                mLightRoot->setLampShadowSlots({});
+            }
+            return;
+        }
+
+        const MWWorld::Ptr player = MWMechanics::getPlayer();
+        if (player.isEmpty() || !player.isInCell())
+            return;
+
+        std::vector<MWWorld::Ptr> actors;
+        MWBase::Environment::get().getMechanicsManager()->getActorsInRange(
+            player.getRefData().getPosition().asVec3(), sActorRange, actors);
+        if (std::find(actors.begin(), actors.end(), player) == actors.end())
+            actors.push_back(player);
+
+        const auto& lights = mLightRoot->getLights();
+        const float radiusMultiplier = mLightRoot->getPointLightRadiusMultiplier();
+
+        std::map<const MWWorld::LiveCellRefBase*, int> choices;
+        std::map<int, Tile> byLight;
+        for (const MWWorld::Ptr& actor : actors)
+        {
+            const osg::Node* actorNode = actor.getRefData().getBaseNode();
+            if (!actorNode || !actor.getClass().isActor())
+                continue;
+            const osg::Vec3f chest = actor.getRefData().getPosition().asVec3() + osg::Vec3f(0.f, 0.f, sChestHeight);
+
+            const SceneUtil::LightManager::LightSourceTransform* best = nullptr;
+            const SceneUtil::LightManager::LightSourceTransform* previous = nullptr;
+            float bestScore = 0.f;
+            float previousScore = 0.f;
+            const auto found = mChoices.find(actor.getBase());
+            const int previousId = found == mChoices.end() ? -1 : found->second;
+            for (const auto& transform : lights)
+            {
+                const SceneUtil::LightSource* source = transform.mLightSource;
+                if (source->getEmpty() || carriedBy(source, actorNode))
+                    continue;
+                const float radius = source->getRadius() * radiusMultiplier;
+                const float distance = (transform.mWorldMatrix.getTrans() - chest).length();
+                if (radius <= 0.f || distance >= radius)
+                    continue;
+                const SceneUtil::Light* light = const_cast<SceneUtil::LightSource*>(source)->getLight(0);
+                const float attenuation = 1.f
+                    / std::max(1e-4f,
+                        light->getConstantAttenuation() + light->getLinearAttenuation() * distance
+                            + light->getQuadraticAttenuation() * distance * distance);
+                const float fade = 1.f - (distance / radius) * (distance / radius);
+                const float score = luminance(light->getDiffuse()) * attenuation * fade;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = &transform;
+                }
+                if (source->getId() == previousId)
+                {
+                    previousScore = score;
+                    previous = &transform;
+                }
+            }
+            if (previous && previousScore * sHysteresis >= bestScore)
+            {
+                best = previous;
+                bestScore = previousScore;
+            }
+            if (!best)
+                continue;
+
+            const int id = best->mLightSource->getId();
+            choices[actor.getBase()] = id;
+            Tile& tile = byLight[id];
+            tile.mLight = best->mLightSource;
+            tile.mLightId = id;
+            tile.mLightPosition = best->mWorldMatrix.getTrans();
+            tile.mLightRadius = best->mLightSource->getRadius() * radiusMultiplier;
+            tile.mActors.push_back(actor);
+            tile.mScore = std::max(tile.mScore, bestScore);
+        }
+        mChoices = std::move(choices);
+
+        // the player's lamp first, then the lamps closest to the player
+        const osg::Vec3f playerPosition = player.getRefData().getPosition().asVec3();
+        for (auto& [id, tile] : byLight)
+            mTiles.push_back(std::move(tile));
+        std::sort(mTiles.begin(), mTiles.end(), [&](const Tile& a, const Tile& b) {
+            const bool aPlayer = std::find(a.mActors.begin(), a.mActors.end(), player) != a.mActors.end();
+            const bool bPlayer = std::find(b.mActors.begin(), b.mActors.end(), player) != b.mActors.end();
+            if (aPlayer != bPlayer)
+                return aPlayer;
+            return (a.mLightPosition - playerPosition).length2() < (b.mLightPosition - playerPosition).length2();
+        });
+        if (mTiles.size() > getMaxTiles())
+            mTiles.resize(getMaxTiles());
+
+        // What the shadow technique draws: from each lamp, the actors' bounding sphere; nothing below their feet.
+        std::vector<SceneUtil::MWShadowTechnique::LampTileSpec> specs;
+        std::map<int, int> slots;
+        for (const Tile& tile : mTiles)
+        {
+            osg::BoundingSphere bound;
+            float floor = std::numeric_limits<float>::max();
+            for (const MWWorld::Ptr& actor : tile.mActors)
+            {
+                if (const osg::Node* node = actor.getRefData().getBaseNode())
+                    bound.expandBy(node->getBound());
+                floor = std::min(floor, actor.getRefData().getPosition().pos[2]);
+            }
+            if (!bound.valid())
+                continue;
+            SceneUtil::MWShadowTechnique::LampTileSpec spec;
+            spec.mEye = tile.mLightPosition;
+            spec.mCenter = bound.center();
+            spec.mRadius = bound.radius();
+            spec.mReach = tile.mLightRadius;
+            spec.mFloor = floor - sFloorMargin;
+            slots[tile.mLightId] = static_cast<int>(specs.size());
+            specs.push_back(spec);
+        }
+        mShadowManager->setLampTiles(std::move(specs));
+        mLightRoot->setLampShadowSlots(std::move(slots));
+
+        static const bool log = std::getenv("OPENMW_LAMP_SHADOW_LOG") != nullptr;
+        const auto now = std::chrono::steady_clock::now();
+        if (!log || now < mNextLog)
+            return;
+        mNextLog = now + std::chrono::seconds(2);
+        for (std::size_t i = 0; i < mTiles.size(); ++i)
+        {
+            const Tile& tile = mTiles[i];
+            std::ostringstream actorsText;
+            for (const MWWorld::Ptr& actor : tile.mActors)
+                actorsText << ' ' << actor.getCellRef().getRefId();
+            Log(Debug::Info) << "LAMP_TILE " << i << " light=" << tile.mLightId << " at " << tile.mLightPosition.x()
+                             << ',' << tile.mLightPosition.y() << ',' << tile.mLightPosition.z()
+                             << " radius=" << tile.mLightRadius << " score=" << tile.mScore << " actors" << actorsText.str();
+        }
+        Log(Debug::Info) << "LAMP_TILES " << mTiles.size() << " of " << byLight.size() << " lamps, " << actors.size()
+                         << " actors in range";
+    }
+}

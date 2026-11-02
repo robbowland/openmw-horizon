@@ -43,6 +43,7 @@ namespace Settings
         SettingValue<bool> mObjectShadows{ mIndex, "Shadows", "object shadows" };
         SettingValue<bool> mEnableIndoorShadows{ mIndex, "Shadows", "enable indoor shadows" };
         SettingValue<bool> mIndoorShadowOcclusion{ mIndex, "Shadows", "indoor shadow occlusion" };
+        SettingValue<bool> mIndoorLampShadows{ mIndex, "Shadows", "indoor lamp shadows" };
         SettingValue<bool> mSoftShadows{ mIndex, "Shadows", "soft shadows" };
         SettingValue<int> mShadowUpdateInterval{ mIndex, "Shadows", "shadow update interval",
             makeClampSanitizerInt(1, 4) };

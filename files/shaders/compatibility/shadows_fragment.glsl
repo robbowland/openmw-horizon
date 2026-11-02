@@ -175,7 +175,8 @@ float getFilteredShadowing(sampler2DShadow tex, vec4 coord, mat4 matrix)
 float unshadowedLightRatio(float distance)
 {
     float shadowing = 1.0;
-#if SHADOWS
+    // In lamp mode (indoors) the cascades are not drawn: their first unit holds the lamp shadow atlas.
+#if SHADOWS && !@lampShadows
 #if @limitShadowMapDistance
     float fade = clamp((distance - shadowFadeStart) / (maximumShadowMapDistance - shadowFadeStart), 0.0, 1.0);
     if (fade == 1.0)

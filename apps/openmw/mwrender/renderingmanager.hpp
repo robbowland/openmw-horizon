@@ -106,6 +106,7 @@ namespace MWRender
     class TerrainStorage;
     class LandManager;
     class SceneOcclusionCallback;
+    class LampShadows;
     class NavMesh;
     class ActorsPaths;
     class RecastMesh;
@@ -369,6 +370,7 @@ namespace MWRender
         std::unique_ptr<ScreenshotManager> mScreenshotManager;
         std::unique_ptr<EffectManager> mEffectManager;
         std::unique_ptr<SceneUtil::ShadowManager> mShadowManager;
+        std::unique_ptr<LampShadows> mLampShadows;
         osg::ref_ptr<SceneUtil::OcclusionCuller> mOcclusionCuller;
         osg::ref_ptr<SceneOcclusionCallback> mSceneOcclusionCallback;
         std::unique_ptr<Terrain::TerrainOccluder> mTerrainOccluder;

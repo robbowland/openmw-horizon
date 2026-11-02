@@ -233,6 +233,12 @@ namespace SceneUtil
         /// Internal use only, called automatically by the LightSource's UpdateCallback
         void addLight(LightSource* lightSource, const osg::Matrixf& worldMat, size_t frameNum);
 
+        /// The lights gathered by this frame's update traversal (valid until the next one starts).
+        const std::vector<LightSourceTransform>& getLights() const { return mLights; }
+
+        /// Lamp shadows: the shadow tile of each light id that has one this frame (receivers dim only that light).
+        void setLampShadowSlots(std::map<int, int> slots) { mLampShadowSlots = std::move(slots); }
+
         const std::vector<LightSourceViewBound>& getLightsInViewSpace(
             osgUtil::CullVisitor* cv, const osg::RefMatrix* viewMatrix, size_t frameNum);
 
@@ -281,6 +287,7 @@ namespace SceneUtil
         Resource::ResourceSystem* mResourceSystem;
 
         std::vector<LightSourceTransform> mLights;
+        std::map<int, int> mLampShadowSlots;
 
         using LightSourceViewBoundCollection = std::vector<LightSourceViewBound>;
         std::map<osg::observer_ptr<osg::Camera>, LightSourceViewBoundCollection> mLightsInViewSpace;

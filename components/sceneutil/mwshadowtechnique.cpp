@@ -1340,6 +1340,16 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 
     cv.popStateSet();
 
+    if (_lampMode)
+    {
+        // Lamp shadows replace the cascades indoors. Their tile cameras are pre-render stages, so they draw before the
+        // receivers whichever order they are culled in.
+        cv.setComputeNearFarMode(cachedNearFarMode);
+        cullLampTiles(cv);
+        prepareLampReceivers(cv, *vdd);
+        return;
+    }
+
     // Reproject both sampling and pre-adjustment validity matrices for this
     // visitor's current slot. Retaining old eye-space uniforms makes moving
     // cameras use stale cascade boundaries; retaining only one slot also fails
@@ -2095,6 +2105,132 @@ void MWShadowTechnique::createShaders()
         _occlusionStateSet->addUniform(new osg::Uniform("casterDepth", 0));
         _occlusionStateSet->addUniform(new osg::Uniform("casterFloor", 1));
     }
+}
+
+void MWShadowTechnique::setLampMode(bool lampMode)
+{
+    if (_lampMode == lampMode)
+        return;
+    _lampMode = lampMode;
+    invalidateShadowMaps();
+}
+
+void MWShadowTechnique::cullLampTiles(osgUtil::CullVisitor& cv)
+{
+    // One view draws the tiles each frame (they do not depend on the view); the others use them.
+    const osg::FrameStamp* frameStamp = cv.getFrameStamp();
+    const unsigned int frame = frameStamp ? frameStamp->getFrameNumber() : 0;
+    if (frame == _lampFrame)
+        return;
+    _lampFrame = frame;
+
+    if (!_lampAtlas)
+    {
+        _lampAtlas = new osg::Texture2D;
+        _lampAtlas->setTextureSize(sLampAtlasColumns * sLampTileSize, 2 * sLampTileSize);
+        _lampAtlas->setInternalFormat(GL_DEPTH_COMPONENT);
+        _lampAtlas->setShadowComparison(true);
+        _lampAtlas->setShadowTextureMode(osg::Texture2D::LUMINANCE);
+        _lampAtlas->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture2D::LINEAR);
+        _lampAtlas->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::LINEAR);
+        _lampAtlas->setWrap(osg::Texture2D::WRAP_S, osg::Texture2D::CLAMP_TO_EDGE);
+        _lampAtlas->setWrap(osg::Texture2D::WRAP_T, osg::Texture2D::CLAMP_TO_EDGE);
+    }
+
+    _lampTileMatrices.clear();
+    _lampTileFloors.clear();
+    const std::size_t count = std::min<std::size_t>(_lampTileSpecs.size(), sMaxLampTiles);
+    osg::Polytope noPolytope;
+    while (_lampCameras.size() < count)
+    {
+        const unsigned int index = static_cast<unsigned int>(_lampCameras.size());
+        osg::ref_ptr<osg::Camera> camera = new osg::Camera;
+        camera->setName("LampShadowCamera");
+        camera->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
+#ifndef __APPLE__ // as the cascades' cameras, https://gitlab.com/OpenMW/openmw/-/issues/6057
+        camera->setImplicitBufferAttachmentMask(0, 0);
+#endif
+        camera->setInheritanceMask(camera->getInheritanceMask() & ~osg::CullSettings::COMPUTE_NEAR_FAR_MODE);
+        camera->setComputeNearFarMode(osg::Camera::DO_NOT_COMPUTE_NEAR_FAR);
+        // the clear is limited to the camera's viewport: each tile clears its own cell of the atlas
+        camera->setClearMask(GL_DEPTH_BUFFER_BIT);
+        camera->setRenderOrder(osg::Camera::PRE_RENDER);
+        camera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
+        camera->setViewport((index % sLampAtlasColumns) * sLampTileSize, (index / sLampAtlasColumns) * sLampTileSize,
+            sLampTileSize, sLampTileSize);
+        camera->attach(osg::Camera::DEPTH_BUFFER, _lampAtlas.get());
+        camera->setCullCallback(new VDSMCameraCullCallback(this, noPolytope));
+        _lampCameras.push_back(camera);
+    }
+
+    const double columns = sLampAtlasColumns;
+    const double rows = 2.0;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const LampTileSpec& spec = _lampTileSpecs[i];
+        // A perspective view from the lamp onto the actors' bounding sphere; a lamp inside or just above the actors is
+        // pulled back along its line to them.
+        osg::Vec3f toEye = spec.mEye - spec.mCenter;
+        float distance = toEye.length();
+        osg::Vec3f eye = spec.mEye;
+        const float minDistance = spec.mRadius * 1.5f + 1.f;
+        if (distance < minDistance)
+        {
+            toEye = distance > 1e-3f ? toEye / distance : osg::Vec3f(0.f, 0.f, 1.f);
+            eye = spec.mCenter + toEye * minDistance;
+            distance = minDistance;
+        }
+        osg::Vec3f direction = spec.mCenter - eye;
+        direction.normalize();
+        const osg::Vec3f up = std::abs(direction.z()) > 0.95f ? osg::Vec3f(0.f, 1.f, 0.f) : osg::Vec3f(0.f, 0.f, 1.f);
+        const osg::Matrixd view = osg::Matrixd::lookAt(eye, spec.mCenter, up);
+        const double halfAngle = std::asin(std::min(0.98, spec.mRadius * 1.1 / distance));
+        const double zNear = std::max(1.0, distance - spec.mRadius * 1.2);
+        const double zFar = std::max({ zNear + 1.0, distance + spec.mRadius + 64.0, double(spec.mReach) });
+        const osg::Matrixd projection
+            = osg::Matrixd::perspective(osg::RadiansToDegrees(2.0 * halfAngle), 1.0, zNear, zFar);
+
+        const double column = double(i % sLampAtlasColumns);
+        const double row = double(i / sLampAtlasColumns);
+        // clip space -> this tile's cell of the atlas, depth -> [0, 1]
+        const osg::Matrixd cell = osg::Matrixd::translate(1.0, 1.0, 1.0) * osg::Matrixd::scale(0.5, 0.5, 0.5)
+            * osg::Matrixd::scale(1.0 / columns, 1.0 / rows, 1.0)
+            * osg::Matrixd::translate(column / columns, row / rows, 0.0);
+        _lampTileMatrices.push_back(view * projection * cell);
+        _lampTileFloors.push_back(spec.mFloor);
+
+        osg::Camera* camera = _lampCameras[i].get();
+        camera->setViewMatrix(view);
+        camera->setProjectionMatrix(projection);
+        cv.pushStateSet(_shadowCastingStateSet.get());
+        cullShadowCastingScene(&cv, camera);
+        cv.popStateSet();
+    }
+}
+
+void MWShadowTechnique::prepareLampReceivers(osgUtil::CullVisitor& cv, ViewDependentData& vdd)
+{
+    osg::StateSet* stateset = vdd.getStateSet(cv.getTraversalNumber());
+    stateset->clear();
+    stateset->setTextureAttribute(0, _fallbackBaseTexture.get(), osg::StateAttribute::ON);
+    for (const auto& uniform : _uniforms[cv.getTraversalNumber() % 2])
+        stateset->addUniform(uniform);
+    const int unit = static_cast<int>(getShadowedScene()->getShadowSettings()->getBaseShadowTextureUnit());
+    if (_lampAtlas)
+        stateset->setTextureAttribute(unit, _lampAtlas.get(), osg::StateAttribute::ON);
+    stateset->addUniform(new osg::Uniform("lampShadowAtlas", unit));
+    // receivers light in view space: view -> world -> each tile
+    const osg::Matrixd inverseView = osg::Matrixd::inverse(*cv.getModelViewMatrix());
+    osg::ref_ptr<osg::Uniform> matrices = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "lampShadowMatrix", sMaxLampTiles);
+    osg::ref_ptr<osg::Uniform> floors = new osg::Uniform(osg::Uniform::FLOAT, "lampShadowFloor", sMaxLampTiles);
+    for (unsigned int i = 0; i < sMaxLampTiles; ++i)
+    {
+        const bool used = i < _lampTileMatrices.size();
+        matrices->setElement(i, osg::Matrixf(used ? inverseView * _lampTileMatrices[i] : osg::Matrixd()));
+        floors->setElement(i, used ? _lampTileFloors[i] : 0.f);
+    }
+    stateset->addUniform(matrices);
+    stateset->addUniform(floors);
 }
 
 void MWShadowTechnique::cullShadowOcclusion(osgUtil::CullVisitor& cv, ShadowData& sd)

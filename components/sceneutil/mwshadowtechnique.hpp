@@ -24,6 +24,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <osg/Camera>
 #include <osg/MatrixTransform>
@@ -294,6 +295,9 @@ namespace SceneUtil {
 
         void cullShadowOcclusion(osgUtil::CullVisitor& cv, ShadowData& sd);
 
+        void cullLampTiles(osgUtil::CullVisitor& cv);
+        void prepareLampReceivers(osgUtil::CullVisitor& cv, ViewDependentData& vdd);
+
         virtual osg::StateSet* prepareStateSetForRenderingShadow(ViewDependentData& vdd, unsigned int traversalNumber) const;
 
         void setWorldMask(unsigned int worldMask) { _worldMask = worldMask; }
@@ -321,6 +325,24 @@ namespace SceneUtil {
         void setOcclusionTraversalMask(unsigned int mask) { _occlusionTraversalMask = mask; }
         osg::Texture2D* getFallbackOcclusionTexture() const { return _fallbackOcclusionTexture.get(); }
         osg::ref_ptr<osg::StateSet> getOrCreateOcclusionBinStateSet();
+
+        /// Lamp shadows: actors shadowed from their lamps (MWRender::LampShadows chooses them). Indoors in lamp mode the
+        /// cascades are not drawn; each tile renders the actors from one lamp into a cell of one depth atlas, bound on
+        /// the first shadow-map unit, and receivers dim only that lamp's light (lib/light/lampshadows.glsl).
+        struct LampTileSpec
+        {
+            osg::Vec3f mEye; // the lamp
+            osg::Vec3f mCenter; // the actors' bounding sphere
+            float mRadius = 0.f;
+            float mReach = 0.f; // how far past the actors a shadow is drawn (the lamp's radius)
+            float mFloor = 0.f; // nothing below this height is shadowed by the tile
+        };
+        static constexpr unsigned int sMaxLampTiles = 6;
+        static constexpr unsigned int sLampAtlasColumns = 4;
+        static constexpr unsigned int sLampTileSize = 512;
+        void setLampMode(bool lampMode);
+        bool isLampMode() const { return _lampMode; }
+        void setLampTiles(std::vector<LampTileSpec> tiles) { _lampTileSpecs = std::move(tiles); }
 
         osg::ref_ptr<osg::StateSet> getOrCreateShadowsBinStateSet();
 
@@ -411,6 +433,15 @@ namespace SceneUtil {
         const std::string _occlusionBinName = "ShadowOcclusionBin_" + std::to_string(reinterpret_cast<std::uint64_t>(this));
         osg::ref_ptr<osgUtil::RenderBin> _occlusionBin;
         osg::ref_ptr<osg::StateSet> _occlusionBinStateSet;
+
+        bool                                    _lampMode = false;
+        std::vector<LampTileSpec>               _lampTileSpecs;
+        // the tiles drawn this frame: atlas transform of each (view x projection x atlas cell), and its floor
+        std::vector<osg::Matrixd>               _lampTileMatrices;
+        std::vector<float>                      _lampTileFloors;
+        unsigned int                            _lampFrame = ~0u;
+        osg::ref_ptr<osg::Texture2D>            _lampAtlas;
+        std::vector<osg::ref_ptr<osg::Camera>>  _lampCameras;
     };
 
 }

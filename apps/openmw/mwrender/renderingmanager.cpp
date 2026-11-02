@@ -85,6 +85,7 @@
 #include "effectmanager.hpp"
 #include "fogmanager.hpp"
 #include "groundcover.hpp"
+#include "lampshadows.hpp"
 #include "localmap.hpp"
 #include "navmesh.hpp"
 #include "npcanimation.hpp"
@@ -266,6 +267,7 @@ namespace MWRender
             getIndoorShadowCastingMask(), Mask_Terrain | Mask_Object | Mask_Static, Settings::shadows(),
             mResourceSystem->getSceneManager()->getShaderManager());
         mShadowManager->setIndoorOcclusionMask(Mask_Scene | Mask_Object | Mask_Static);
+        mLampShadows = std::make_unique<LampShadows>(mRootNode, sceneRoot, mShadowManager.get());
 
         Shader::ShaderManager::DefineMap globalDefines = Shader::getDefaultDefines();
         mAppliedShadowDefines = mShadowManager->getShadowDefines(Settings::shadows());
@@ -757,6 +759,7 @@ namespace MWRender
             mShadowManager->enableIndoorMode(Settings::shadows());
         if (wasIndoors == enabled)
             applyShadowDefines(true);
+        mLampShadows->setEnabled(!enabled && Settings::shadows().mIndoorLampShadows);
         mPostProcessor->getStateUpdater()->setIsInterior(!enabled);
     }
 

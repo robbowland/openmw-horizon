@@ -564,6 +564,24 @@ namespace SceneUtil
         stateset->addUniform(data);
         stateset->addUniform(new osg::Uniform("PointLightCount", static_cast<int>(lightList.size())));
 
+        if (!mLampShadowSlots.empty())
+        {
+            osg::ref_ptr<osg::Uniform> slots
+                = new osg::Uniform(osg::Uniform::FLOAT, "PointLightShadowSlot", getMaxLights());
+            for (int i = 0; i < getMaxLights(); ++i)
+            {
+                float slot = -1.f;
+                if (i < static_cast<int>(lightList.size()))
+                {
+                    const auto found = mLampShadowSlots.find(lightList[i]->mLightSource->getId());
+                    if (found != mLampShadowSlots.end())
+                        slot = static_cast<float>(found->second);
+                }
+                slots->setElement(static_cast<unsigned int>(i), slot);
+            }
+            stateset->addUniform(slots);
+        }
+
         found->second = stateset;
         return stateset;
     }

@@ -3,6 +3,10 @@
 
 #include <components/shader/shadermanager.hpp>
 
+#include <vector>
+
+#include "mwshadowtechnique.hpp"
+
 namespace osg
 {
     class StateSet;
@@ -55,6 +59,9 @@ namespace SceneUtil
         bool isOcclusionActive() const;
 
         bool isIndoorMode() const;
+
+        /// Lamp shadows: this frame's tiles (MWRender::LampShadows).
+        void setLampTiles(std::vector<MWShadowTechnique::LampTileSpec> tiles);
 
     protected:
         static ShadowManager* sInstance;

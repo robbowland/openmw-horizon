@@ -113,6 +113,11 @@ namespace SceneUtil
         mShadowTechnique->setOcclusionTraversalMask(mask);
     }
 
+    void ShadowManager::setLampTiles(std::vector<MWShadowTechnique::LampTileSpec> tiles)
+    {
+        mShadowTechnique->setLampTiles(std::move(tiles));
+    }
+
     bool ShadowManager::isIndoorMode() const
     {
         return mIndoorMode;
@@ -231,8 +236,11 @@ namespace SceneUtil
 
         // Compiled in only while indoors (RenderingManager swaps the define at the door): even skipped at run time,
         // the occlusion code cost the receiving shaders 0.3-0.5 ms of GPU time in Balmora.
+        // Lamp shadows replace the indoor cascades (and with them the occlusion); compiled in only indoors too.
+        const bool lampShadows = settings.mIndoorLampShadows && settings.mEnableIndoorShadows && mIndoorMode;
+        definesWithShadows["lampShadows"] = lampShadows ? "1" : "0";
         definesWithShadows["shadowOcclusion"]
-            = settings.mIndoorShadowOcclusion && settings.mEnableIndoorShadows && mIndoorMode ? "1" : "0";
+            = settings.mIndoorShadowOcclusion && settings.mEnableIndoorShadows && mIndoorMode && !lampShadows ? "1" : "0";
 
         return definesWithShadows;
     }
@@ -259,6 +267,7 @@ namespace SceneUtil
         definesWithoutShadows["shadowMapResolution"] = "1024.0";
 
         definesWithoutShadows["shadowOcclusion"] = "0";
+        definesWithoutShadows["lampShadows"] = "0";
 
         return definesWithoutShadows;
     }
@@ -269,7 +278,9 @@ namespace SceneUtil
         if (!mIndoorMode)
             mShadowTechnique->invalidateShadowMaps();
         mIndoorMode = true;
-        mShadowTechnique->setOcclusionActive(settings.mEnableIndoorShadows);
+        const bool lampShadows = settings.mEnableIndoorShadows && settings.mIndoorLampShadows;
+        mShadowTechnique->setLampMode(lampShadows);
+        mShadowTechnique->setOcclusionActive(settings.mEnableIndoorShadows && !lampShadows);
         if (settings.mEnableIndoorShadows)
             mShadowSettings->setCastsShadowTraversalMask(mIndoorShadowCastingMask);
         else
@@ -281,6 +292,7 @@ namespace SceneUtil
         if (mIndoorMode)
             mShadowTechnique->invalidateShadowMaps();
         mIndoorMode = false;
+        mShadowTechnique->setLampMode(false);
         mShadowTechnique->setOcclusionActive(false);
         if (mEnableShadows)
             mShadowTechnique->enableShadows();
