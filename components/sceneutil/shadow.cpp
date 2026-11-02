@@ -7,6 +7,7 @@
 
 #include <components/misc/strings/algorithm.hpp>
 #include <components/settings/categories/shadows.hpp>
+#include <components/settings/values.hpp>
 #include <components/stereo/stereomanager.hpp>
 
 #include "mwshadowtechnique.hpp"
@@ -40,10 +41,12 @@ namespace SceneUtil
         const int numberOfShadowMapsPerLight = settings.mNumberOfShadowMaps;
 
         mShadowSettings->setNumShadowMapsPerLight(numberOfShadowMapsPerLight);
-        // Indoor shadow occlusion samples one more map per shadow map, on the units after the shadow maps.
+        // Indoor shadow occlusion samples one more map per shadow map, on the units after the shadow maps; lamp shadows
+        // use the first of them for their atlas.
         const bool occlusion = settings.mIndoorShadowOcclusion;
+        const bool extraUnits = occlusion || settings.mIndoorLampShadows || settings.mOutdoorLampShadows;
         mShadowSettings->setBaseShadowTextureUnit(shaderManager.reserveGlobalTextureUnits(
-            Shader::ShaderManager::Slot::ShadowMaps, numberOfShadowMapsPerLight * (occlusion ? 2 : 1)));
+            Shader::ShaderManager::Slot::ShadowMaps, numberOfShadowMapsPerLight * (extraUnits ? 2 : 1)));
         mShadowTechnique->setOcclusionEnabled(occlusion);
 
         const float maximumShadowMapDistance = settings.mMaximumShadowMapDistance;
@@ -106,11 +109,20 @@ namespace SceneUtil
     void ShadowManager::setIndoorShadowCastingMask(unsigned int mask)
     {
         mIndoorShadowCastingMask = mask;
+        // lamp tiles draw the actors only, indoors and out
+        mShadowTechnique->setLampCasterMask(mask);
     }
 
     void ShadowManager::setIndoorOcclusionMask(unsigned int mask)
     {
         mShadowTechnique->setOcclusionTraversalMask(mask);
+    }
+
+    void ShadowManager::setOutdoorLampShadows(bool enabled)
+    {
+        mOutdoorLamps = enabled;
+        if (!mIndoorMode)
+            mShadowTechnique->setLampMode(enabled, false);
     }
 
     void ShadowManager::setLampTiles(std::vector<MWShadowTechnique::LampTileSpec> tiles)
@@ -164,6 +176,17 @@ namespace SceneUtil
                     new osg::Uniform(("shadowOcclusionMap" + std::to_string(i)).c_str(), static_cast<int>(unit)));
             }
         }
+        // Lamp shadows: no light has a tile here (the inventory preview, water reflections), whatever the light lists
+        // below say; the atlas sampler points at the first fake shadow map above (the same sampler type, always lit),
+        // never at unit 0's diffuse map (two sampler types on one unit fail every draw).
+        osg::ref_ptr<osg::Uniform> noLampShadows
+            = new osg::Uniform(osg::Uniform::FLOAT, "PointLightShadowSlot", Settings::shaders().mMaxLights);
+        for (unsigned int i = 0; i < noLampShadows->getNumElements(); ++i)
+            noLampShadows->setElement(i, -1.f);
+        stateset.addUniform(noLampShadows, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        stateset.addUniform(
+            new osg::Uniform("lampShadowAtlas", static_cast<int>(mShadowSettings->getBaseShadowTextureUnit())),
+            osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         stateset.addUniform(new osg::Uniform("maximumShadowMapDistance", 0.00001f));
         stateset.addUniform(new osg::Uniform("shadowFadeStart", 0.0f));
     }
@@ -192,6 +215,7 @@ namespace SceneUtil
         setupShadowSettings(settings, shaderManager);
 
         mShadowTechnique->setWorldMask(worldMask);
+        mShadowTechnique->setLampCasterMask(mIndoorShadowCastingMask);
 
         enableOutdoorMode();
 
@@ -236,9 +260,10 @@ namespace SceneUtil
 
         // Compiled in only while indoors (RenderingManager swaps the define at the door): even skipped at run time,
         // the occlusion code cost the receiving shaders 0.3-0.5 ms of GPU time in Balmora.
-        // Lamp shadows replace the indoor cascades (and with them the occlusion); compiled in only indoors too.
+        // Lamp shadows: 1 indoors, replacing the cascades (and with them the occlusion); 2 outdoors at torch time, on top
+        // of the cascades. Compiled in only then.
         const bool lampShadows = settings.mIndoorLampShadows && settings.mEnableIndoorShadows && mIndoorMode;
-        definesWithShadows["lampShadows"] = lampShadows ? "1" : "0";
+        definesWithShadows["lampShadows"] = lampShadows ? "1" : (!mIndoorMode && mOutdoorLamps ? "2" : "0");
         definesWithShadows["shadowOcclusion"]
             = settings.mIndoorShadowOcclusion && settings.mEnableIndoorShadows && mIndoorMode && !lampShadows ? "1" : "0";
 
@@ -279,7 +304,7 @@ namespace SceneUtil
             mShadowTechnique->invalidateShadowMaps();
         mIndoorMode = true;
         const bool lampShadows = settings.mEnableIndoorShadows && settings.mIndoorLampShadows;
-        mShadowTechnique->setLampMode(lampShadows);
+        mShadowTechnique->setLampMode(lampShadows, true);
         mShadowTechnique->setOcclusionActive(settings.mEnableIndoorShadows && !lampShadows);
         if (settings.mEnableIndoorShadows)
             mShadowSettings->setCastsShadowTraversalMask(mIndoorShadowCastingMask);
@@ -292,7 +317,7 @@ namespace SceneUtil
         if (mIndoorMode)
             mShadowTechnique->invalidateShadowMaps();
         mIndoorMode = false;
-        mShadowTechnique->setLampMode(false);
+        mShadowTechnique->setLampMode(mOutdoorLamps, false);
         mShadowTechnique->setOcclusionActive(false);
         if (mEnableShadows)
             mShadowTechnique->enableShadows();

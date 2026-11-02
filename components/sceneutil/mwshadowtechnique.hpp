@@ -297,6 +297,8 @@ namespace SceneUtil {
 
         void cullLampTiles(osgUtil::CullVisitor& cv);
         void prepareLampReceivers(osgUtil::CullVisitor& cv, ViewDependentData& vdd);
+        void assignLampUniforms(osgUtil::CullVisitor& cv, Uniforms& uniforms) const;
+        int getLampAtlasUnit() const;
 
         virtual osg::StateSet* prepareStateSetForRenderingShadow(ViewDependentData& vdd, unsigned int traversalNumber) const;
 
@@ -340,9 +342,11 @@ namespace SceneUtil {
         static constexpr unsigned int sMaxLampTiles = 6;
         static constexpr unsigned int sLampAtlasColumns = 4;
         static constexpr unsigned int sLampTileSize = 512;
-        void setLampMode(bool lampMode);
+        /// Indoors the tiles replace the cascades; outdoors (torch time) they come on top of them.
+        void setLampMode(bool lampMode, bool replacesCascades);
         bool isLampMode() const { return _lampMode; }
         void setLampTiles(std::vector<LampTileSpec> tiles) { _lampTileSpecs = std::move(tiles); }
+        void setLampCasterMask(unsigned int mask) { _lampCasterMask = mask; }
 
         osg::ref_ptr<osg::StateSet> getOrCreateShadowsBinStateSet();
 
@@ -435,6 +439,9 @@ namespace SceneUtil {
         osg::ref_ptr<osg::StateSet> _occlusionBinStateSet;
 
         bool                                    _lampMode = false;
+        bool                                    _lampReplacesCascades = true;
+        unsigned int                            _lampCasterMask = ~0u;
+        osg::ref_ptr<osg::Texture2D>            _lampColour;
         std::vector<LampTileSpec>               _lampTileSpecs;
         // the tiles drawn this frame: atlas transform of each (view x projection x atlas cell), and its floor
         std::vector<osg::Matrixd>               _lampTileMatrices;

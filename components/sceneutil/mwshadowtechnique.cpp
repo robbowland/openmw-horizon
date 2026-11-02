@@ -1340,7 +1340,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 
     cv.popStateSet();
 
-    if (_lampMode)
+    if (_lampMode && _lampReplacesCascades)
     {
         // Lamp shadows replace the cascades indoors. Their tile cameras are pre-render stages, so they draw before the
         // receivers whichever order they are culled in.
@@ -1348,6 +1348,15 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         cullLampTiles(cv);
         prepareLampReceivers(cv, *vdd);
         return;
+    }
+    if (_lampMode)
+    {
+        // Outdoors (torch time) the tiles come on top of the cascades; their state joins the cascades' below.
+        const osg::CullSettings::ComputeNearFarMode receiverNearFarMode = cv.getComputeNearFarMode();
+        cv.setComputeNearFarMode(cachedNearFarMode);
+        cullLampTiles(cv);
+        cv.setComputeNearFarMode(receiverNearFarMode);
+        assignLampUniforms(cv, vddUniforms);
     }
 
     // Reproject both sampling and pre-adjustment validity matrices for this
@@ -1882,7 +1891,8 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         vdd->_reuseView = viewMatrix;
     }
 
-    if (numValidShadows>0)
+    // outdoor lamp mode needs its atlas and uniforms even when no cascade is valid
+    if (numValidShadows>0 || _lampMode)
     {
         prepareStateSetForRenderingShadow(*vdd, cv.getTraversalNumber());
     }
@@ -2107,11 +2117,12 @@ void MWShadowTechnique::createShaders()
     }
 }
 
-void MWShadowTechnique::setLampMode(bool lampMode)
+void MWShadowTechnique::setLampMode(bool lampMode, bool replacesCascades)
 {
-    if (_lampMode == lampMode)
+    if (_lampMode == lampMode && _lampReplacesCascades == replacesCascades)
         return;
     _lampMode = lampMode;
+    _lampReplacesCascades = replacesCascades;
     invalidateShadowMaps();
 }
 
@@ -2135,6 +2146,15 @@ void MWShadowTechnique::cullLampTiles(osgUtil::CullVisitor& cv)
         _lampAtlas->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::LINEAR);
         _lampAtlas->setWrap(osg::Texture2D::WRAP_S, osg::Texture2D::CLAMP_TO_EDGE);
         _lampAtlas->setWrap(osg::Texture2D::WRAP_T, osg::Texture2D::CLAMP_TO_EDGE);
+        // One small colour target shared by every tile camera: without it each would get an implicit renderbuffer
+        // the size of the atlas (macOS keeps implicit attachments, issue #6057).
+        _lampColour = new osg::Texture2D;
+        _lampColour->setTextureSize(sLampAtlasColumns * sLampTileSize, 2 * sLampTileSize);
+        _lampColour->setInternalFormat(GL_R8);
+        _lampColour->setSourceFormat(GL_RED);
+        _lampColour->setSourceType(GL_UNSIGNED_BYTE);
+        _lampColour->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture2D::NEAREST);
+        _lampColour->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::NEAREST);
     }
 
     _lampTileMatrices.clear();
@@ -2159,6 +2179,7 @@ void MWShadowTechnique::cullLampTiles(osgUtil::CullVisitor& cv)
         camera->setViewport((index % sLampAtlasColumns) * sLampTileSize, (index / sLampAtlasColumns) * sLampTileSize,
             sLampTileSize, sLampTileSize);
         camera->attach(osg::Camera::DEPTH_BUFFER, _lampAtlas.get());
+        camera->attach(osg::Camera::COLOR_BUFFER0, _lampColour.get());
         camera->setCullCallback(new VDSMCameraCullCallback(this, noPolytope));
         _lampCameras.push_back(camera);
     }
@@ -2168,23 +2189,20 @@ void MWShadowTechnique::cullLampTiles(osgUtil::CullVisitor& cv)
     for (std::size_t i = 0; i < count; ++i)
     {
         const LampTileSpec& spec = _lampTileSpecs[i];
-        // A perspective view from the lamp onto the actors' bounding sphere; a lamp inside or just above the actors is
-        // pulled back along its line to them.
-        osg::Vec3f toEye = spec.mEye - spec.mCenter;
-        float distance = toEye.length();
-        osg::Vec3f eye = spec.mEye;
-        const float minDistance = spec.mRadius * 1.5f + 1.f;
-        if (distance < minDistance)
-        {
-            toEye = distance > 1e-3f ? toEye / distance : osg::Vec3f(0.f, 0.f, 1.f);
-            eye = spec.mCenter + toEye * minDistance;
-            distance = minDistance;
-        }
-        osg::Vec3f direction = spec.mCenter - eye;
+        // A perspective view from the lamp onto the actors' bounding sphere. The eye stays at the lamp, so shadows
+        // point away from it; a lamp among its actors (a candle on their table) gets the widest view, and actors
+        // outside it no shadow, rather than a moved eye casting their shadows towards the lamp.
+        const osg::Vec3f eye = spec.mEye;
+        const float distance = (spec.mCenter - eye).length();
+        const osg::Vec3f target = distance > 1.f ? spec.mCenter : eye - osg::Vec3f(0.f, 0.f, 1.f);
+        osg::Vec3f direction = target - eye;
         direction.normalize();
         const osg::Vec3f up = std::abs(direction.z()) > 0.95f ? osg::Vec3f(0.f, 1.f, 0.f) : osg::Vec3f(0.f, 0.f, 1.f);
-        const osg::Matrixd view = osg::Matrixd::lookAt(eye, spec.mCenter, up);
-        const double halfAngle = std::asin(std::min(0.98, spec.mRadius * 1.1 / distance));
+        const osg::Matrixd view = osg::Matrixd::lookAt(eye, target, up);
+        const double maxHalfAngle = osg::DegreesToRadians(80.0);
+        const double halfAngle = distance > spec.mRadius * 1.05
+            ? std::min(maxHalfAngle, std::asin(std::min(0.98, spec.mRadius * 1.1 / distance)))
+            : maxHalfAngle;
         const double zNear = std::max(1.0, distance - spec.mRadius * 1.2);
         const double zFar = std::max({ zNear + 1.0, distance + spec.mRadius + 64.0, double(spec.mReach) });
         const osg::Matrixd projection
@@ -2202,35 +2220,60 @@ void MWShadowTechnique::cullLampTiles(osgUtil::CullVisitor& cv)
         osg::Camera* camera = _lampCameras[i].get();
         camera->setViewMatrix(view);
         camera->setProjectionMatrix(projection);
+        // the actors only, also outdoors where the cascades' casters include the world
+        const unsigned int traversalMask = cv.getTraversalMask();
+        cv.setTraversalMask(traversalMask & _lampCasterMask);
         cv.pushStateSet(_shadowCastingStateSet.get());
-        cullShadowCastingScene(&cv, camera);
+        camera->accept(cv);
         cv.popStateSet();
+        cv.setTraversalMask(traversalMask);
     }
 }
 
-void MWShadowTechnique::prepareLampReceivers(osgUtil::CullVisitor& cv, ViewDependentData& vdd)
+int MWShadowTechnique::getLampAtlasUnit() const
 {
-    osg::StateSet* stateset = vdd.getStateSet(cv.getTraversalNumber());
-    stateset->clear();
-    stateset->setTextureAttribute(0, _fallbackBaseTexture.get(), osg::StateAttribute::ON);
-    for (const auto& uniform : _uniforms[cv.getTraversalNumber() % 2])
-        stateset->addUniform(uniform);
-    const int unit = static_cast<int>(getShadowedScene()->getShadowSettings()->getBaseShadowTextureUnit());
-    if (_lampAtlas)
-        stateset->setTextureAttribute(unit, _lampAtlas.get(), osg::StateAttribute::ON);
-    stateset->addUniform(new osg::Uniform("lampShadowAtlas", unit));
+    // The first unit after the shadow maps (reserved with them, used by indoor occlusion, which lamp mode replaces
+    // indoors and which is idle outdoors).
+    const ShadowSettings* settings = getShadowedScene()->getShadowSettings();
+    return static_cast<int>(settings->getBaseShadowTextureUnit() + settings->getNumShadowMapsPerLight());
+}
+
+void MWShadowTechnique::assignLampUniforms(osgUtil::CullVisitor& cv, Uniforms& uniforms) const
+{
+    const auto findOrAdd = [&](const char* name, osg::Uniform::Type type, unsigned int count) {
+        for (const auto& uniform : uniforms)
+            if (uniform->getName() == name)
+                return uniform;
+        osg::ref_ptr<osg::Uniform> uniform = new osg::Uniform(type, name, count);
+        uniforms.push_back(uniform);
+        return uniform;
+    };
+    findOrAdd("lampShadowAtlas", osg::Uniform::INT, 1)->set(getLampAtlasUnit());
     // receivers light in view space: view -> world -> each tile
     const osg::Matrixd inverseView = osg::Matrixd::inverse(*cv.getModelViewMatrix());
-    osg::ref_ptr<osg::Uniform> matrices = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "lampShadowMatrix", sMaxLampTiles);
-    osg::ref_ptr<osg::Uniform> floors = new osg::Uniform(osg::Uniform::FLOAT, "lampShadowFloor", sMaxLampTiles);
+    osg::ref_ptr<osg::Uniform> matrices = findOrAdd("lampShadowMatrix", osg::Uniform::FLOAT_MAT4, sMaxLampTiles);
+    osg::ref_ptr<osg::Uniform> floors = findOrAdd("lampShadowFloor", osg::Uniform::FLOAT, sMaxLampTiles);
     for (unsigned int i = 0; i < sMaxLampTiles; ++i)
     {
         const bool used = i < _lampTileMatrices.size();
         matrices->setElement(i, osg::Matrixf(used ? inverseView * _lampTileMatrices[i] : osg::Matrixd()));
         floors->setElement(i, used ? _lampTileFloors[i] : 0.f);
     }
-    stateset->addUniform(matrices);
-    stateset->addUniform(floors);
+}
+
+void MWShadowTechnique::prepareLampReceivers(osgUtil::CullVisitor& cv, ViewDependentData& vdd)
+{
+    Uniforms& uniforms = vdd._uniforms[cv.getTraversalNumber() % 2];
+    assignLampUniforms(cv, uniforms);
+    osg::StateSet* stateset = vdd.getStateSet(cv.getTraversalNumber());
+    stateset->clear();
+    stateset->setTextureAttribute(0, _fallbackBaseTexture.get(), osg::StateAttribute::ON);
+    for (const auto& uniform : _uniforms[cv.getTraversalNumber() % 2])
+        stateset->addUniform(uniform);
+    for (const auto& uniform : uniforms)
+        stateset->addUniform(uniform);
+    if (_lampAtlas)
+        stateset->setTextureAttribute(getLampAtlasUnit(), _lampAtlas.get(), osg::StateAttribute::ON);
 }
 
 void MWShadowTechnique::cullShadowOcclusion(osgUtil::CullVisitor& cv, ShadowData& sd)
@@ -3753,6 +3796,9 @@ osg::StateSet* MWShadowTechnique::prepareStateSetForRenderingShadow(ViewDependen
     if (isOcclusionRunning())
         for (const auto& uniform : _occlusionUniforms[traversalNumber % 2])
             stateset->addUniform(uniform);
+    // outdoor lamp mode: the atlas beside the cascades (its uniforms are among the view's)
+    if (_lampMode && _lampAtlas)
+        stateset->setTextureAttribute(getLampAtlasUnit(), _lampAtlas.get(), osg::StateAttribute::ON);
 
     if (_program.valid())
     {

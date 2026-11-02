@@ -62,6 +62,7 @@ namespace MWRender
         SceneUtil::ShadowManager* mShadowManager;
         osg::ref_ptr<osg::NodeCallback> mCallback;
         bool mEnabled = false;
+        bool mWasEnabled = false;
         std::vector<Tile> mTiles;
         // each actor's lamp last frame (by light id), so a rival must be clearly stronger to take over
         std::map<const MWWorld::LiveCellRefBase*, int> mChoices;

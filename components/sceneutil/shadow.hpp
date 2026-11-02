@@ -60,6 +60,10 @@ namespace SceneUtil
 
         bool isIndoorMode() const;
 
+        /// Outdoor lamp shadows (torch time, [Shadows] outdoor lamp shadows): the tiles on top of the cascades.
+        void setOutdoorLampShadows(bool enabled);
+        bool getOutdoorLampShadows() const { return mOutdoorLamps; }
+
         /// Lamp shadows: this frame's tiles (MWRender::LampShadows).
         void setLampTiles(std::vector<MWShadowTechnique::LampTileSpec> tiles);
 
@@ -68,6 +72,7 @@ namespace SceneUtil
 
         bool mEnableShadows;
         bool mIndoorMode = false;
+        bool mOutdoorLamps = false;
 
         osg::ref_ptr<osgShadow::ShadowedScene> mShadowedScene;
         osg::ref_ptr<osgShadow::ShadowSettings> mShadowSettings;

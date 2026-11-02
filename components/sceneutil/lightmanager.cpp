@@ -564,7 +564,7 @@ namespace SceneUtil
         stateset->addUniform(data);
         stateset->addUniform(new osg::Uniform("PointLightCount", static_cast<int>(lightList.size())));
 
-        if (!mLampShadowSlots.empty())
+        if (mLampShadowsActive)
         {
             osg::ref_ptr<osg::Uniform> slots
                 = new osg::Uniform(osg::Uniform::FLOAT, "PointLightShadowSlot", getMaxLights());

@@ -303,6 +303,8 @@ namespace MWRender
 
         void updateProjectionMatrix();
         void applyShadowDefines(bool stopThreading);
+        bool outdoorLampShadowsWanted() const;
+        void updateLampShadowsEnabled();
         void updateDetailClip(float distanceMult);
 
         void setScreenRes(int width, int height);

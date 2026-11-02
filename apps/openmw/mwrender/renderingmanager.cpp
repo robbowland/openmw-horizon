@@ -33,6 +33,7 @@
 #include <components/shader/shadermanager.hpp>
 
 #include <components/settings/values.hpp>
+#include <components/fallback/fallback.hpp>
 
 #include <components/sceneutil/cullsafeboundsvisitor.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -753,14 +754,36 @@ namespace MWRender
         mSky->setEnabled(enabled);
         // Weather repeats this every indoor frame; the shadow defines change only at the door (indoor shadow occlusion).
         const bool wasIndoors = mShadowManager->isIndoorMode();
+        // out of a door at night: the lamp mode first, so the shaders change once
+        const bool wasOutdoorLamps = mShadowManager->getOutdoorLampShadows();
+        mShadowManager->setOutdoorLampShadows(enabled && outdoorLampShadowsWanted());
         if (enabled)
             mShadowManager->enableOutdoorMode();
         else
             mShadowManager->enableIndoorMode(Settings::shadows());
-        if (wasIndoors == enabled)
+        if (wasIndoors == enabled || wasOutdoorLamps != mShadowManager->getOutdoorLampShadows())
             applyShadowDefines(true);
-        mLampShadows->setEnabled(!enabled && Settings::shadows().mIndoorLampShadows);
+        updateLampShadowsEnabled();
         mPostProcessor->getStateUpdater()->setIsInterior(!enabled);
+    }
+
+    bool RenderingManager::outdoorLampShadowsWanted() const
+    {
+        // from nightfall (sunset over) to sunrise, the weather's own dark hours
+        static const float sunrise = Fallback::Map::getFloat("Weather_Sunrise_Time");
+        static const float nightStart
+            = Fallback::Map::getFloat("Weather_Sunset_Time") + Fallback::Map::getFloat("Weather_Sunset_Duration");
+        const float hour = MWBase::Environment::get().getWorld()->getTimeStamp().getHour();
+        return Settings::shadows().mOutdoorLampShadows && Settings::shadows().mEnableShadows
+            && (hour < sunrise || hour > nightStart);
+    }
+
+    void RenderingManager::updateLampShadowsEnabled()
+    {
+        // only while the shadow technique draws the tiles
+        const auto& shadows = Settings::shadows();
+        const bool indoorLamps = shadows.mEnableShadows && shadows.mEnableIndoorShadows && shadows.mIndoorLampShadows;
+        mLampShadows->setEnabled(mSky->isEnabled() ? mShadowManager->getOutdoorLampShadows() : indoorLamps);
     }
 
     void RenderingManager::applyShadowDefines(bool stopThreading)
@@ -863,6 +886,16 @@ namespace MWRender
         mWater->setRainIntensity(mSky->getRainRipplesEnabled() ? mSky->getPrecipitationAlpha() : 0.f);
 
         mWater->update(dt, paused);
+
+        // Outdoor lamp shadows follow the night; the shaders change with them, so only on a change.
+        const bool outdoorLamps = mSky->isEnabled() && outdoorLampShadowsWanted();
+        if (outdoorLamps != mShadowManager->getOutdoorLampShadows())
+        {
+            mShadowManager->setOutdoorLampShadows(outdoorLamps);
+            applyShadowDefines(true);
+        }
+        updateLampShadowsEnabled();
+
         if (!paused)
         {
             mEffectManager->update(dt);

@@ -61,7 +61,8 @@ namespace MWRender
         bool carriedBy(const SceneUtil::LightSource* light, const osg::Node* actorNode)
         {
             const osg::Node* node = light;
-            for (int depth = 0; depth < 12 && node && node->getNumParents() > 0; ++depth)
+            // a torch hangs in the hand, under the whole skeleton
+            for (int depth = 0; depth < 64 && node && node->getNumParents() > 0; ++depth)
             {
                 node = node->getParent(0);
                 if (node == actorNode)
@@ -79,6 +80,12 @@ namespace MWRender
         , mCallback(new LampShadowsUpdateCallback(this))
     {
         mRootNode->addUpdateCallback(mCallback);
+        // no tile for any light, for objects drawn without a light list of their own
+        osg::ref_ptr<osg::Uniform> noSlots
+            = new osg::Uniform(osg::Uniform::FLOAT, "PointLightShadowSlot", mLightRoot->getMaxLights());
+        for (unsigned int i = 0; i < noSlots->getNumElements(); ++i)
+            noSlots->setElement(i, -1.f);
+        mLightRoot->getOrCreateStateSet()->addUniform(noSlots);
     }
 
     LampShadows::~LampShadows()
@@ -93,17 +100,23 @@ namespace MWRender
         if (!mEnabled)
         {
             mChoices.clear();
-            if (hadTiles)
+            if (hadTiles || mWasEnabled)
             {
                 mShadowManager->setLampTiles({});
-                mLightRoot->setLampShadowSlots({});
+                mLightRoot->setLampShadowSlots({}, false);
             }
+            mWasEnabled = false;
             return;
         }
 
+        mWasEnabled = true;
         const MWWorld::Ptr player = MWMechanics::getPlayer();
         if (player.isEmpty() || !player.isInCell())
+        {
+            mShadowManager->setLampTiles({});
+            mLightRoot->setLampShadowSlots({}, true);
             return;
+        }
 
         std::vector<MWWorld::Ptr> actors;
         MWBase::Environment::get().getMechanicsManager()->getActorsInRange(
@@ -132,11 +145,11 @@ namespace MWRender
             for (const auto& transform : lights)
             {
                 const SceneUtil::LightSource* source = transform.mLightSource;
-                if (source->getEmpty() || carriedBy(source, actorNode))
+                if (source->getEmpty())
                     continue;
                 const float radius = source->getRadius() * radiusMultiplier;
                 const float distance = (transform.mWorldMatrix.getTrans() - chest).length();
-                if (radius <= 0.f || distance >= radius)
+                if (radius <= 0.f || distance >= radius || carriedBy(source, actorNode))
                     continue;
                 const SceneUtil::Light* light = const_cast<SceneUtil::LightSource*>(source)->getLight(0);
                 const float attenuation = 1.f
@@ -209,13 +222,14 @@ namespace MWRender
             spec.mEye = tile.mLightPosition;
             spec.mCenter = bound.center();
             spec.mRadius = bound.radius();
-            spec.mReach = tile.mLightRadius;
+            // Rafael's lighting reaches twice the light's radius
+            spec.mReach = 2.f * tile.mLightRadius;
             spec.mFloor = floor - sFloorMargin;
             slots[tile.mLightId] = static_cast<int>(specs.size());
             specs.push_back(spec);
         }
         mShadowManager->setLampTiles(std::move(specs));
-        mLightRoot->setLampShadowSlots(std::move(slots));
+        mLightRoot->setLampShadowSlots(std::move(slots), true);
 
         static const bool log = std::getenv("OPENMW_LAMP_SHADOW_LOG") != nullptr;
         const auto now = std::chrono::steady_clock::now();

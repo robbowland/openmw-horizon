@@ -4,7 +4,8 @@
 // Lamp shadows (SceneUtil::MWShadowTechnique, MWRender::LampShadows): indoors each actor is shadowed from its strongest
 // lamp. Up to six tiles in one depth atlas (four columns, two rows), each drawn from one lamp; a light of the object's
 // light list with a tile has its slot in PointLightShadowSlot, and only that light is dimmed where its tile shadows.
-// Compiled in only indoors with [Shadows] indoor lamp shadows.
+// Compiled in only while lamp shadows run: indoors with [Shadows] indoor lamp shadows (lampShadows 1, in place of the
+// cascades) and outdoors at night with [Shadows] outdoor lamp shadows (lampShadows 2, on top of them).
 
 #if @shadows_enabled && @lampShadows
 
@@ -41,10 +42,11 @@ float lampShadowVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 l
     float row = floor(float(tile) / LAMP_SHADOW_COLUMNS);
     vec2 cellSize = vec2(1.0 / LAMP_SHADOW_COLUMNS, 1.0 / LAMP_SHADOW_ROWS);
     vec2 cellMin = vec2(column, row) * cellSize;
-    // beyond the tile (outside its view, or past its far plane) the lamp shadows nothing
-    if (p.z >= 1.0 || any(lessThan(p.xy, cellMin)) || any(greaterThan(p.xy, cellMin + cellSize)))
-        return 1.0;
     vec2 texel = vec2(1.0 / (LAMP_SHADOW_COLUMNS * LAMP_SHADOW_TILE_SIZE), 1.0 / (LAMP_SHADOW_ROWS * LAMP_SHADOW_TILE_SIZE));
+    // beyond the tile (outside its view, or past its far plane) the lamp shadows nothing; the filter's taps stay
+    // inside the cell
+    if (p.z >= 1.0 || any(lessThan(p.xy, cellMin + texel * 1.5)) || any(greaterThan(p.xy, cellMin + cellSize - texel * 1.5)))
+        return 1.0;
     float shadow = shadow2D(lampShadowAtlas, vec3(p.xy + texel * vec2(-0.5, -0.5), p.z)).r
         + shadow2D(lampShadowAtlas, vec3(p.xy + texel * vec2(0.5, -0.5), p.z)).r
         + shadow2D(lampShadowAtlas, vec3(p.xy + texel * vec2(-0.5, 0.5), p.z)).r
