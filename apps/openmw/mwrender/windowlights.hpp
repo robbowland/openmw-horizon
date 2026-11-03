@@ -3,6 +3,7 @@
 
 #include <string_view>
 
+#include <osg/Vec3f>
 #include <osg/Vec4f>
 
 namespace osg
@@ -22,8 +23,9 @@ namespace MWRender
         void setDaylight(const osg::Vec4f& colour);
 
         /// Adds a window light to an interior object whose mesh has a NightDaySwitch with an interior-day child; the
-        /// label names the object in the log.
-        void addWindowLight(osg::Group* objectRoot, std::string_view label);
+        /// label names the object in the log. Of objects at the same place (a script's copy of a window) only one
+        /// light shines.
+        void addWindowLight(osg::Group* objectRoot, const osg::Vec3f& position, std::string_view label);
     }
 }
 

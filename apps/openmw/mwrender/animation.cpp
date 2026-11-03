@@ -2183,7 +2183,7 @@ namespace MWRender
             if (Settings::shaders().mWindowLight > 0.f && ptr.isInCell() && !ptr.getCell()->getCell()->isExterior())
             {
                 const osg::Vec3f pos = ptr.getRefData().getPosition().asVec3();
-                WindowLights::addWindowLight(mObjectRoot,
+                WindowLights::addWindowLight(mObjectRoot, pos,
                     ptr.getCellRef().getRefId().toDebugString() + " at " + std::to_string(static_cast<int>(pos.x()))
                         + "," + std::to_string(static_cast<int>(pos.y())) + "," + std::to_string(static_cast<int>(pos.z())));
             }

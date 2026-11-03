@@ -1,7 +1,13 @@
 #include "windowlights.hpp"
 
+#include <cmath>
+#include <map>
+#include <tuple>
+#include <vector>
+
 #include <osg/MatrixTransform>
 #include <osg/Switch>
+#include <osg/observer_ptr>
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadligh.hpp>
@@ -21,6 +27,21 @@ namespace MWRender
     {
         osg::Vec4f sDaylight;
 
+        // the window lights by their object's position (whole units): a script's copy of a window at the same place
+        // adds a second light, of which only the first still alive shines
+        using PlaceKey = std::tuple<int, int, int>;
+        std::map<PlaceKey, std::vector<osg::observer_ptr<SceneUtil::LightSource>>> sPlaces;
+
+        bool firstAtPlace(const PlaceKey& key, const SceneUtil::LightSource* light)
+        {
+            auto found = sPlaces.find(key);
+            if (found == sPlaces.end())
+                return true;
+            auto& lights = found->second;
+            std::erase_if(lights, [](const osg::observer_ptr<SceneUtil::LightSource>& l) { return !l.valid(); });
+            return lights.empty() || lights.front().get() == light;
+        }
+
         // Glow in the Dahrk's default interior light (interop.getDefaultLight): white, radius 200
         constexpr float sWindowLightRadius = 200.f;
 
@@ -28,14 +49,15 @@ namespace MWRender
         class WindowLightCallback : public SceneUtil::NodeCallback<WindowLightCallback, osg::Group*>
         {
         public:
-            explicit WindowLightCallback(SceneUtil::LightSource* light)
+            WindowLightCallback(SceneUtil::LightSource* light, const PlaceKey& key)
                 : mLight(light)
+                , mKey(key)
             {
             }
 
             void operator()(osg::Group* node, osg::NodeVisitor* nv)
             {
-                const bool on = sDaylight.r() + sDaylight.g() + sDaylight.b() > 0.003f;
+                const bool on = sDaylight.r() + sDaylight.g() + sDaylight.b() > 0.003f && firstAtPlace(mKey, mLight);
                 mLight->setNodeMask(on ? Mask_Lighting : 0);
                 if (on)
                 {
@@ -48,6 +70,7 @@ namespace MWRender
 
         private:
             SceneUtil::LightSource* mLight;
+            PlaceKey mKey;
         };
 
         // The object's bounds and its window glass (the last shape of the interior-day child, not its rays), in the
@@ -121,7 +144,7 @@ namespace MWRender
         sDaylight = colour;
     }
 
-    void WindowLights::addWindowLight(osg::Group* objectRoot, std::string_view label)
+    void WindowLights::addWindowLight(osg::Group* objectRoot, const osg::Vec3f& position, std::string_view label)
     {
         FindNightDaySwitch findSwitch;
         objectRoot->accept(findSwitch);
@@ -166,7 +189,10 @@ namespace MWRender
             = SceneUtil::createLightSource(SceneUtil::LightCommon(record), Mask_Lighting, false, osg::Vec4f(0, 0, 0, 1));
         light->setNodeMask(0);
         parent->addChild(light);
-        parent->addUpdateCallback(new WindowLightCallback(light));
+        const PlaceKey key{ static_cast<int>(std::lround(position.x())), static_cast<int>(std::lround(position.y())),
+            static_cast<int>(std::lround(position.z())) };
+        sPlaces[key].emplace_back(light.get());
+        parent->addUpdateCallback(new WindowLightCallback(light, key));
         Log(Debug::Verbose) << "Window light for " << label << (findAttach.mFoundNode ? " at its AttachLight" : "");
     }
 }
