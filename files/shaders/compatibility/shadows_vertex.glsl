@@ -13,11 +13,22 @@
 
     // Enabling this may reduce peter panning. Probably unnecessary.
     const bool onlyNormalOffsetUV = false;
+
+#if @heightShadows
+#include "lib/core/viewinverse.glsl"
+    uniform vec4 heightShadowTransform;
+    varying vec3 passHeightShadowCoord;
+#endif
 #endif // SHADOWS
 
 void setupShadowCoords(vec4 viewPos, vec3 viewNormal)
 {
 #if SHADOWS
+#if @heightShadows
+    vec3 heightShadowWorldPos = (osg_ViewMatrixInverse * viewPos).xyz;
+    passHeightShadowCoord = vec3(heightShadowWorldPos.xy * heightShadowTransform.xy + heightShadowTransform.zw,
+        heightShadowWorldPos.z);
+#endif
     vec4 shadowOffset;
     @foreach shadow_texture_unit_index @shadow_texture_unit_list
 #if @perspectiveShadowMaps

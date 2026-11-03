@@ -42,7 +42,7 @@ varying vec3 passViewPos;
 #include "lib/view/depth.glsl"
 
 uniform float osg_SimulationTime;
-uniform mat4 osg_ViewMatrixInverse;
+#include "lib/core/viewinverse.glsl"
 uniform mat4 osg_ViewMatrix;
 uniform float windSpeed;
 uniform vec3 playerPos;

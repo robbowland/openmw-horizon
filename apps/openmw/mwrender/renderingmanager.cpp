@@ -99,6 +99,7 @@
 #include "sky.hpp"
 #include "terrainstorage.hpp"
 #include "util.hpp"
+#include "terrainheightshadows.hpp"
 #include "vismask.hpp"
 #include "water.hpp"
 
@@ -461,6 +462,12 @@ namespace MWRender
             mPerViewUniformStateUpdater->enableSkyRTT(skyTextureUnit, mSky->getSkyRTT());
         }
 
+        if (Settings::shadows().mEnableShadows && Settings::shadows().mDistantTerrainShadows)
+            mHeightShadows = std::make_unique<TerrainHeightShadows>(mSharedUniformStateUpdater.get(),
+                mResourceSystem->getSceneManager()->getShaderManager().reserveGlobalTextureUnits(
+                    Shader::ShaderManager::Slot::HeightShadowMap),
+                mWorkQueue.get(), mTerrainStorage.get());
+
         osg::Camera::CullingMode cullingMode = osg::Camera::DEFAULT_CULLING | osg::Camera::FAR_PLANE_CULLING;
 
         if (!Settings::camera().mSmallFeatureCulling)
@@ -512,6 +519,7 @@ namespace MWRender
 
     RenderingManager::~RenderingManager()
     {
+        mHeightShadows = nullptr;
         // let background loading thread finish before we delete anything else
         mWorkQueue = nullptr;
     }
@@ -744,10 +752,12 @@ namespace MWRender
 
     void RenderingManager::enableTerrain(bool enable, ESM::RefId worldspace)
     {
+        mTerrainEnabled = enable;
         if (!enable)
             mWater->setCullCallback(nullptr);
         else
         {
+            mTerrainWorldspace = worldspace;
             WorldspaceChunkMgr& newChunks = getWorldspaceChunkMgr(worldspace);
             if (newChunks.mTerrain.get() != mTerrain)
             {
@@ -909,6 +919,13 @@ namespace MWRender
             applyShadowDefines(true);
         }
         updateLampShadowsEnabled();
+
+        if (mHeightShadows && mPlayerAnimation)
+        {
+            const osg::Vec4f& sun = mSunLight->getPosition();
+            mHeightShadows->update(mPlayerAnimation->getPtr().getRefData().getPosition().asVec3(),
+                osg::Vec3f(sun.x(), sun.y(), sun.z()), mTerrainEnabled, mTerrainWorldspace);
+        }
 
         if (!paused)
         {

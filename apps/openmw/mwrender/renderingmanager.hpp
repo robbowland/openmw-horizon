@@ -104,6 +104,7 @@ namespace MWRender
     class Camera;
     class Water;
     class TerrainStorage;
+    class TerrainHeightShadows;
     class LandManager;
     class SceneOcclusionCallback;
     class LampShadows;
@@ -364,6 +365,9 @@ namespace MWRender
         std::unordered_map<ESM::RefId, WorldspaceChunkMgr> mWorldspaceChunks;
         Terrain::World* mTerrain;
         std::unique_ptr<TerrainStorage> mTerrainStorage;
+        std::unique_ptr<TerrainHeightShadows> mHeightShadows;
+        ESM::RefId mTerrainWorldspace;
+        bool mTerrainEnabled = false;
         ObjectPaging* mObjectPaging;
         ObjectPaging* mLandmarkPaging = nullptr;
         Groundcover* mGroundcover;

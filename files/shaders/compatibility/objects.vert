@@ -80,7 +80,7 @@ varying vec4 passTangent;
 varying vec3 orthoDepthMapCoord;
 
 uniform mat4 depthSpaceMatrix;
-uniform mat4 osg_ViewMatrixInverse;
+#include "lib/core/viewinverse.glsl"
 #endif
 
 uniform vec2 screenRes;

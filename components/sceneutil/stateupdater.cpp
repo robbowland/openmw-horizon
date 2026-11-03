@@ -95,6 +95,12 @@ namespace SceneUtil
         stateset->addUniform(new osg::Uniform("windSpeed", 0.0f));
         stateset->addUniform(new osg::Uniform("playerPos", osg::Vec3f(0.f, 0.f, 0.f)));
         stateset->addUniform(new osg::Uniform("useTreeAnim", false));
+        if (mHeightShadowUnit >= 0)
+        {
+            stateset->addUniform(new osg::Uniform("heightShadowMap", mHeightShadowUnit));
+            stateset->addUniform(new osg::Uniform("heightShadowTransform", osg::Vec4f()));
+            stateset->addUniform(new osg::Uniform("heightShadowZRange", osg::Vec2f()));
+        }
     }
 
     void SharedUniformStateUpdater::apply(osg::StateSet* stateset, osg::NodeVisitor* nv)
@@ -105,6 +111,14 @@ namespace SceneUtil
         stateset->getUniform("screenRes")->set(mScreenRes);
         stateset->getUniform("windSpeed")->set(mWindSpeed);
         stateset->getUniform("playerPos")->set(mPlayerPos);
+        if (mHeightShadowUnit >= 0)
+        {
+            // the attribute alone: enabling the fixed-function texture mode fails above unit 7 on macOS
+            if (mHeightShadowTexture)
+                stateset->setTextureAttribute(mHeightShadowUnit, mHeightShadowTexture, osg::StateAttribute::ON);
+            stateset->getUniform("heightShadowTransform")->set(mHeightShadowTransform);
+            stateset->getUniform("heightShadowZRange")->set(mHeightShadowTexture ? mHeightShadowZRange : osg::Vec2f());
+        }
     }
 
     void SharedUniformStateUpdater::setNear(float near)
@@ -130,6 +144,20 @@ namespace SceneUtil
     void SharedUniformStateUpdater::setPlayerPos(osg::Vec3f playerPos)
     {
         mPlayerPos = playerPos;
+    }
+
+    void SharedUniformStateUpdater::enableHeightShadows(int textureUnit)
+    {
+        mHeightShadowUnit = textureUnit;
+        reset();
+    }
+
+    void SharedUniformStateUpdater::setHeightShadows(
+        osg::ref_ptr<osg::Texture2D> texture, const osg::Vec4f& transform, const osg::Vec2f& zRange)
+    {
+        mHeightShadowTexture = std::move(texture);
+        mHeightShadowTransform = transform;
+        mHeightShadowZRange = zRange;
     }
 
     void StateUpdater::setDefaults(osg::StateSet* stateset)

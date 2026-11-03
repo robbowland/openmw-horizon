@@ -834,6 +834,9 @@ namespace Shader
             case Slot::ShadowMaps:
                 slotDescr = "shadow maps";
                 break;
+            case Slot::HeightShadowMap:
+                slotDescr = "distant terrain shadows";
+                break;
             default:
                 slotDescr = "UNKNOWN";
         }

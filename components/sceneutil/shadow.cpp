@@ -299,6 +299,8 @@ namespace SceneUtil
             ? "1"
             : "0";
         definesWithShadows["lampStaticFilter"] = std::to_string(settings.mLampStaticShadowSoftness);
+        // Outdoors only, like the occlusion: the sun's height shadow map (MWRender::TerrainHeightShadows).
+        definesWithShadows["heightShadows"] = settings.mDistantTerrainShadows && !mIndoorMode ? "1" : "0";
 
         return definesWithShadows;
     }
@@ -328,6 +330,7 @@ namespace SceneUtil
         definesWithoutShadows["lampShadows"] = "0";
         definesWithoutShadows["lampStaticShadows"] = "0";
         definesWithoutShadows["lampStaticFilter"] = "0";
+        definesWithoutShadows["heightShadows"] = "0";
 
         return definesWithoutShadows;
     }

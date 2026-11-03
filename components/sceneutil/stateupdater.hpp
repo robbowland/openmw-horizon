@@ -2,6 +2,7 @@
 #define OPENMW_COMPONENTS_SCENEUTIL_STATEUPDATER_H
 
 #include <osg/Matrixf>
+#include <osg/Texture2D>
 #include <osg/Vec2f>
 #include <osg/Vec3f>
 #include <osg/Vec4f>
@@ -76,6 +77,14 @@ namespace SceneUtil
 
         void setPlayerPos(osg::Vec3f playerPos);
 
+        /// Distant terrain shadows (MWRender::TerrainHeightShadows) on this texture unit.
+        void enableHeightShadows(int textureUnit);
+
+        /// The height shadow map, world xy to its uv (scale, offset) and the heights its channels span (off while
+        /// the first is not below the second).
+        void setHeightShadows(
+            osg::ref_ptr<osg::Texture2D> texture, const osg::Vec4f& transform, const osg::Vec2f& zRange);
+
     private:
         float mNear = 0.f;
         float mFar = 0.f;
@@ -84,6 +93,10 @@ namespace SceneUtil
         float mSkyBlendingLimit = std::numeric_limits<float>::max();
         osg::Vec3f mPlayerPos;
         osg::Vec2f mScreenRes;
+        int mHeightShadowUnit = -1;
+        osg::ref_ptr<osg::Texture2D> mHeightShadowTexture;
+        osg::Vec4f mHeightShadowTransform;
+        osg::Vec2f mHeightShadowZRange;
     };
 
     class StateUpdater : public StateSetUpdater
