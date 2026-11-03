@@ -508,6 +508,7 @@ namespace SceneUtil {
         std::vector<LampStaticSpec>             _lampStaticSpecs;
         std::vector<LampStaticState>            _lampStaticStates;
         unsigned int                            _lampStaticRefresh = 0; // the next face to refresh (slot x 6 + face)
+        unsigned int                            _lampStaticIdleFrames = 0; // frames since static mode went off
         osg::ref_ptr<osg::Texture2D>            _lampStaticAtlas;
         osg::ref_ptr<osg::Texture2D>            _lampStaticColour;
         // one camera per cell of the atlas (slot x 6 + face), its viewport fixed: the draw thread may still be using a

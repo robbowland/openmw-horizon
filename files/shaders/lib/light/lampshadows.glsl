@@ -154,10 +154,12 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
 // 1 lit, 0 in shadow: the actors' tile, and with static lamp shadows the world.
 float lampShadowVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lightDir, mat4 viewToWorld)
 {
-    // a surface facing away from the light gets none of its direct light anyway
-    if (dot(viewNormal, lightDir) <= 0.0)
-        return 1.0;
 #if @lampStaticShadows
+#if !defined(GROUNDCOVER)
+    // a surface facing away from the light gets none of its direct light (grass is lit from both sides): no static lookup
+    if (dot(viewNormal, lightDir) <= 0.0)
+        return lampTileVisibility(lightIndex, viewPos, viewNormal, lightDir, viewToWorld);
+#endif
     float visibility = lampStaticVisibility(lightIndex, viewPos, viewNormal, viewToWorld);
     if (visibility <= 0.0)
         return 0.0;

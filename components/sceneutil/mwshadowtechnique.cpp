@@ -281,8 +281,19 @@ class LampTileCullCallback : public osg::NodeCallback
             const auto& tiles = _vdsm->getLampTiles();
             if (_tile < tiles.size() && !tiles[_tile].mCasters.empty())
             {
+                // the state the casters inherit from the scene root (cull face, the default material, alpha and
+                // actorFade at 1, which the casting programs would otherwise keep from whatever drew last); ShadowsBin
+                // keeps its leaves under it, below this tile's viewport
+                osg::StateSet* rootState = nullptr;
+                osgShadow::ShadowedScene* scene = _vdsm->getShadowedScene();
+                if (scene && scene->getNumChildren() > 0)
+                    rootState = scene->getChild(0)->getStateSet();
+                if (rootState)
+                    cv->pushStateSet(rootState);
                 for (const auto& caster : tiles[_tile].mCasters)
                     caster->accept(*nv);
+                if (rootState)
+                    cv->popStateSet();
             }
             else if (_vdsm->getShadowedScene())
                 _vdsm->getShadowedScene()->osg::Group::traverse(*nv);
@@ -1267,6 +1278,14 @@ void MWShadowTechnique::update(osg::NodeVisitor& nv)
 
 void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 {
+    // The static lamp atlas (about 80 MB) goes once unused for a while: not at a door at night, where it is needed
+    // again a frame later, but in the daytime outdoors.
+    if (!_lampStaticMode && _lampStaticAtlas && ++_lampStaticIdleFrames > 600)
+    {
+        _lampStaticAtlas = nullptr;
+        _lampStaticColour = nullptr;
+        _lampStaticCameras.clear();
+    }
 
     if (!_enableShadows)
     {
@@ -2309,13 +2328,7 @@ void MWShadowTechnique::setLampStaticMode(bool enabled)
         return;
     _lampStaticMode = enabled;
     _lampStaticStates.clear();
-    if (!enabled)
-    {
-        // about 80 MB; drawn again on the next interior
-        _lampStaticAtlas = nullptr;
-        _lampStaticColour = nullptr;
-        _lampStaticCameras.clear();
-    }
+    _lampStaticIdleFrames = 0;
 }
 
 int MWShadowTechnique::getLampStaticAtlasUnit() const
