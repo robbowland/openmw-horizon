@@ -841,6 +841,14 @@ namespace MWWorld
         bool isDay = time.getHour() >= mSunriseTime && time.getHour() <= mTimeSettings.mNightStart;
         if (isExterior && !isDay)
             mNightDayMode = ExteriorNight;
+        else if (!isExterior && Settings::shaders().mWindowLight > 0.f)
+        {
+            // daylight through the windows (Glow in the Dahrk's rule): the lit interior windows in every weather while
+            // the outside is lit; the daylight fades their glass and rays in and out
+            const float hour = time.getHour();
+            mNightDayMode
+                = hour > mTimeSettings.mNightEnd && hour < mTimeSettings.mNightStart ? InteriorDay : Default;
+        }
         else if (!isExterior && isDay)
         {
             const Weather* current = mWeatherStore->search(mCurrentWeather);
@@ -1278,7 +1286,7 @@ namespace MWWorld
         const Weather* current = mWeatherStore->search(mCurrentWeather);
         if (strength <= 0.f || current == nullptr)
         {
-            MWRender::WindowLights::setDaylight(osg::Vec4f());
+            MWRender::WindowLights::setDaylight(osg::Vec3f(), 0.f, 0.f);
             return;
         }
         const auto brightness = [](const Weather& weather) {
@@ -1318,9 +1326,13 @@ namespace MWWorld
             ramp = (gameHour - t.mNightEnd) / std::max(0.01f, t.mDayStart - t.mNightEnd);
         else if (gameHour > t.mDayEnd && gameHour < t.mNightStart)
             ramp = (t.mNightStart - gameHour) / std::max(0.01f, t.mNightStart - t.mDayEnd);
-        osg::Vec4f colour = result.mSunColor * (strength * weatherBrightness * ramp);
-        colour.a() = 1.f;
-        MWRender::WindowLights::setDaylight(colour);
+        // Glow in the Dahrk's floor on the sun colour's length
+        constexpr float minimumLength = 0.4f;
+        osg::Vec3f sun(result.mSunColor.r(), result.mSunColor.g(), result.mSunColor.b());
+        const float length = sun.length();
+        if (length > 0.f && length < minimumLength)
+            sun *= minimumLength / length;
+        MWRender::WindowLights::setDaylight(sun, weatherBrightness * ramp, strength);
     }
 
     MWRender::WeatherResult WeatherManager::calculateWeatherResult(

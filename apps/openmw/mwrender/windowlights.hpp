@@ -4,7 +4,6 @@
 #include <string_view>
 
 #include <osg/Vec3f>
-#include <osg/Vec4f>
 
 namespace osg
 {
@@ -15,12 +14,14 @@ namespace MWRender
 {
     /// Daylight through interior windows ([Shaders] window light), after Glow in the Dahrk's MWSE interior lights: a
     /// light at each window of a mesh with a NightDaySwitch (its AttachLight node, else a quarter of the way from the
-    /// object's centre towards the glass of its interior-day child), coloured each frame by the weather outside.
+    /// object's centre towards the glass of its interior-day child), coloured each frame by the weather outside, and
+    /// the window's lit glass and rays tinted to match.
     namespace WindowLights
     {
-        /// The colour of every window light this frame (the outside sun colour, the weather's brightness, the dawn and
-        /// dusk ramp and the setting); a light is off while it is black. Set by WeatherManager while indoors.
-        void setDaylight(const osg::Vec4f& colour);
+        /// This frame's daylight: the outside sun colour, the dimmer (the weather's brightness times the dawn and dusk
+        /// ramp, 0 at night) and the setting's strength. The lights shine sun * dimmer * strength and are off while
+        /// that is black; the glass and rays take the sun colour and the dimmer. Set by WeatherManager while indoors.
+        void setDaylight(const osg::Vec3f& sun, float dimmer, float strength);
 
         /// Adds a window light to an interior object whose mesh has a NightDaySwitch with an interior-day child; the
         /// label names the object in the log. Of objects at the same place (a script's copy of a window) only one

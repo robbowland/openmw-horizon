@@ -1,5 +1,7 @@
 #include "windowlights.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -7,6 +9,7 @@
 
 #include <osg/MatrixTransform>
 #include <osg/Switch>
+#include <osg/Texture>
 #include <osg/observer_ptr>
 
 #include <components/debug/debuglog.hpp>
@@ -17,7 +20,9 @@
 #include <components/sceneutil/lightcontroller.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/lightutil.hpp>
+#include <components/sceneutil/material.hpp>
 #include <components/sceneutil/nodecallback.hpp>
+#include <components/sceneutil/statesetupdater.hpp>
 #include <components/sceneutil/visitor.hpp>
 
 #include "vismask.hpp"
@@ -26,7 +31,9 @@ namespace MWRender
 {
     namespace
     {
-        osg::Vec4f sDaylight;
+        osg::Vec3f sSun;
+        float sDimmer = 0.f;
+        float sStrength = 0.f;
 
         // the window lights by their object's position (whole units): a script's copy of a window at the same place
         // adds a second light, of which only the first still alive shines
@@ -63,12 +70,13 @@ namespace MWRender
 
             void operator()(osg::Group* node, osg::NodeVisitor* nv)
             {
-                const bool on = sDaylight.r() + sDaylight.g() + sDaylight.b() > 0.003f && firstAtPlace(mKey, mLight);
+                const osg::Vec4f colour(sSun * (sDimmer * sStrength), 1.f);
+                const bool on = colour.r() + colour.g() + colour.b() > 0.003f && firstAtPlace(mKey, mLight);
                 mLight->setNodeMask(on ? Mask_Lighting : 0);
                 if (on && mController != nullptr)
                 {
-                    mController->setDiffuse(sDaylight);
-                    mController->setSpecular(sDaylight);
+                    mController->setDiffuse(colour);
+                    mController->setSpecular(colour);
                 }
                 traverse(node, nv);
             }
@@ -78,6 +86,137 @@ namespace MWRender
             SceneUtil::LightController* mController = nullptr;
             PlaceKey mKey;
         };
+
+        const SceneUtil::Material* getMaterial(const osg::Node& node)
+        {
+            const osg::StateSet* stateset = node.getStateSet();
+            if (stateset == nullptr)
+                return nullptr;
+            return dynamic_cast<const SceneUtil::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
+        }
+
+        // a shape's base texture: its own, else the first below it
+        const osg::Image* getBaseImage(const osg::Node& node)
+        {
+            if (const osg::StateSet* stateset = node.getStateSet())
+                if (const auto* texture
+                    = dynamic_cast<const osg::Texture*>(stateset->getTextureAttribute(0, osg::StateAttribute::TEXTURE)))
+                    return texture->getImage(0);
+            if (const osg::Group* group = node.asGroup())
+                for (unsigned int i = 0; i < group->getNumChildren(); ++i)
+                    if (const osg::Image* image = getBaseImage(*group->getChild(i)))
+                        return image;
+            return nullptr;
+        }
+
+        // The shapes of a switch child that carry a material, those under its "rays" group marked.
+        class MaterialFinder : public osg::NodeVisitor
+        {
+        public:
+            struct Shape
+            {
+                osg::Node* mNode;
+                const SceneUtil::Material* mMaterial;
+                const osg::Image* mImage;
+                bool mRays;
+            };
+
+            MaterialFinder()
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+            {
+            }
+
+            void apply(osg::Node& node) override
+            {
+                const bool rays = Misc::StringUtils::ciEqual(node.getName(), "rays");
+                mInRays += rays;
+                if (const SceneUtil::Material* material = getMaterial(node))
+                    mShapes.push_back({ &node, material, getBaseImage(node), mInRays > 0 });
+                traverse(node);
+                mInRays -= rays;
+            }
+
+            std::vector<Shape> mShapes;
+
+        private:
+            int mInRays = 0;
+        };
+
+        constexpr std::array<const char*, 8> sMaterialUniforms = { "material.diffuse", "material.ambient",
+            "material.specular", "material.emission", "material.shininess", "material.emissiveMult",
+            "material.specStrength", "material.vertexColorMode" };
+
+        // Tints a window's lit glass or rays with the daylight (Glow in the Dahrk's MWSE rules): the rays take the sun
+        // colour and fade with the dimmer; the glass takes the sun colour, never below its unlit look (the material of
+        // the shape with the same texture in the switch's off child, else its own).
+        class WindowGlowUpdater : public SceneUtil::StateSetUpdater
+        {
+        public:
+            WindowGlowUpdater(const SceneUtil::Material* base, const SceneUtil::Material* minimum, bool rays)
+                : mBase(base)
+                , mMinimum(minimum)
+                , mRays(rays)
+            {
+            }
+
+            void setDefaults(osg::StateSet* stateset) override
+            {
+                // its own material and uniforms: the shape's are shared by every copy of the mesh
+                osg::ref_ptr<SceneUtil::Material> material = osg::clone(mBase.get(), osg::CopyOp::DEEP_COPY_ALL);
+                for (const char* name : sMaterialUniforms)
+                    stateset->removeUniform(name);
+                stateset->setAttribute(material, osg::StateAttribute::ON);
+                material->setStateSet(stateset);
+            }
+
+            void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
+            {
+                auto* material = static_cast<SceneUtil::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
+                const osg::Vec3f glow = sSun * sDimmer;
+                if (mRays)
+                {
+                    material->setAmbient(osg::Vec4f(sSun, 1.f));
+                    material->setDiffuse(osg::Vec4f(sSun, sDimmer));
+                    material->setEmission(osg::Vec4f(glow, 1.f));
+                }
+                else
+                {
+                    const auto atLeast = [](const osg::Vec4f& minimum, const osg::Vec3f& colour, float alpha) {
+                        return osg::Vec4f(std::max(minimum.r(), colour.x()), std::max(minimum.g(), colour.y()),
+                            std::max(minimum.b(), colour.z()), alpha);
+                    };
+                    material->setAmbient(atLeast(mMinimum->getAmbient(), sSun, mBase->getAmbient().a()));
+                    material->setDiffuse(atLeast(mMinimum->getDiffuse(), sSun, mBase->getDiffuse().a()));
+                    material->setEmission(atLeast(mMinimum->getEmission(), glow, 1.f));
+                }
+                material->updateStateSet(stateset);
+            }
+
+        private:
+            osg::ref_ptr<const SceneUtil::Material> mBase;
+            osg::ref_ptr<const SceneUtil::Material> mMinimum;
+            bool mRays;
+        };
+
+        // Adds the tint to a shape, inside its own state controllers if it has them; false if another controller
+        // already swaps its state.
+        bool addGlow(osg::Node& node, WindowGlowUpdater* glow)
+        {
+            for (osg::Callback* callback = node.getUpdateCallback(); callback != nullptr;
+                 callback = callback->getNestedCallback())
+            {
+                if (auto* composite = dynamic_cast<SceneUtil::CompositeStateSetUpdater*>(callback))
+                {
+                    composite->addController(glow);
+                    composite->reset();
+                    return true;
+                }
+                if (dynamic_cast<SceneUtil::StateSetUpdater*>(callback) != nullptr)
+                    return false;
+            }
+            node.addUpdateCallback(glow);
+            return true;
+        }
 
         // The object's bounds and its window glass (the last shape of the interior-day child, not its rays), in the
         // object root's own frame.
@@ -145,9 +284,11 @@ namespace MWRender
         };
     }
 
-    void WindowLights::setDaylight(const osg::Vec4f& colour)
+    void WindowLights::setDaylight(const osg::Vec3f& sun, float dimmer, float strength)
     {
-        sDaylight = colour;
+        sSun = sun;
+        sDimmer = dimmer;
+        sStrength = strength;
     }
 
     void WindowLights::addWindowLight(osg::Group* objectRoot, const osg::Vec3f& position, std::string_view label)
@@ -166,6 +307,34 @@ namespace MWRender
             daylight = nightDay->getChild(2);
         if (!daylight)
             return;
+
+        // the lit glass and rays: tinted by the daylight, the glass never below the off child's look of its texture
+        osg::Node* unlit = nullptr;
+        for (unsigned int i = 0; i < nightDay->getNumChildren(); ++i)
+            if (Misc::StringUtils::ciEqual(nightDay->getChild(i)->getName(), "off"))
+                unlit = nightDay->getChild(i);
+        if (!unlit && nightDay->getNumChildren() > 0)
+            unlit = nightDay->getChild(0);
+        std::map<const osg::Image*, const SceneUtil::Material*> unlitByImage;
+        if (unlit && unlit != daylight)
+        {
+            MaterialFinder unlitShapes;
+            unlit->accept(unlitShapes);
+            for (const MaterialFinder::Shape& shape : unlitShapes.mShapes)
+                if (shape.mImage != nullptr)
+                    unlitByImage[shape.mImage] = shape.mMaterial;
+        }
+        MaterialFinder litShapes;
+        daylight->accept(litShapes);
+        int tinted = 0;
+        for (const MaterialFinder::Shape& shape : litShapes.mShapes)
+        {
+            const SceneUtil::Material* minimum = shape.mMaterial;
+            if (auto found = unlitByImage.find(shape.mImage); shape.mImage != nullptr && found != unlitByImage.end())
+                minimum = found->second;
+            osg::ref_ptr<WindowGlowUpdater> glow = new WindowGlowUpdater(shape.mMaterial, minimum, shape.mRays);
+            tinted += addGlow(*shape.mNode, glow);
+        }
 
         osg::Group* parent = nullptr;
         SceneUtil::FindByNameVisitor findAttach("AttachLight");
@@ -199,6 +368,7 @@ namespace MWRender
             static_cast<int>(std::lround(position.z())) };
         sPlaces[key].emplace_back(light.get());
         parent->addUpdateCallback(new WindowLightCallback(light, key));
-        Log(Debug::Verbose) << "Window light for " << label << (findAttach.mFoundNode ? " at its AttachLight" : "");
+        Log(Debug::Verbose) << "Window light for " << label << (findAttach.mFoundNode ? " at its AttachLight" : "")
+                            << ", " << tinted << " of " << litShapes.mShapes.size() << " lit shapes tinted";
     }
 }
