@@ -2267,11 +2267,17 @@ void MWShadowTechnique::cullLampTiles(osgUtil::CullVisitor& cv)
         const osg::Vec3f up = std::abs(direction.z()) > 0.95f ? osg::Vec3f(0.f, 1.f, 0.f) : osg::Vec3f(0.f, 0.f, 1.f);
         const osg::Matrixd view = osg::Matrixd::lookAt(eye, target, up);
         const double maxHalfAngle = osg::DegreesToRadians(80.0);
-        const double halfAngle = distance > spec.mRadius * 1.05
+        double halfAngle = distance > spec.mRadius * 1.05
             ? std::min(maxHalfAngle, std::asin(std::min(0.98, spec.mRadius * 1.1 / distance)))
             : maxHalfAngle;
-        const double zNear = std::max(1.0, distance - spec.mRadius * 1.2);
-        const double zFar = std::max({ zNear + 1.0, distance + spec.mRadius + 64.0, double(spec.mReach) });
+        double zNear = std::max(1.0, distance - spec.mRadius * 1.2);
+        double zFar = std::max({ zNear + 1.0, distance + spec.mRadius + 64.0, double(spec.mReach) });
+        if (spec.mHalfAngle > 0.f)
+        {
+            halfAngle = std::min(maxHalfAngle, double(spec.mHalfAngle));
+            zNear = std::max(1.0, double(spec.mNear));
+            zFar = std::max({ zNear + 1.0, double(spec.mFar), double(spec.mReach) });
+        }
         const osg::Matrixd projection
             = osg::Matrixd::perspective(osg::RadiansToDegrees(2.0 * halfAngle), 1.0, zNear, zFar);
 

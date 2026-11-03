@@ -342,6 +342,11 @@ namespace SceneUtil {
             // the actors' nodes: the tile culls these alone (no walk of the whole scene, which cost about 0.8 ms of cull
             // time outdoors for six tiles, and no other actors in its view); the whole scene when empty
             std::vector<osg::ref_ptr<osg::Node>> mCasters;
+            // When set, the view the casters were fitted to (MWRender::LampShadows): towards mCenter, this half angle,
+            // these planes; otherwise a view onto the bounding sphere.
+            float mHalfAngle = 0.f;
+            float mNear = 0.f;
+            float mFar = 0.f;
         };
         static constexpr unsigned int sMaxLampTiles = 6;
         static constexpr unsigned int sLampAtlasColumns = 4;
