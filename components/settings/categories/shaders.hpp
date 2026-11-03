@@ -42,6 +42,7 @@ namespace Settings
         SettingValue<int> mMaxLights{ mIndex, "Shaders", "max lights", makeClampSanitizerInt(2, 64) };
         SettingValue<float> mMinimumInteriorBrightness{ mIndex, "Shaders", "minimum interior brightness",
             makeClampSanitizerFloat(0, 1) };
+        SettingValue<float> mLampBounceLight{ mIndex, "Shaders", "lamp bounce light", makeClampSanitizerFloat(0, 1) };
         SettingValue<float> mInteriorSunStrength{ mIndex, "Shaders", "interior sun strength",
             makeClampSanitizerFloat(0, 1) };
         SettingValue<bool> mAntialiasAlphaTest{ mIndex, "Shaders", "antialias alpha test" };
