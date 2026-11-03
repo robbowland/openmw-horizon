@@ -377,8 +377,9 @@ namespace SceneUtil {
         static constexpr unsigned int sMaxLampStatics = 42; // six faces each, in a 16 x 16 atlas of faces
         static constexpr unsigned int sLampStaticColumns = 16;
         static constexpr unsigned int sLampStaticFaceSize = 256;
-        // texels of each face drawn beyond its 90 degrees, so that the filter's taps at an edge stay inside its cell
-        static constexpr unsigned int sLampStaticBorder = 2;
+        // texels of each face drawn beyond its 90 degrees, so that the filter's taps at an edge stay inside its cell (the
+        // softest filter reaches three texels from the point)
+        static constexpr unsigned int sLampStaticBorder = 3;
         // nothing nearer the lamp casts (no depth clamp): the slab or fixture an invisible light sits in, the wall
         // behind a sconce
         static constexpr float sLampStaticNear = 16.f;

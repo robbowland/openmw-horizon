@@ -82,8 +82,17 @@ float lampTileVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lig
 #define LAMP_STATIC_ROWS 16.0
 #define LAMP_STATIC_FACE_SIZE 256.0
 // texels drawn beyond each face's 90 degrees, and the near plane (MWShadowTechnique::sLampStatic*)
-#define LAMP_STATIC_BORDER 2.0
+#define LAMP_STATIC_BORDER 3.0
 #define LAMP_STATIC_NEAR 16.0
+// how far the filter reaches, in texels ([Shadows] lamp static shadow softness): the receiving point moves further off
+// its surface for a wider one, so that its taps do not fall behind the surface (acne)
+#if @lampStaticFilter == 2
+#define LAMP_STATIC_FILTER_RADIUS 3.0
+#elif @lampStaticFilter == 1
+#define LAMP_STATIC_FILTER_RADIUS 2.0
+#else
+#define LAMP_STATIC_FILTER_RADIUS 1.0
+#endif
 
 uniform sampler2DShadow lampStaticAtlas;
 // each slot's lamp (where its maps were drawn) and their far plane; w 0 while the slot has no complete maps
@@ -104,6 +113,58 @@ void lampStaticOnFace(float face, vec3 v, out float d, out vec2 xy)
     else if (face < 3.5) { d = -v.y; xy = vec2(-v.x, v.z); }
     else if (face < 4.5) { d = v.z; xy = vec2(-v.x, v.y); }
     else { d = -v.z; xy = vec2(v.x, v.y); }
+}
+
+#if @lampStaticFilter
+float lampStaticTap(vec2 base, vec2 offset, float depth)
+{
+    return shadow2D(lampStaticAtlas,
+        vec3(base + offset / (vec2(LAMP_STATIC_COLUMNS, LAMP_STATIC_ROWS) * LAMP_STATIC_FACE_SIZE), depth)).r;
+}
+#endif
+
+// 1 lit, 0 in shadow at uv of the atlas. Softer edges are smooth tent filters made of the linear filter's 2x2
+// compares, weighted by where the point falls between texels (Ignacio Castano's, from The Witness, as in MJP's Shadows
+// sample): 3x3 texels in four compares, 5x5 in nine.
+float lampStaticFiltered(vec2 uv, float depth)
+{
+#if @lampStaticFilter
+    vec2 texelUv = uv * vec2(LAMP_STATIC_COLUMNS, LAMP_STATIC_ROWS) * LAMP_STATIC_FACE_SIZE;
+    vec2 base = floor(texelUv + 0.5);
+    vec2 st = texelUv + 0.5 - base;
+    base = (base - 0.5) / (vec2(LAMP_STATIC_COLUMNS, LAMP_STATIC_ROWS) * LAMP_STATIC_FACE_SIZE);
+#if @lampStaticFilter == 1
+    vec2 w0 = 3.0 - 2.0 * st;
+    vec2 w1 = 1.0 + 2.0 * st;
+    vec2 o0 = (2.0 - st) / w0 - 1.0;
+    vec2 o1 = st / w1 + 1.0;
+    float sum = w0.x * w0.y * lampStaticTap(base, vec2(o0.x, o0.y), depth)
+        + w1.x * w0.y * lampStaticTap(base, vec2(o1.x, o0.y), depth)
+        + w0.x * w1.y * lampStaticTap(base, vec2(o0.x, o1.y), depth)
+        + w1.x * w1.y * lampStaticTap(base, vec2(o1.x, o1.y), depth);
+    return sum / 16.0;
+#else
+    vec2 w0 = 4.0 - 3.0 * st;
+    vec2 w1 = vec2(7.0);
+    vec2 w2 = 1.0 + 3.0 * st;
+    vec2 o0 = (3.0 - 2.0 * st) / w0 - 2.0;
+    vec2 o1 = (3.0 + st) / w1;
+    vec2 o2 = st / w2 + 2.0;
+    float sum = w0.x * w0.y * lampStaticTap(base, vec2(o0.x, o0.y), depth)
+        + w1.x * w0.y * lampStaticTap(base, vec2(o1.x, o0.y), depth)
+        + w2.x * w0.y * lampStaticTap(base, vec2(o2.x, o0.y), depth)
+        + w0.x * w1.y * lampStaticTap(base, vec2(o0.x, o1.y), depth)
+        + w1.x * w1.y * lampStaticTap(base, vec2(o1.x, o1.y), depth)
+        + w2.x * w1.y * lampStaticTap(base, vec2(o2.x, o1.y), depth)
+        + w0.x * w2.y * lampStaticTap(base, vec2(o0.x, o2.y), depth)
+        + w1.x * w2.y * lampStaticTap(base, vec2(o1.x, o2.y), depth)
+        + w2.x * w2.y * lampStaticTap(base, vec2(o2.x, o2.y), depth);
+    return sum / 144.0;
+#endif
+#else
+    // one tap: the linear filter compares the four nearest texels (2x2 PCF)
+    return shadow2D(lampStaticAtlas, vec3(uv, depth)).r;
+#endif
 }
 
 // The face along v's major axis.
@@ -130,10 +191,11 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     vec3 worldPos = (viewToWorld * vec4(viewPos, 1.0)).xyz;
     vec3 toPoint = worldPos - lamp.xyz;
     float tanHalf = LAMP_STATIC_FACE_SIZE / (LAMP_STATIC_FACE_SIZE - 2.0 * LAMP_STATIC_BORDER);
-    // a texel's width at this distance; the point moves that far off its surface, and towards the lamp (acne)
+    // a texel's width at this distance; the point moves off its surface by the filter's reach, and towards the lamp
+    // (acne)
     vec3 a = abs(toPoint);
     float texelWorld = 2.0 * tanHalf * max(a.x, max(a.y, a.z)) / LAMP_STATIC_FACE_SIZE;
-    vec3 offset = normalize(mat3(viewToWorld) * viewNormal) * (1.5 * texelWorld);
+    vec3 offset = normalize(mat3(viewToWorld) * viewNormal) * ((LAMP_STATIC_FILTER_RADIUS + 0.5) * texelWorld);
     toPoint += offset;
     float face = lampStaticMajorFace(toPoint);
     float farPlane = lamp.w;
@@ -166,11 +228,10 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     vec2 uv = (cell + local) / vec2(LAMP_STATIC_COLUMNS, LAMP_STATIC_ROWS);
     // the window depth of this distance in the face's perspective projection, a little towards the lamp
     float nearPlane = LAMP_STATIC_NEAR;
-    float reference = max(nearPlane, d - texelWorld - 1.0);
+    float reference = max(nearPlane, d - LAMP_STATIC_FILTER_RADIUS * texelWorld - 1.0);
     float depth = 0.5 * ((farPlane + nearPlane) / (farPlane - nearPlane)
         - 2.0 * farPlane * nearPlane / ((farPlane - nearPlane) * reference)) + 0.5;
-    // one tap: the linear filter compares the four nearest texels (2x2 PCF)
-    return shadow2D(lampStaticAtlas, vec3(uv, depth)).r;
+    return lampStaticFiltered(uv, depth);
 }
 
 #endif

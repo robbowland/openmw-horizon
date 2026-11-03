@@ -298,6 +298,7 @@ namespace SceneUtil
                 || (outdoorLamps && settings.mOutdoorLampStaticShadows)
             ? "1"
             : "0";
+        definesWithShadows["lampStaticFilter"] = std::to_string(settings.mLampStaticShadowSoftness);
 
         return definesWithShadows;
     }
@@ -326,6 +327,7 @@ namespace SceneUtil
         definesWithoutShadows["shadowOcclusion"] = "0";
         definesWithoutShadows["lampShadows"] = "0";
         definesWithoutShadows["lampStaticShadows"] = "0";
+        definesWithoutShadows["lampStaticFilter"] = "0";
 
         return definesWithoutShadows;
     }
