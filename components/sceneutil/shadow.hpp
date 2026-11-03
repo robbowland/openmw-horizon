@@ -67,6 +67,11 @@ namespace SceneUtil
         /// Lamp shadows: this frame's tiles (MWRender::LampShadows).
         void setLampTiles(std::vector<MWShadowTechnique::LampTileSpec> tiles);
 
+        /// Static lamp shadows: each slot's lamp (MWRender::LampShadows), what casts them, and whether they run (indoors).
+        void setLampStatics(std::vector<MWShadowTechnique::LampStaticSpec> statics);
+        void setLampStaticCasterMask(unsigned int mask);
+        bool isLampStaticMode() const;
+
     protected:
         static ShadowManager* sInstance;
 

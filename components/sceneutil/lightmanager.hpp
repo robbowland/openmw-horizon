@@ -239,11 +239,13 @@ namespace SceneUtil
         /// The lights gathered by this frame's update traversal (valid until the next one starts).
         const std::vector<LightSourceTransform>& getLights() const { return mLights; }
 
-        /// Lamp shadows: the shadow tile of each light id that has one this frame (receivers dim only that light). While
-        /// active every light list carries the slots (-1 without a tile): a program keeps the last values it was given.
-        void setLampShadowSlots(std::map<int, int> slots, bool active)
+        /// Lamp shadows: the shadow tile of each light id that has one this frame (receivers dim only that light), and its
+        /// static lamp shadow slot. While active every light list carries both (-1 without): a program keeps the last
+        /// values it was given.
+        void setLampShadowSlots(std::map<int, int> slots, std::map<int, int> staticSlots, bool active)
         {
             mLampShadowSlots = std::move(slots);
+            mLampStaticSlots = std::move(staticSlots);
             mLampShadowsActive = active;
         }
 
@@ -306,6 +308,7 @@ namespace SceneUtil
         };
         std::unordered_map<const LightSource*, SeenLight> mSeenLights;
         std::map<int, int> mLampShadowSlots;
+        std::map<int, int> mLampStaticSlots;
         bool mLampShadowsActive = false;
 
         using LightSourceViewBoundCollection = std::vector<LightSourceViewBound>;

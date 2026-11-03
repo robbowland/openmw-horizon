@@ -20,6 +20,8 @@
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwworld/class.hpp"
 
+#include "vismask.hpp"
+
 namespace MWRender
 {
     namespace
@@ -57,6 +59,21 @@ namespace MWRender
             return 0.2126f * colour.r() + 0.7152f * colour.g() + 0.0722f * colour.b();
         }
 
+        // The object a light belongs to: its node below a cell's root (a lamp's model, an invisible light, an actor
+        // carrying a torch). Null for lights outside the cells.
+        osg::Node* owningObject(SceneUtil::LightSource* light)
+        {
+            osg::Node* node = light;
+            for (int depth = 0; depth < 64 && node && node->getNumParents() > 0; ++depth)
+            {
+                osg::Node* parent = node->getParent(0);
+                if (parent->getName() == "Cell Root")
+                    return node;
+                node = parent;
+            }
+            return nullptr;
+        }
+
         // Whether the light hangs below the actor's node: its torch or a Light spell, which shadow nothing of it.
         bool carriedBy(const SceneUtil::LightSource* light, const osg::Node* actorNode)
         {
@@ -86,6 +103,11 @@ namespace MWRender
         for (unsigned int i = 0; i < noSlots->getNumElements(); ++i)
             noSlots->setElement(i, -1.f);
         mLightRoot->getOrCreateStateSet()->addUniform(noSlots);
+        osg::ref_ptr<osg::Uniform> noStaticSlots
+            = new osg::Uniform(osg::Uniform::FLOAT, "PointLightStaticSlot", mLightRoot->getMaxLights());
+        for (unsigned int i = 0; i < noStaticSlots->getNumElements(); ++i)
+            noStaticSlots->setElement(i, -1.f);
+        mLightRoot->getOrCreateStateSet()->addUniform(noStaticSlots);
     }
 
     LampShadows::~LampShadows()
@@ -103,9 +125,11 @@ namespace MWRender
             if (hadTiles || mWasEnabled)
             {
                 mShadowManager->setLampTiles({});
-                mLightRoot->setLampShadowSlots({}, false);
+                mShadowManager->setLampStatics({});
+                mLightRoot->setLampShadowSlots({}, {}, false);
             }
             mWasEnabled = false;
+            mStaticSlots.clear();
             return;
         }
 
@@ -114,7 +138,9 @@ namespace MWRender
         if (player.isEmpty() || !player.isInCell())
         {
             mShadowManager->setLampTiles({});
-            mLightRoot->setLampShadowSlots({}, true);
+            mShadowManager->setLampStatics({});
+            mStaticSlots.clear();
+            mLightRoot->setLampShadowSlots({}, {}, true);
             return;
         }
 
@@ -229,7 +255,9 @@ namespace MWRender
             specs.push_back(spec);
         }
         mShadowManager->setLampTiles(std::move(specs));
-        mLightRoot->setLampShadowSlots(std::move(slots), true);
+        std::map<int, int> staticSlots;
+        updateStatics(playerPosition, staticSlots);
+        mLightRoot->setLampShadowSlots(std::move(slots), std::move(staticSlots), true);
 
         static const bool log = std::getenv("OPENMW_LAMP_SHADOW_LOG") != nullptr;
         const auto now = std::chrono::steady_clock::now();
@@ -247,6 +275,102 @@ namespace MWRender
                              << " radius=" << tile.mLightRadius << " score=" << tile.mScore << " actors" << actorsText.str();
         }
         Log(Debug::Info) << "LAMP_TILES " << mTiles.size() << " of " << byLight.size() << " lamps, " << actors.size()
-                         << " actors in range";
+                         << " actors in range; static slots "
+                         << std::count_if(mStaticSlots.begin(), mStaticSlots.end(), [](int id) { return id >= 0; });
+    }
+
+    void LampShadows::updateStatics(const osg::Vec3f& playerPosition, std::map<int, int>& staticSlots)
+    {
+        using Spec = SceneUtil::MWShadowTechnique::LampStaticSpec;
+        constexpr unsigned int maxSlots = SceneUtil::MWShadowTechnique::sMaxLampStatics;
+        if (!mShadowManager->isLampStaticMode())
+        {
+            if (!mStaticSlots.empty())
+            {
+                mStaticSlots.clear();
+                mMotion.clear();
+                mShadowManager->setLampStatics({});
+            }
+            return;
+        }
+
+        // Fixed lamps (not carried by an actor, not moving), nearest the player first by the edge of their light.
+        ++mFrame;
+        std::map<int, LightMotion> motion;
+        struct Candidate
+        {
+            const SceneUtil::LightManager::LightSourceTransform* mTransform;
+            osg::Node* mObject;
+            float mReach;
+            float mDistance;
+        };
+        std::vector<Candidate> candidates;
+        const float radiusMultiplier = mLightRoot->getPointLightRadiusMultiplier();
+        for (const auto& transform : mLightRoot->getLights())
+        {
+            SceneUtil::LightSource* source = transform.mLightSource;
+            if (source->getLight(0)->getDiffuse().x() < 0.f) // a negative light darkens; nothing to shadow
+                continue;
+            osg::Node* object = owningObject(source);
+            if (!object || (object->getNodeMask() & (Mask_Actor | Mask_Player)))
+                continue;
+            const osg::Vec3f position = transform.mWorldMatrix.getTrans();
+            LightMotion& moved = motion[source->getId()];
+            moved.mPosition = position;
+            if (const auto last = mMotion.find(source->getId()); last != mMotion.end())
+            {
+                moved.mStillFrom = last->second.mStillFrom;
+                // a lantern swinging on its chain moves a little and keeps its maps (MWShadowTechnique redraws them
+                // only past 24 units); carried about, it goes for two seconds or so
+                if ((position - last->second.mPosition).length2() > 4.f * 4.f)
+                    moved.mStillFrom = mFrame + 120;
+            }
+            if (mFrame < moved.mStillFrom)
+                continue;
+            // Rafael's lighting reaches twice the light's radius
+            const float reach = 2.f * source->getRadius() * radiusMultiplier;
+            float distance = (transform.mWorldMatrix.getTrans() - playerPosition).length() - reach;
+            // a lamp with a slot keeps it until clearly further than the others (new maps cost six draws)
+            if (std::find(mStaticSlots.begin(), mStaticSlots.end(), source->getId()) != mStaticSlots.end())
+                distance -= 512.f;
+            candidates.push_back({ &transform, object, reach, distance });
+        }
+        mMotion = std::move(motion);
+        std::sort(candidates.begin(), candidates.end(),
+            [](const Candidate& a, const Candidate& b) { return a.mDistance < b.mDistance; });
+        if (candidates.size() > maxSlots)
+            candidates.resize(maxSlots);
+
+        // A chosen lamp keeps its slot; the others take the free ones.
+        mStaticSlots.resize(maxSlots, -1);
+        std::map<int, const Candidate*> chosen;
+        for (const Candidate& candidate : candidates)
+            chosen[candidate.mTransform->mLightSource->getId()] = &candidate;
+        for (int& id : mStaticSlots)
+            if (id >= 0 && !chosen.contains(id))
+                id = -1;
+        for (const auto& [id, candidate] : chosen)
+        {
+            if (std::find(mStaticSlots.begin(), mStaticSlots.end(), id) != mStaticSlots.end())
+                continue;
+            *std::find(mStaticSlots.begin(), mStaticSlots.end(), -1) = id;
+        }
+
+        std::vector<Spec> statics(maxSlots);
+        for (unsigned int slot = 0; slot < maxSlots; ++slot)
+        {
+            const int id = mStaticSlots[slot];
+            if (id < 0)
+                continue;
+            const Candidate& candidate = *chosen.at(id);
+            Spec& spec = statics[slot];
+            spec.mLightId = id;
+            spec.mPosition = candidate.mTransform->mWorldMatrix.getTrans();
+            spec.mReach = candidate.mReach;
+            spec.mExclude = candidate.mObject;
+            spec.mRank = static_cast<int>(&candidate - candidates.data());
+            staticSlots[id] = static_cast<int>(slot);
+        }
+        mShadowManager->setLampStatics(std::move(statics));
     }
 }

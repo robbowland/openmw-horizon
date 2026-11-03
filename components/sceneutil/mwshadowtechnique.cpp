@@ -2228,6 +2228,179 @@ void MWShadowTechnique::cullLampTiles(osgUtil::CullVisitor& cv)
         cv.popStateSet();
         cv.setTraversalMask(traversalMask);
     }
+
+    if (_lampStaticMode && _lampReplacesCascades)
+        cullLampStatics(cv);
+}
+
+namespace
+{
+    // The faces of a lamp's cube, looking along +x, -x, +y, -y, +z and -z, and each face's up; lampshadows.glsl picks a
+    // point's face and texel the same way.
+    const osg::Vec3d sLampStaticForward[6]
+        = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+    const osg::Vec3d sLampStaticUp[6] = { { 0, 0, 1 }, { 0, 0, 1 }, { 0, 0, 1 }, { 0, 0, 1 }, { 0, 1, 0 }, { 0, 1, 0 } };
+    // A lamp that moves further than this from where its maps were drawn gets new ones; a swinging lantern keeps its own.
+    constexpr float sLampStaticMove = 24.f;
+    // Faces drawn in one frame for lamps that need all of theirs (one lamp), and faces refreshed each frame.
+    constexpr unsigned int sLampStaticFillFaces = 6;
+    constexpr unsigned int sLampStaticRefreshFaces = 1;
+}
+
+void MWShadowTechnique::setLampStaticMode(bool enabled)
+{
+    if (_lampStaticMode == enabled)
+        return;
+    _lampStaticMode = enabled;
+    _lampStaticStates.clear();
+    if (!enabled)
+    {
+        // about 80 MB; drawn again on the next interior
+        _lampStaticAtlas = nullptr;
+        _lampStaticColour = nullptr;
+        _lampStaticCameras.clear();
+    }
+}
+
+int MWShadowTechnique::getLampStaticAtlasUnit() const
+{
+    // the unit after the lamp atlas, reserved with it by ShadowManager when static lamp shadows are on
+    return getLampAtlasUnit() + 1;
+}
+
+void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
+{
+    const unsigned int rows = (sMaxLampStatics * 6 + sLampStaticColumns - 1) / sLampStaticColumns;
+    if (!_lampStaticAtlas)
+    {
+        _lampStaticAtlas = new osg::Texture2D;
+        _lampStaticAtlas->setTextureSize(sLampStaticColumns * sLampStaticFaceSize, rows * sLampStaticFaceSize);
+        _lampStaticAtlas->setInternalFormat(GL_DEPTH_COMPONENT);
+        _lampStaticAtlas->setShadowComparison(true);
+        _lampStaticAtlas->setShadowTextureMode(osg::Texture2D::LUMINANCE);
+        _lampStaticAtlas->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture2D::LINEAR);
+        _lampStaticAtlas->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::LINEAR);
+        _lampStaticAtlas->setWrap(osg::Texture2D::WRAP_S, osg::Texture2D::CLAMP_TO_EDGE);
+        _lampStaticAtlas->setWrap(osg::Texture2D::WRAP_T, osg::Texture2D::CLAMP_TO_EDGE);
+        // as _lampColour: one colour target for every face camera instead of implicit atlas-sized ones
+        _lampStaticColour = new osg::Texture2D;
+        _lampStaticColour->setTextureSize(sLampStaticColumns * sLampStaticFaceSize, rows * sLampStaticFaceSize);
+        _lampStaticColour->setInternalFormat(GL_R8);
+        _lampStaticColour->setSourceFormat(GL_RED);
+        _lampStaticColour->setSourceType(GL_UNSIGNED_BYTE);
+        _lampStaticColour->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture2D::NEAREST);
+        _lampStaticColour->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::NEAREST);
+    }
+
+    // A slot whose lamp changed, or moved away from where its maps were drawn, needs all six faces again.
+    _lampStaticStates.resize(sMaxLampStatics);
+    for (unsigned int slot = 0; slot < sMaxLampStatics; ++slot)
+    {
+        LampStaticState& state = _lampStaticStates[slot];
+        const LampStaticSpec* spec = slot < _lampStaticSpecs.size() ? &_lampStaticSpecs[slot] : nullptr;
+        if (!spec || spec->mLightId < 0)
+        {
+            state = LampStaticState();
+            continue;
+        }
+        if (state.mLightId != spec->mLightId || state.mReach != spec->mReach
+            || (state.mPosition - spec->mPosition).length2() > sLampStaticMove * sLampStaticMove)
+        {
+            state.mLightId = spec->mLightId;
+            state.mPosition = spec->mPosition;
+            state.mReach = spec->mReach;
+            state.mExclude = spec->mExclude;
+            state.mDrawnFaces = 0;
+        }
+    }
+
+    // Whole lamps (all six faces in the same frame, so a lamp is never half old and half new), the nearest first;
+    // and one face of the drawn lamps in turn, for doors, items and anything else that moved.
+    std::vector<unsigned int> incomplete;
+    for (unsigned int slot = 0; slot < sMaxLampStatics; ++slot)
+        if (_lampStaticStates[slot].mLightId >= 0 && _lampStaticStates[slot].mDrawnFaces != 0x3f)
+            incomplete.push_back(slot);
+    std::sort(incomplete.begin(), incomplete.end(), [&](unsigned int a, unsigned int b) {
+        return _lampStaticSpecs[a].mRank < _lampStaticSpecs[b].mRank;
+    });
+    std::vector<std::pair<unsigned int, unsigned int>> faces;
+    for (unsigned int slot : incomplete)
+    {
+        if (faces.size() + 6 > sLampStaticFillFaces)
+            break;
+        for (unsigned int face = 0; face < 6; ++face)
+            faces.emplace_back(slot, face);
+    }
+    const std::size_t filled = faces.size();
+    for (unsigned int i = 0; i < sMaxLampStatics * 6 && faces.size() < filled + sLampStaticRefreshFaces; ++i)
+    {
+        const unsigned int index = (_lampStaticRefresh + i) % (sMaxLampStatics * 6);
+        if (_lampStaticStates[index / 6].mDrawnFaces == 0x3f)
+        {
+            faces.emplace_back(index / 6, index % 6);
+            _lampStaticRefresh = index + 1;
+        }
+    }
+
+    for (const auto& [slot, face] : faces)
+        cullLampStaticFace(cv, slot, face);
+}
+
+void MWShadowTechnique::cullLampStaticFace(osgUtil::CullVisitor& cv, unsigned int slot, unsigned int face)
+{
+    LampStaticState& state = _lampStaticStates[slot];
+    const unsigned int index = slot * 6 + face;
+    _lampStaticCameras.resize(sMaxLampStatics * 6);
+    osg::ref_ptr<osg::Camera>& camera = _lampStaticCameras[index];
+    if (!camera)
+    {
+        camera = new osg::Camera;
+        camera->setName("LampStaticShadowCamera");
+        camera->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
+#ifndef __APPLE__ // as the cascades' cameras, https://gitlab.com/OpenMW/openmw/-/issues/6057
+        camera->setImplicitBufferAttachmentMask(0, 0);
+#endif
+        camera->setInheritanceMask(camera->getInheritanceMask() & ~osg::CullSettings::COMPUTE_NEAR_FAR_MODE);
+        camera->setComputeNearFarMode(osg::Camera::DO_NOT_COMPUTE_NEAR_FAR);
+        // the clear is limited to the viewport: this face's cell
+        camera->setClearMask(GL_DEPTH_BUFFER_BIT);
+        camera->setRenderOrder(osg::Camera::PRE_RENDER);
+        camera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
+        camera->setViewport((index % sLampStaticColumns) * sLampStaticFaceSize,
+            (index / sLampStaticColumns) * sLampStaticFaceSize, sLampStaticFaceSize, sLampStaticFaceSize);
+        camera->attach(osg::Camera::DEPTH_BUFFER, _lampStaticAtlas.get());
+        camera->attach(osg::Camera::COLOR_BUFFER0, _lampStaticColour.get());
+        // geometry nearer than the near plane is clipped, not clamped to it (the casting state clamps): a fixture
+        // round the light would otherwise hide the whole room from it
+        camera->getOrCreateStateSet()->setMode(GL_DEPTH_CLAMP, osg::StateAttribute::OFF);
+        osg::Polytope noPolytope;
+        camera->setCullCallback(new VDSMCameraCullCallback(this, noPolytope));
+    }
+    const osg::Vec3d eye = state.mPosition;
+    camera->setViewMatrix(osg::Matrixd::lookAt(eye, eye + sLampStaticForward[face], sLampStaticUp[face]));
+    // a little over 90 degrees: the border texels on each side
+    const double tanHalf
+        = double(sLampStaticFaceSize) / double(sLampStaticFaceSize - 2 * sLampStaticBorder);
+    camera->setProjectionMatrix(osg::Matrixd::perspective(osg::RadiansToDegrees(2.0 * std::atan(tanHalf)), 1.0,
+        sLampStaticNear, std::max(sLampStaticNear + 1.f, state.mReach)));
+
+    // The lamp's own object (its housing, bars round the flame) is left out: it would shadow the whole room.
+    osg::ref_ptr<osg::Node> exclude;
+    state.mExclude.lock(exclude);
+    const osg::Node::NodeMask excludedMask = exclude ? exclude->getNodeMask() : 0;
+    if (exclude)
+        exclude->setNodeMask(0);
+
+    const unsigned int traversalMask = cv.getTraversalMask();
+    cv.setTraversalMask(traversalMask & _lampStaticCasterMask);
+    cv.pushStateSet(_shadowCastingStateSet.get());
+    camera->accept(cv);
+    cv.popStateSet();
+    cv.setTraversalMask(traversalMask);
+
+    if (exclude)
+        exclude->setNodeMask(excludedMask);
+    state.mDrawnFaces |= 1u << face;
 }
 
 int MWShadowTechnique::getLampAtlasUnit() const
@@ -2259,6 +2432,20 @@ void MWShadowTechnique::assignLampUniforms(osgUtil::CullVisitor& cv, Uniforms& u
         matrices->setElement(i, osg::Matrixf(used ? inverseView * _lampTileMatrices[i] : osg::Matrixd()));
         floors->setElement(i, used ? _lampTileFloors[i] : 0.f);
     }
+
+    if (_lampStaticMode && _lampReplacesCascades)
+    {
+        findOrAdd("lampStaticAtlas", osg::Uniform::INT, 1)->set(getLampStaticAtlasUnit());
+        // each slot's lamp where its maps were drawn and their far plane; 0 while the slot has no complete maps
+        osg::ref_ptr<osg::Uniform> lights = findOrAdd("lampStaticLight", osg::Uniform::FLOAT_VEC4, sMaxLampStatics);
+        for (unsigned int slot = 0; slot < sMaxLampStatics; ++slot)
+        {
+            const bool drawn = slot < _lampStaticStates.size() && _lampStaticStates[slot].mDrawnFaces == 0x3f;
+            const LampStaticState* state = drawn ? &_lampStaticStates[slot] : nullptr;
+            lights->setElement(slot,
+                state ? osg::Vec4f(state->mPosition, std::max(sLampStaticNear + 1.f, state->mReach)) : osg::Vec4f());
+        }
+    }
 }
 
 void MWShadowTechnique::prepareLampReceivers(osgUtil::CullVisitor& cv, ViewDependentData& vdd)
@@ -2274,6 +2461,8 @@ void MWShadowTechnique::prepareLampReceivers(osgUtil::CullVisitor& cv, ViewDepen
         stateset->addUniform(uniform);
     if (_lampAtlas)
         stateset->setTextureAttribute(getLampAtlasUnit(), _lampAtlas.get(), osg::StateAttribute::ON);
+    if (_lampStaticMode && _lampStaticAtlas)
+        stateset->setTextureAttribute(getLampStaticAtlasUnit(), _lampStaticAtlas.get(), osg::StateAttribute::ON);
 }
 
 void MWShadowTechnique::cullShadowOcclusion(osgUtil::CullVisitor& cv, ShadowData& sd)

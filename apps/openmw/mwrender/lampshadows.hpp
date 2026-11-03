@@ -66,6 +66,21 @@ namespace MWRender
         std::vector<Tile> mTiles;
         // each actor's lamp last frame (by light id), so a rival must be clearly stronger to take over
         std::map<const MWWorld::LiveCellRefBase*, int> mChoices;
+        // static lamp shadows: the light id of each slot (-1: free); a lamp keeps its slot, and its maps, while chosen
+        std::vector<int> mStaticSlots;
+        // lights seen moving (a lantern a script carries about): left out for a while, their maps would be redrawn on
+        // and on; by light id, where it was last frame and the frame it may come back
+        struct LightMotion
+        {
+            osg::Vec3f mPosition;
+            unsigned int mStillFrom = 0;
+        };
+        std::map<int, LightMotion> mMotion;
+        unsigned int mFrame = 0;
+
+        /// Static lamp shadows: the lamps nearest the player get slots (fixed lamps, not carried ones). Fills the light
+        /// id -> slot map the light lists carry.
+        void updateStatics(const osg::Vec3f& playerPosition, std::map<int, int>& staticSlots);
         std::chrono::steady_clock::time_point mNextLog;
     };
 }

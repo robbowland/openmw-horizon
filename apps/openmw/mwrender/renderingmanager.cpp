@@ -268,6 +268,8 @@ namespace MWRender
             getIndoorShadowCastingMask(), Mask_Terrain | Mask_Object | Mask_Static, Settings::shadows(),
             mResourceSystem->getSceneManager()->getShaderManager());
         mShadowManager->setIndoorOcclusionMask(Mask_Scene | Mask_Object | Mask_Static);
+        // static lamp shadows: the world but the actors (their tiles shadow them)
+        mShadowManager->setLampStaticCasterMask(Mask_Scene | Mask_Object | Mask_Static);
         mLampShadows = std::make_unique<LampShadows>(mRootNode, sceneRoot, mShadowManager.get());
 
         Shader::ShaderManager::DefineMap globalDefines = Shader::getDefaultDefines();
@@ -651,6 +653,11 @@ namespace MWRender
         setAmbientColour(ambient);
 
         osg::Vec4f diffuse = SceneUtil::colourFromRGB(cell.getMood().mDirectionalColor);
+        if (isInterior)
+        {
+            const float strength = Settings::shaders().mInteriorSunStrength;
+            diffuse = osg::Vec4f(diffuse.r() * strength, diffuse.g() * strength, diffuse.b() * strength, diffuse.a());
+        }
 
         setSunColour(diffuse, diffuse, 0.f);
         // This is total nonsense but it's what Morrowind uses

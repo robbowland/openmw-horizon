@@ -1,5 +1,6 @@
 #include "shadow.hpp"
 
+#include <algorithm>
 #include <limits>
 
 #include <osgShadow/ShadowSettings>
@@ -42,11 +43,13 @@ namespace SceneUtil
 
         mShadowSettings->setNumShadowMapsPerLight(numberOfShadowMapsPerLight);
         // Indoor shadow occlusion samples one more map per shadow map, on the units after the shadow maps; lamp shadows
-        // use the first of them for their atlas.
+        // use the first of them for their atlas, static lamp shadows the next for theirs.
         const bool occlusion = settings.mIndoorShadowOcclusion;
-        const bool extraUnits = occlusion || settings.mIndoorLampShadows || settings.mOutdoorLampShadows;
+        const bool lamps = settings.mIndoorLampShadows || settings.mOutdoorLampShadows;
+        const int lampUnits = lamps ? (settings.mIndoorLampShadows && settings.mIndoorLampStaticShadows ? 2 : 1) : 0;
+        const int extraUnits = std::max(occlusion ? numberOfShadowMapsPerLight : 0, lampUnits);
         mShadowSettings->setBaseShadowTextureUnit(shaderManager.reserveGlobalTextureUnits(
-            Shader::ShaderManager::Slot::ShadowMaps, numberOfShadowMapsPerLight * (extraUnits ? 2 : 1)));
+            Shader::ShaderManager::Slot::ShadowMaps, numberOfShadowMapsPerLight + extraUnits));
         mShadowTechnique->setOcclusionEnabled(occlusion);
 
         const float maximumShadowMapDistance = settings.mMaximumShadowMapDistance;
@@ -130,6 +133,21 @@ namespace SceneUtil
         mShadowTechnique->setLampTiles(std::move(tiles));
     }
 
+    void ShadowManager::setLampStatics(std::vector<MWShadowTechnique::LampStaticSpec> statics)
+    {
+        mShadowTechnique->setLampStatics(std::move(statics));
+    }
+
+    void ShadowManager::setLampStaticCasterMask(unsigned int mask)
+    {
+        mShadowTechnique->setLampStaticCasterMask(mask);
+    }
+
+    bool ShadowManager::isLampStaticMode() const
+    {
+        return mShadowTechnique->isLampStaticMode();
+    }
+
     bool ShadowManager::isIndoorMode() const
     {
         return mIndoorMode;
@@ -186,6 +204,14 @@ namespace SceneUtil
         stateset.addUniform(noLampShadows, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         stateset.addUniform(
             new osg::Uniform("lampShadowAtlas", static_cast<int>(mShadowSettings->getBaseShadowTextureUnit())),
+            osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        osg::ref_ptr<osg::Uniform> noStaticLamps
+            = new osg::Uniform(osg::Uniform::FLOAT, "PointLightStaticSlot", Settings::shaders().mMaxLights);
+        for (unsigned int i = 0; i < noStaticLamps->getNumElements(); ++i)
+            noStaticLamps->setElement(i, -1.f);
+        stateset.addUniform(noStaticLamps, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        stateset.addUniform(
+            new osg::Uniform("lampStaticAtlas", static_cast<int>(mShadowSettings->getBaseShadowTextureUnit())),
             osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         stateset.addUniform(new osg::Uniform("maximumShadowMapDistance", 0.00001f));
         stateset.addUniform(new osg::Uniform("shadowFadeStart", 0.0f));
@@ -266,6 +292,7 @@ namespace SceneUtil
         definesWithShadows["lampShadows"] = lampShadows ? "1" : (!mIndoorMode && mOutdoorLamps ? "2" : "0");
         definesWithShadows["shadowOcclusion"]
             = settings.mIndoorShadowOcclusion && settings.mEnableIndoorShadows && mIndoorMode && !lampShadows ? "1" : "0";
+        definesWithShadows["lampStaticShadows"] = lampShadows && settings.mIndoorLampStaticShadows ? "1" : "0";
 
         return definesWithShadows;
     }
@@ -293,6 +320,7 @@ namespace SceneUtil
 
         definesWithoutShadows["shadowOcclusion"] = "0";
         definesWithoutShadows["lampShadows"] = "0";
+        definesWithoutShadows["lampStaticShadows"] = "0";
 
         return definesWithoutShadows;
     }
@@ -305,6 +333,7 @@ namespace SceneUtil
         mIndoorMode = true;
         const bool lampShadows = settings.mEnableIndoorShadows && settings.mIndoorLampShadows;
         mShadowTechnique->setLampMode(lampShadows, true);
+        mShadowTechnique->setLampStaticMode(lampShadows && settings.mIndoorLampStaticShadows);
         mShadowTechnique->setOcclusionActive(settings.mEnableIndoorShadows && !lampShadows);
         if (settings.mEnableIndoorShadows)
             mShadowSettings->setCastsShadowTraversalMask(mIndoorShadowCastingMask);
@@ -318,6 +347,7 @@ namespace SceneUtil
             mShadowTechnique->invalidateShadowMaps();
         mIndoorMode = false;
         mShadowTechnique->setLampMode(mOutdoorLamps, false);
+        mShadowTechnique->setLampStaticMode(false);
         mShadowTechnique->setOcclusionActive(false);
         if (mEnableShadows)
             mShadowTechnique->enableShadows();

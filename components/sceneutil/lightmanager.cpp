@@ -608,20 +608,23 @@ namespace SceneUtil
 
         if (mLampShadowsActive)
         {
-            osg::ref_ptr<osg::Uniform> slots
-                = new osg::Uniform(osg::Uniform::FLOAT, "PointLightShadowSlot", getMaxLights());
-            for (int i = 0; i < getMaxLights(); ++i)
-            {
-                float slot = -1.f;
-                if (i < static_cast<int>(lightList.size()))
+            const auto addSlots = [&](const char* name, const std::map<int, int>& slotsById) {
+                osg::ref_ptr<osg::Uniform> slots = new osg::Uniform(osg::Uniform::FLOAT, name, getMaxLights());
+                for (int i = 0; i < getMaxLights(); ++i)
                 {
-                    const auto found = mLampShadowSlots.find(lightList[i]->mLightSource->getId());
-                    if (found != mLampShadowSlots.end())
-                        slot = static_cast<float>(found->second);
+                    float slot = -1.f;
+                    if (i < static_cast<int>(lightList.size()))
+                    {
+                        const auto found = slotsById.find(lightList[i]->mLightSource->getId());
+                        if (found != slotsById.end())
+                            slot = static_cast<float>(found->second);
+                    }
+                    slots->setElement(static_cast<unsigned int>(i), slot);
                 }
-                slots->setElement(static_cast<unsigned int>(i), slot);
-            }
-            stateset->addUniform(slots);
+                stateset->addUniform(slots);
+            };
+            addSlots("PointLightShadowSlot", mLampShadowSlots);
+            addSlots("PointLightStaticSlot", mLampStaticSlots);
         }
 
         found->second = stateset;

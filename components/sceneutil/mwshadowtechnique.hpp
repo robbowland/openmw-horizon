@@ -28,6 +28,7 @@
 
 #include <osg/Camera>
 #include <osg/MatrixTransform>
+#include <osg/observer_ptr>
 #include <osg/PolygonOffset>
 
 #include <osgShadow/ShadowTechnique>
@@ -348,6 +349,33 @@ namespace SceneUtil {
         void setLampTiles(std::vector<LampTileSpec> tiles) { _lampTileSpecs = std::move(tiles); }
         void setLampCasterMask(unsigned int mask) { _lampCasterMask = mask; }
 
+        /// Static lamp shadows (indoor lamp mode): the world (walls, floors, objects, not actors) shadows the lamps near
+        /// the player. Each lamp of a slot has six depth maps (a cube, one per axis direction) in one atlas, drawn when the
+        /// slot gets the lamp or the lamp moves, then refreshed a face at a time; receivers compare their distance along
+        /// the face's axis with them (lib/light/lampshadows.glsl), for every light of their light list with a slot.
+        struct LampStaticSpec
+        {
+            int mLightId = -1; // -1: the slot is free
+            osg::Vec3f mPosition;
+            float mReach = 0.f; // the far plane (twice the light's radius, as Rafael's lighting)
+            osg::observer_ptr<osg::Node> mExclude; // the lamp's own object (its housing would shadow everything)
+            int mRank = 0; // the lamp's place by distance from the player: nearer lamps get their maps first
+        };
+        static constexpr unsigned int sMaxLampStatics = 42; // six faces each, in a 16 x 16 atlas of faces
+        static constexpr unsigned int sLampStaticColumns = 16;
+        static constexpr unsigned int sLampStaticFaceSize = 256;
+        // texels of each face drawn beyond its 90 degrees, so that the filter's taps at an edge stay inside its cell
+        static constexpr unsigned int sLampStaticBorder = 2;
+        // nothing nearer the lamp casts (no depth clamp): the slab or fixture an invisible light sits in, the wall
+        // behind a sconce
+        static constexpr float sLampStaticNear = 16.f;
+        void setLampStaticMode(bool enabled);
+        bool isLampStaticMode() const { return _lampStaticMode; }
+        /// One spec per slot (at most sMaxLampStatics), by slot.
+        void setLampStatics(std::vector<LampStaticSpec> statics) { _lampStaticSpecs = std::move(statics); }
+        void setLampStaticCasterMask(unsigned int mask) { _lampStaticCasterMask = mask; }
+        int getLampStaticAtlasUnit() const;
+
         osg::ref_ptr<osg::StateSet> getOrCreateShadowsBinStateSet();
 
     protected:
@@ -449,6 +477,27 @@ namespace SceneUtil {
         unsigned int                            _lampFrame = ~0u;
         osg::ref_ptr<osg::Texture2D>            _lampAtlas;
         std::vector<osg::ref_ptr<osg::Camera>>  _lampCameras;
+
+        void cullLampStatics(osgUtil::CullVisitor& cv);
+        void cullLampStaticFace(osgUtil::CullVisitor& cv, unsigned int slot, unsigned int face);
+        struct LampStaticState
+        {
+            int mLightId = -1;
+            osg::Vec3f mPosition;
+            float mReach = 0.f;
+            osg::observer_ptr<osg::Node> mExclude;
+            unsigned int mDrawnFaces = 0; // a bit per face drawn since the slot got its lamp
+        };
+        bool                                    _lampStaticMode = false;
+        unsigned int                            _lampStaticCasterMask = ~0u;
+        std::vector<LampStaticSpec>             _lampStaticSpecs;
+        std::vector<LampStaticState>            _lampStaticStates;
+        unsigned int                            _lampStaticRefresh = 0; // the next face to refresh (slot x 6 + face)
+        osg::ref_ptr<osg::Texture2D>            _lampStaticAtlas;
+        osg::ref_ptr<osg::Texture2D>            _lampStaticColour;
+        // one camera per cell of the atlas (slot x 6 + face), its viewport fixed: the draw thread may still be using a
+        // camera's viewport from the frame before
+        std::vector<osg::ref_ptr<osg::Camera>>  _lampStaticCameras;
     };
 
 }
