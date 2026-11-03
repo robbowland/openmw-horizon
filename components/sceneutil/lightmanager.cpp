@@ -608,9 +608,9 @@ namespace SceneUtil
 
         if (mLampShadowsActive)
         {
-            // Both slots of each light in one value, (static slot + 1) x 8 + (tile + 1), 0 for neither, and only as many
-            // as the list has lights (the shader reads no further): every light list carries it, and outdoors there are
-            // thousands of them, so two arrays of getMaxLights() values cost measurable draw time.
+            // Each light's slots in one value, (static slot + 1) x 64 + (second tile + 1) x 8 + (tile + 1), 0 for none,
+            // and only as many as the list has lights (the shader reads no further): every light list carries it, and
+            // outdoors there are thousands of them, so arrays of getMaxLights() values cost measurable draw time.
             const auto slotOf = [](const std::map<int, int>& slots, int id) {
                 const auto found = slots.find(id);
                 return found == slots.end() ? -1 : found->second;
@@ -621,8 +621,10 @@ namespace SceneUtil
             {
                 const int id = lightList[i]->mLightSource->getId();
                 const int tile = slotOf(mLampShadowSlots, id);
+                const int secondTile = slotOf(mLampSecondSlots, id);
                 const int staticSlot = slotOf(mLampStaticSlots, id);
-                slots->setElement(static_cast<unsigned int>(i), static_cast<float>((staticSlot + 1) * 8 + tile + 1));
+                slots->setElement(static_cast<unsigned int>(i),
+                    static_cast<float>((staticSlot + 1) * 64 + (secondTile + 1) * 8 + tile + 1));
             }
             stateset->addUniform(slots);
         }

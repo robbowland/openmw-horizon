@@ -22,19 +22,15 @@
 #define LAMP_SHADOW_LIGHT_OFFSET 8.0
 
 uniform sampler2DShadow lampShadowAtlas;
-// each light's tile and static slot: (static slot + 1) x 8 + (tile + 1), 0 for neither (SceneUtil::LightManager)
+// each light's tiles and static slot: (static slot + 1) x 64 + (second tile + 1) x 8 + (tile + 1), 0 for none
+// (SceneUtil::LightManager); the second tile shows the actors on the lamp's far side
 uniform float PointLightLampSlots[@maxLights];
 uniform mat4 lampShadowMatrix[LAMP_SHADOW_TILES];
 uniform float lampShadowFloor[LAMP_SHADOW_TILES];
 
-// 1 lit, 0 in the shadow of the light's tile.
-float lampTileVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lightDir, mat4 viewToWorld)
+// 1 lit, 0 in the shadow of this tile.
+float lampTileVisibilityAt(int tile, vec3 viewPos, vec3 viewNormal, vec3 lightDir, mat4 viewToWorld)
 {
-    float slots = PointLightLampSlots[lightIndex];
-    float slot = slots - 8.0 * floor(slots / 8.0 + 0.01) - 1.0;
-    if (slot < -0.5)
-        return 1.0;
-    int tile = int(slot + 0.5);
     // nothing below the actors' feet (the room under a balcony)
     if ((viewToWorld * vec4(viewPos, 1.0)).z < lampShadowFloor[tile])
         return 1.0;
@@ -62,6 +58,21 @@ float lampTileVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lig
         + shadow2D(lampShadowAtlas, vec3(p.xy + texel * vec2(0.5, 0.5), p.z)).r;
     return shadow * 0.25;
 #endif
+}
+
+// 1 lit, 0 in the shadow of the light's tiles.
+float lampTileVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lightDir, mat4 viewToWorld)
+{
+    float slots = PointLightLampSlots[lightIndex];
+    float tile = slots - 8.0 * floor(slots / 8.0 + 0.01) - 1.0;
+    float tiles = floor(slots / 8.0 + 0.01);
+    float secondTile = tiles - 8.0 * floor(tiles / 8.0 + 0.01) - 1.0;
+    float visibility = 1.0;
+    if (tile > -0.5)
+        visibility = lampTileVisibilityAt(int(tile + 0.5), viewPos, viewNormal, lightDir, viewToWorld);
+    if (secondTile > -0.5)
+        visibility *= lampTileVisibilityAt(int(secondTile + 0.5), viewPos, viewNormal, lightDir, viewToWorld);
+    return visibility;
 }
 
 #if @lampStaticShadows
@@ -109,7 +120,7 @@ float lampStaticMajorFace(vec3 v)
 // 1 lit, 0 where the world hides the point from the light.
 float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 viewToWorld)
 {
-    float slotValue = floor(PointLightLampSlots[lightIndex] / 8.0 + 0.01) - 1.0;
+    float slotValue = floor(PointLightLampSlots[lightIndex] / 64.0 + 0.001) - 1.0;
     if (slotValue < -0.5)
         return 1.0;
     int slot = int(slotValue + 0.5);

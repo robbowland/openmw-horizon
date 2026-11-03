@@ -239,12 +239,14 @@ namespace SceneUtil
         /// The lights gathered by this frame's update traversal (valid until the next one starts).
         const std::vector<LightSourceTransform>& getLights() const { return mLights; }
 
-        /// Lamp shadows: the shadow tile of each light id that has one this frame (receivers dim only that light), and its
-        /// static lamp shadow slot. While active every light list carries both (PointLightLampSlots): a program keeps
-        /// the last values it was given.
-        void setLampShadowSlots(std::map<int, int> slots, std::map<int, int> staticSlots, bool active)
+        /// Lamp shadows: the shadow tile of each light id that has one this frame (receivers dim only that light), a
+        /// second tile for actors on its far side, and its static lamp shadow slot. While active every light list
+        /// carries them (PointLightLampSlots): a program keeps the last values it was given.
+        void setLampShadowSlots(
+            std::map<int, int> slots, std::map<int, int> secondSlots, std::map<int, int> staticSlots, bool active)
         {
             mLampShadowSlots = std::move(slots);
+            mLampSecondSlots = std::move(secondSlots);
             mLampStaticSlots = std::move(staticSlots);
             mLampShadowsActive = active;
         }
@@ -308,6 +310,7 @@ namespace SceneUtil
         };
         std::unordered_map<const LightSource*, SeenLight> mSeenLights;
         std::map<int, int> mLampShadowSlots;
+        std::map<int, int> mLampSecondSlots;
         std::map<int, int> mLampStaticSlots;
         bool mLampShadowsActive = false;
 

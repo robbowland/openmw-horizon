@@ -129,7 +129,7 @@ namespace MWRender
             {
                 mShadowManager->setLampTiles({});
                 mShadowManager->setLampStatics({});
-                mLightRoot->setLampShadowSlots({}, {}, false);
+                mLightRoot->setLampShadowSlots({}, {}, {}, false);
             }
             mWasEnabled = false;
             mStaticSlots.clear();
@@ -143,7 +143,7 @@ namespace MWRender
             mShadowManager->setLampTiles({});
             mShadowManager->setLampStatics({});
             mStaticSlots.clear();
-            mLightRoot->setLampShadowSlots({}, {}, true);
+            mLightRoot->setLampShadowSlots({}, {}, {}, true);
             return;
         }
 
@@ -257,21 +257,95 @@ namespace MWRender
         if (mTiles.size() > getMaxTiles())
             mTiles.resize(getMaxTiles());
 
-        // What the shadow technique draws: from each lamp, the actors' bounding sphere; nothing below their feet.
+        // What the shadow technique draws: from each lamp, the view onto its actors; nothing below their feet.
+        struct Caster
+        {
+            osg::Node* mNode;
+            osg::Vec3f mCenter;
+            float mRadius;
+            float mFeet;
+            float mWeight;
+        };
+        // The view from a lamp: towards its actors (its own count twice), as wide as they need up to 80 degrees; an
+        // actor whose centre is further round than 75 degrees (the lamp among them) is left for a second view.
+        const auto fit = [&](const Tile& tile, const std::vector<Caster>& casters, std::vector<Caster>& leftOut,
+                             SceneUtil::MWShadowTechnique::LampTileSpec& spec) {
+            const osg::Vec3f eye = tile.mLightPosition;
+            osg::Vec3f direction;
+            for (const Caster& caster : casters)
+            {
+                osg::Vec3f toCaster = caster.mCenter - eye;
+                if (toCaster.normalize() > 0.f)
+                    direction += toCaster * caster.mWeight;
+            }
+            if (direction.normalize() <= 0.f)
+                direction = osg::Vec3f(0.f, 0.f, -1.f);
+            const float maxHalfAngle = osg::DegreesToRadians(80.f);
+            float halfAngle = 0.f;
+            float nearest = std::numeric_limits<float>::max();
+            float furthest = 0.f;
+            float floor = std::numeric_limits<float>::max();
+            osg::BoundingSphere bound;
+            for (const Caster& caster : casters)
+            {
+                osg::Vec3f toCaster = caster.mCenter - eye;
+                const float distance = toCaster.normalize();
+                const float spread = distance > caster.mRadius * 1.05f
+                    ? std::asin(std::min(0.98f, caster.mRadius * 1.1f / distance))
+                    : osg::PI_2f;
+                // a caster whose centre is in view, partly if it is near the lamp
+                const float centreAngle = std::acos(std::clamp(toCaster * direction, -1.f, 1.f));
+                if (centreAngle > maxHalfAngle - osg::DegreesToRadians(5.f))
+                {
+                    leftOut.push_back(caster);
+                    continue;
+                }
+                halfAngle = std::max(halfAngle, std::min(maxHalfAngle, centreAngle + spread));
+                nearest = std::min(nearest, distance - caster.mRadius * 1.2f);
+                furthest = std::max(furthest, distance + caster.mRadius + 64.f);
+                floor = std::min(floor, caster.mFeet);
+                bound.expandBy(osg::BoundingSphere(caster.mCenter, caster.mRadius));
+                spec.mCasters.emplace_back(caster.mNode);
+            }
+            if (spec.mCasters.empty())
+                return false;
+            spec.mHalfAngle = std::max(halfAngle, osg::DegreesToRadians(5.f));
+            spec.mNear = nearest;
+            spec.mFar = furthest;
+            spec.mEye = eye;
+            spec.mCenter = eye + direction * 100.f;
+            spec.mRadius = bound.radius();
+            // Rafael's lighting reaches twice the light's radius
+            spec.mReach = 2.f * tile.mLightRadius;
+            spec.mFloor = floor - sFloorMargin;
+            return true;
+        };
         std::vector<SceneUtil::MWShadowTechnique::LampTileSpec> specs;
         std::map<int, int> slots;
+        std::map<int, int> secondSlots;
+        // actors on the far side of their lamps, for a second view of it while tiles remain: after the chosen lamps'
+        // views, before the lamps that only add second shadows
+        std::vector<std::pair<const Tile*, std::vector<Caster>>> farSides;
+        const auto addFarSides = [&]() {
+            for (const auto& [tile, casters] : farSides)
+            {
+                if (specs.size() >= getMaxTiles())
+                    break;
+                SceneUtil::MWShadowTechnique::LampTileSpec spec;
+                std::vector<Caster> leftOut;
+                if (!fit(*tile, casters, leftOut, spec))
+                    continue;
+                secondSlots[tile->mLightId] = static_cast<int>(specs.size());
+                specs.push_back(std::move(spec));
+            }
+            farSides.clear();
+        };
         for (const Tile& tile : mTiles)
         {
-            // The view from the lamp: towards its actors (its own count twice), as wide as they need up to 80 degrees;
-            // an actor whose centre is further round than 75 degrees (the lamp among them) casts no shadow from it.
-            struct Caster
-            {
-                osg::Node* mNode;
-                osg::Vec3f mCenter;
-                float mRadius;
-                float mFeet;
-                float mWeight;
-            };
+            if (tile.mActors.empty() && !farSides.empty())
+                addFarSides();
+            if (specs.size() >= getMaxTiles())
+                break;
             std::vector<Caster> casters;
             const auto addCaster = [&](const MWWorld::Ptr& actor, float weight) {
                 if (osg::Node* node = actor.getRefData().getBaseNode())
@@ -288,55 +362,16 @@ namespace MWRender
                     addCaster(actor, 1.f);
             if (casters.empty())
                 continue;
-            const osg::Vec3f eye = tile.mLightPosition;
-            osg::Vec3f direction;
-            for (const Caster& caster : casters)
-            {
-                osg::Vec3f toCaster = caster.mCenter - eye;
-                if (toCaster.normalize() > 0.f)
-                    direction += toCaster * caster.mWeight;
-            }
-            if (direction.normalize() <= 0.f)
-                direction = osg::Vec3f(0.f, 0.f, -1.f);
-            const float maxHalfAngle = osg::DegreesToRadians(80.f);
             SceneUtil::MWShadowTechnique::LampTileSpec spec;
-            float halfAngle = 0.f;
-            float nearest = std::numeric_limits<float>::max();
-            float furthest = 0.f;
-            float floor = std::numeric_limits<float>::max();
-            osg::BoundingSphere bound;
-            for (const Caster& caster : casters)
-            {
-                osg::Vec3f toCaster = caster.mCenter - eye;
-                const float distance = toCaster.normalize();
-                const float spread = distance > caster.mRadius * 1.05f
-                    ? std::asin(std::min(0.98f, caster.mRadius * 1.1f / distance))
-                    : osg::PI_2f;
-                // a caster whose centre is in view, partly if it is near the lamp
-                const float centreAngle = std::acos(std::clamp(toCaster * direction, -1.f, 1.f));
-                if (centreAngle > maxHalfAngle - osg::DegreesToRadians(5.f))
-                    continue;
-                halfAngle = std::max(halfAngle, std::min(maxHalfAngle, centreAngle + spread));
-                nearest = std::min(nearest, distance - caster.mRadius * 1.2f);
-                furthest = std::max(furthest, distance + caster.mRadius + 64.f);
-                floor = std::min(floor, caster.mFeet);
-                bound.expandBy(osg::BoundingSphere(caster.mCenter, caster.mRadius));
-                spec.mCasters.emplace_back(caster.mNode);
-            }
-            if (spec.mCasters.empty())
+            std::vector<Caster> leftOut;
+            if (!fit(tile, casters, leftOut, spec))
                 continue;
-            spec.mHalfAngle = std::max(halfAngle, osg::DegreesToRadians(5.f));
-            spec.mNear = nearest;
-            spec.mFar = furthest;
-            spec.mEye = tile.mLightPosition;
-            spec.mCenter = eye + direction * 100.f;
-            spec.mRadius = bound.radius();
-            // Rafael's lighting reaches twice the light's radius
-            spec.mReach = 2.f * tile.mLightRadius;
-            spec.mFloor = floor - sFloorMargin;
             slots[tile.mLightId] = static_cast<int>(specs.size());
-            specs.push_back(spec);
+            specs.push_back(std::move(spec));
+            if (!leftOut.empty() && !tile.mActors.empty())
+                farSides.emplace_back(&tile, std::move(leftOut));
         }
+        addFarSides();
         static const bool log = std::getenv("OPENMW_LAMP_SHADOW_LOG") != nullptr;
         std::vector<std::size_t> specsLog;
         if (log)
@@ -345,7 +380,7 @@ namespace MWRender
         mShadowManager->setLampTiles(std::move(specs));
         std::map<int, int> staticSlots;
         updateStatics(playerPosition, staticSlots);
-        mLightRoot->setLampShadowSlots(std::move(slots), std::move(staticSlots), true);
+        mLightRoot->setLampShadowSlots(std::move(slots), std::move(secondSlots), std::move(staticSlots), true);
 
         const auto now = std::chrono::steady_clock::now();
         if (!log || now < mNextLog)
