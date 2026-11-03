@@ -2372,8 +2372,8 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
             state = LampStaticState();
             continue;
         }
-        const bool moved
-            = !spec->mDynamic && (state.mPosition - spec->mPosition).length2() > sLampStaticMove * sLampStaticMove;
+        // a fixed lamp that moved away from its maps; a moving light that jumped (a teleport, a door) since last frame
+        const bool moved = (state.mPosition - spec->mPosition).length2() > sLampStaticMove * sLampStaticMove;
         if (state.mLightId != spec->mLightId || state.mReach != spec->mReach || state.mDynamic != spec->mDynamic || moved)
         {
             state.mLightId = spec->mLightId;
@@ -2409,7 +2409,7 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
     for (unsigned int i = 0; i < sMaxLampStatics * 6 && faces.size() < filled + sLampStaticRefreshFaces; ++i)
     {
         const unsigned int index = (_lampStaticRefresh + i) % (sMaxLampStatics * 6);
-        if (_lampStaticStates[index / 6].mDrawnFaces == 0x3f && !_lampStaticStates[index / 6].mDynamic)
+        if (_lampStaticStates[index / 6].mDrawnFaces == 0x3f)
         {
             faces.emplace_back(index / 6, index % 6);
             _lampStaticRefresh = index + 1;
@@ -2426,8 +2426,9 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
         std::sort(order.begin(), order.end(), [&](unsigned int a, unsigned int b) {
             return (state.mFaceOrigin[a] - state.mPosition).length2() > (state.mFaceOrigin[b] - state.mPosition).length2();
         });
+        // a hand's sway moves a torch a few units: within that its faces stay (receivers use each face's origin)
         for (unsigned int k = 0; k < sLampDynamicFaces; ++k)
-            if ((state.mFaceOrigin[order[k]] - state.mPosition).length2() > 1.f)
+            if ((state.mFaceOrigin[order[k]] - state.mPosition).length2() > 6.f * 6.f)
                 faces.emplace_back(slot, order[k]);
     }
 

@@ -95,6 +95,17 @@ void lampStaticOnFace(float face, vec3 v, out float d, out vec2 xy)
     else { d = -v.z; xy = vec2(v.x, v.y); }
 }
 
+// The face along v's major axis.
+float lampStaticMajorFace(vec3 v)
+{
+    vec3 a = abs(v);
+    if (a.x >= a.y && a.x >= a.z)
+        return v.x > 0.0 ? 0.0 : 1.0;
+    if (a.y >= a.z)
+        return v.y > 0.0 ? 2.0 : 3.0;
+    return v.z > 0.0 ? 4.0 : 5.0;
+}
+
 // 1 lit, 0 where the world hides the point from the light.
 float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 viewToWorld)
 {
@@ -113,21 +124,23 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     float texelWorld = 2.0 * tanHalf * max(a.x, max(a.y, a.z)) / LAMP_STATIC_FACE_SIZE;
     vec3 offset = normalize(mat3(viewToWorld) * viewNormal) * (1.5 * texelWorld);
     toPoint += offset;
-    a = abs(toPoint);
-    // the face along the major axis
-    float face;
-    if (a.x >= a.y && a.x >= a.z)
-        face = toPoint.x > 0.0 ? 0.0 : 1.0;
-    else if (a.y >= a.z)
-        face = toPoint.y > 0.0 ? 2.0 : 3.0;
-    else
-        face = toPoint.z > 0.0 ? 4.0 : 5.0;
+    float face = lampStaticMajorFace(toPoint);
     float farPlane = lamp.w;
     if (abs(slotValue - lampDynamicSlot) < 0.5)
     {
-        // a moving light: through the origin this face was drawn from
+        // A moving light: through the origin the face was drawn from, choosing the face again from there (near a
+        // seam the faces' origins differ by a few frames of travel); lit where they still disagree.
         vec4 origin = lampDynamicFaces[int(face + 0.5)];
         toPoint = worldPos + offset - origin.xyz;
+        float fromOrigin = lampStaticMajorFace(toPoint);
+        if (fromOrigin != face)
+        {
+            face = fromOrigin;
+            origin = lampDynamicFaces[int(face + 0.5)];
+            toPoint = worldPos + offset - origin.xyz;
+            if (lampStaticMajorFace(toPoint) != face)
+                return 1.0;
+        }
         farPlane = origin.w;
     }
     float d;
