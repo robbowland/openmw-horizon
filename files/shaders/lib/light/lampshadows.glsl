@@ -3,12 +3,12 @@
 
 // Lamp shadows (SceneUtil::MWShadowTechnique, MWRender::LampShadows): indoors each actor is shadowed from its strongest
 // lamp. Up to six tiles in one depth atlas (four columns, two rows), each drawn from one lamp; a light of the object's
-// light list with a tile has its slot in PointLightShadowSlot, and only that light is dimmed where its tile shadows.
+// light list with a tile has it in PointLightLampSlots, and only that light is dimmed where its tile shadows.
 // Compiled in only while lamp shadows run: indoors with [Shadows] indoor lamp shadows (lampShadows 1, in place of the
 // cascades) and outdoors at night with [Shadows] outdoor lamp shadows (lampShadows 2, on top of them).
-// Static lamp shadows (indoors, [Shadows] indoor lamp static shadows: lampStaticShadows): the lamps near the player also
+// Static lamp shadows ([Shadows] indoor / outdoor lamp static shadows: lampStaticShadows): the lamps near the player also
 // have six depth maps of the world round them (a cube, one face per axis direction, in a second atlas), and a light with
-// a slot in PointLightStaticSlot does not reach what they hide.
+// a static slot in PointLightLampSlots does not reach what they hide.
 
 #if @shadows_enabled && @lampShadows
 
@@ -22,15 +22,17 @@
 #define LAMP_SHADOW_LIGHT_OFFSET 8.0
 
 uniform sampler2DShadow lampShadowAtlas;
-uniform float PointLightShadowSlot[@maxLights];
+// each light's tile and static slot: (static slot + 1) x 8 + (tile + 1), 0 for neither (SceneUtil::LightManager)
+uniform float PointLightLampSlots[@maxLights];
 uniform mat4 lampShadowMatrix[LAMP_SHADOW_TILES];
 uniform float lampShadowFloor[LAMP_SHADOW_TILES];
 
 // 1 lit, 0 in the shadow of the light's tile.
 float lampTileVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lightDir, mat4 viewToWorld)
 {
-    float slot = PointLightShadowSlot[lightIndex];
-    if (slot < 0.0)
+    float slots = PointLightLampSlots[lightIndex];
+    float slot = slots - 8.0 * floor(slots / 8.0 + 0.01) - 1.0;
+    if (slot < -0.5)
         return 1.0;
     int tile = int(slot + 0.5);
     // nothing below the actors' feet (the room under a balcony)
@@ -50,14 +52,19 @@ float lampTileVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lig
     // inside the cell
     if (p.z >= 1.0 || any(lessThan(p.xy, cellMin + texel * 1.5)) || any(greaterThan(p.xy, cellMin + cellSize - texel * 1.5)))
         return 1.0;
+#if @lampShadows == 2
+    // outdoors, where lamps light far more of the screen: one tap (the linear filter's 2x2 PCF)
+    return shadow2D(lampShadowAtlas, vec3(p.xy, p.z)).r;
+#else
     float shadow = shadow2D(lampShadowAtlas, vec3(p.xy + texel * vec2(-0.5, -0.5), p.z)).r
         + shadow2D(lampShadowAtlas, vec3(p.xy + texel * vec2(0.5, -0.5), p.z)).r
         + shadow2D(lampShadowAtlas, vec3(p.xy + texel * vec2(-0.5, 0.5), p.z)).r
         + shadow2D(lampShadowAtlas, vec3(p.xy + texel * vec2(0.5, 0.5), p.z)).r;
     return shadow * 0.25;
+#endif
 }
 
-#if @lampShadows == 1 && @lampStaticShadows
+#if @lampStaticShadows
 
 #define LAMP_STATIC_SLOTS 42
 #define LAMP_STATIC_COLUMNS 16.0
@@ -68,15 +75,14 @@ float lampTileVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lig
 #define LAMP_STATIC_NEAR 16.0
 
 uniform sampler2DShadow lampStaticAtlas;
-uniform float PointLightStaticSlot[@maxLights];
 // each slot's lamp (where its maps were drawn) and their far plane; w 0 while the slot has no complete maps
 uniform vec4 lampStaticLight[LAMP_STATIC_SLOTS];
 
 // 1 lit, 0 where the world hides the point from the light.
 float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 viewToWorld)
 {
-    float slotValue = PointLightStaticSlot[lightIndex];
-    if (slotValue < 0.0)
+    float slotValue = floor(PointLightLampSlots[lightIndex] / 8.0 + 0.01) - 1.0;
+    if (slotValue < -0.5)
         return 1.0;
     int slot = int(slotValue + 0.5);
     vec4 lamp = lampStaticLight[slot];
@@ -126,13 +132,13 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
 
 #endif
 
-// 1 lit, 0 in shadow: the actors' tile, and indoors with static lamp shadows the world.
+// 1 lit, 0 in shadow: the actors' tile, and with static lamp shadows the world.
 float lampShadowVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lightDir, mat4 viewToWorld)
 {
-#if @lampShadows == 1 && @lampStaticShadows
     // a surface facing away from the light gets none of its direct light anyway
     if (dot(viewNormal, lightDir) <= 0.0)
         return 1.0;
+#if @lampStaticShadows
     float visibility = lampStaticVisibility(lightIndex, viewPos, viewNormal, viewToWorld);
     if (visibility <= 0.0)
         return 0.0;

@@ -97,17 +97,12 @@ namespace MWRender
         , mCallback(new LampShadowsUpdateCallback(this))
     {
         mRootNode->addUpdateCallback(mCallback);
-        // no tile for any light, for objects drawn without a light list of their own
+        // no tile or static slot for any light, for objects drawn without a light list of their own
         osg::ref_ptr<osg::Uniform> noSlots
-            = new osg::Uniform(osg::Uniform::FLOAT, "PointLightShadowSlot", mLightRoot->getMaxLights());
+            = new osg::Uniform(osg::Uniform::FLOAT, "PointLightLampSlots", mLightRoot->getMaxLights());
         for (unsigned int i = 0; i < noSlots->getNumElements(); ++i)
-            noSlots->setElement(i, -1.f);
+            noSlots->setElement(i, 0.f);
         mLightRoot->getOrCreateStateSet()->addUniform(noSlots);
-        osg::ref_ptr<osg::Uniform> noStaticSlots
-            = new osg::Uniform(osg::Uniform::FLOAT, "PointLightStaticSlot", mLightRoot->getMaxLights());
-        for (unsigned int i = 0; i < noStaticSlots->getNumElements(); ++i)
-            noStaticSlots->setElement(i, -1.f);
-        mLightRoot->getOrCreateStateSet()->addUniform(noStaticSlots);
     }
 
     LampShadows::~LampShadows()
@@ -236,15 +231,18 @@ namespace MWRender
         {
             osg::BoundingSphere bound;
             float floor = std::numeric_limits<float>::max();
+            SceneUtil::MWShadowTechnique::LampTileSpec spec;
             for (const MWWorld::Ptr& actor : tile.mActors)
             {
-                if (const osg::Node* node = actor.getRefData().getBaseNode())
+                if (osg::Node* node = actor.getRefData().getBaseNode())
+                {
                     bound.expandBy(node->getBound());
+                    spec.mCasters.emplace_back(node);
+                }
                 floor = std::min(floor, actor.getRefData().getPosition().pos[2]);
             }
             if (!bound.valid())
                 continue;
-            SceneUtil::MWShadowTechnique::LampTileSpec spec;
             spec.mEye = tile.mLightPosition;
             spec.mCenter = bound.center();
             spec.mRadius = bound.radius();

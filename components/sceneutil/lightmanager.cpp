@@ -608,23 +608,23 @@ namespace SceneUtil
 
         if (mLampShadowsActive)
         {
-            const auto addSlots = [&](const char* name, const std::map<int, int>& slotsById) {
-                osg::ref_ptr<osg::Uniform> slots = new osg::Uniform(osg::Uniform::FLOAT, name, getMaxLights());
-                for (int i = 0; i < getMaxLights(); ++i)
-                {
-                    float slot = -1.f;
-                    if (i < static_cast<int>(lightList.size()))
-                    {
-                        const auto found = slotsById.find(lightList[i]->mLightSource->getId());
-                        if (found != slotsById.end())
-                            slot = static_cast<float>(found->second);
-                    }
-                    slots->setElement(static_cast<unsigned int>(i), slot);
-                }
-                stateset->addUniform(slots);
+            // Both slots of each light in one value, (static slot + 1) x 8 + (tile + 1), 0 for neither, and only as many
+            // as the list has lights (the shader reads no further): every light list carries it, and outdoors there are
+            // thousands of them, so two arrays of getMaxLights() values cost measurable draw time.
+            const auto slotOf = [](const std::map<int, int>& slots, int id) {
+                const auto found = slots.find(id);
+                return found == slots.end() ? -1 : found->second;
             };
-            addSlots("PointLightShadowSlot", mLampShadowSlots);
-            addSlots("PointLightStaticSlot", mLampStaticSlots);
+            osg::ref_ptr<osg::Uniform> slots
+                = new osg::Uniform(osg::Uniform::FLOAT, "PointLightLampSlots", static_cast<int>(lightList.size()));
+            for (size_t i = 0; i < lightList.size(); ++i)
+            {
+                const int id = lightList[i]->mLightSource->getId();
+                const int tile = slotOf(mLampShadowSlots, id);
+                const int staticSlot = slotOf(mLampStaticSlots, id);
+                slots->setElement(static_cast<unsigned int>(i), static_cast<float>((staticSlot + 1) * 8 + tile + 1));
+            }
+            stateset->addUniform(slots);
         }
 
         found->second = stateset;

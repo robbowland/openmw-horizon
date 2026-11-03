@@ -27,6 +27,7 @@
 
 #include <osgShadow/ShadowedScene>
 #include <osg/CullFace>
+#include <osg/Viewport>
 #include <osg/Geometry>
 #include <osg/io_utils>
 #include <osg/Depth>
@@ -262,6 +263,36 @@ class VDSMCameraCullCallback : public osg::NodeCallback
         osg::ref_ptr<osg::RefMatrix>            _projectionMatrix;
         osg::ref_ptr<osgUtil::RenderStage>      _renderStage;
         osg::Polytope                           _polytope;
+};
+
+// A lamp tile's nested camera: its actors (or the whole scene) in the tile's own ShadowsBin (each bin rebuilds its
+// leaves' state under the first ancestor with a viewport, which must be this tile's). An actor's node sits below groups
+// without transforms, so it is culled in place without them.
+class LampTileCullCallback : public osg::NodeCallback
+{
+    public:
+        LampTileCullCallback(MWShadowTechnique* vdsm, osg::StateSet* binStateSet, std::size_t tile)
+            : _vdsm(vdsm), _binStateSet(binStateSet), _tile(tile) {}
+
+        void operator()(osg::Node*, osg::NodeVisitor* nv) override
+        {
+            osgUtil::CullVisitor* cv = static_cast<osgUtil::CullVisitor*>(nv);
+            cv->pushStateSet(_binStateSet.get());
+            const auto& tiles = _vdsm->getLampTiles();
+            if (_tile < tiles.size() && !tiles[_tile].mCasters.empty())
+            {
+                for (const auto& caster : tiles[_tile].mCasters)
+                    caster->accept(*nv);
+            }
+            else if (_vdsm->getShadowedScene())
+                _vdsm->getShadowedScene()->osg::Group::traverse(*nv);
+            cv->popStateSet();
+        }
+
+    protected:
+        MWShadowTechnique* _vdsm;
+        osg::ref_ptr<osg::StateSet> _binStateSet;
+        std::size_t _tile;
 };
 
 VDSMCameraCullCallback::VDSMCameraCullCallback(MWShadowTechnique* vdsm, osg::Polytope& polytope):
@@ -2160,27 +2191,44 @@ void MWShadowTechnique::cullLampTiles(osgUtil::CullVisitor& cv)
     _lampTileMatrices.clear();
     _lampTileFloors.clear();
     const std::size_t count = std::min<std::size_t>(_lampTileSpecs.size(), sMaxLampTiles);
-    osg::Polytope noPolytope;
+    if (!_lampAtlasCamera)
+    {
+        _lampAtlasCamera = new osg::Camera;
+        _lampAtlasCamera->setName("LampShadowAtlasCamera");
+        _lampAtlasCamera->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
+#ifndef __APPLE__ // as the cascades' cameras, https://gitlab.com/OpenMW/openmw/-/issues/6057
+        _lampAtlasCamera->setImplicitBufferAttachmentMask(0, 0);
+#endif
+        _lampAtlasCamera->setInheritanceMask(
+            _lampAtlasCamera->getInheritanceMask() & ~osg::CullSettings::COMPUTE_NEAR_FAR_MODE);
+        _lampAtlasCamera->setComputeNearFarMode(osg::Camera::DO_NOT_COMPUTE_NEAR_FAR);
+        // every tile is drawn each frame: one clear of the whole atlas
+        _lampAtlasCamera->setClearMask(GL_DEPTH_BUFFER_BIT);
+        _lampAtlasCamera->setRenderOrder(osg::Camera::PRE_RENDER);
+        _lampAtlasCamera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
+        _lampAtlasCamera->setViewport(0, 0, sLampAtlasColumns * sLampTileSize, 2 * sLampTileSize);
+        _lampAtlasCamera->attach(osg::Camera::DEPTH_BUFFER, _lampAtlas.get());
+        _lampAtlasCamera->attach(osg::Camera::COLOR_BUFFER0, _lampColour.get());
+    }
     while (_lampCameras.size() < count)
     {
         const unsigned int index = static_cast<unsigned int>(_lampCameras.size());
         osg::ref_ptr<osg::Camera> camera = new osg::Camera;
         camera->setName("LampShadowCamera");
         camera->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
-#ifndef __APPLE__ // as the cascades' cameras, https://gitlab.com/OpenMW/openmw/-/issues/6057
-        camera->setImplicitBufferAttachmentMask(0, 0);
-#endif
         camera->setInheritanceMask(camera->getInheritanceMask() & ~osg::CullSettings::COMPUTE_NEAR_FAR_MODE);
         camera->setComputeNearFarMode(osg::Camera::DO_NOT_COMPUTE_NEAR_FAR);
-        // the clear is limited to the camera's viewport: each tile clears its own cell of the atlas
-        camera->setClearMask(GL_DEPTH_BUFFER_BIT);
-        camera->setRenderOrder(osg::Camera::PRE_RENDER);
-        camera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
-        camera->setViewport((index % sLampAtlasColumns) * sLampTileSize, (index / sLampAtlasColumns) * sLampTileSize,
-            sLampTileSize, sLampTileSize);
-        camera->attach(osg::Camera::DEPTH_BUFFER, _lampAtlas.get());
-        camera->attach(osg::Camera::COLOR_BUFFER0, _lampColour.get());
-        camera->setCullCallback(new VDSMCameraCullCallback(this, noPolytope));
+        camera->setRenderOrder(osg::Camera::NESTED_RENDER);
+        // the viewport culls (a nested camera's viewport is not applied when drawing) and, as state, draws the cell
+        osg::ref_ptr<osg::Viewport> viewport = new osg::Viewport((index % sLampAtlasColumns) * sLampTileSize,
+            (index / sLampAtlasColumns) * sLampTileSize, sLampTileSize, sLampTileSize);
+        camera->setViewport(viewport);
+        camera->getOrCreateStateSet()->setAttribute(viewport, osg::StateAttribute::ON);
+        osg::ref_ptr<osg::StateSet> bin = new osg::StateSet;
+        bin->setRenderBinDetails(static_cast<int>(index) + 1, getOrCreateShadowsBinName(),
+            osg::StateSet::OVERRIDE_PROTECTED_RENDERBIN_DETAILS);
+        camera->setCullCallback(new LampTileCullCallback(this, bin, index));
+        _lampAtlasCamera->addChild(camera);
         _lampCameras.push_back(camera);
     }
 
@@ -2220,16 +2268,22 @@ void MWShadowTechnique::cullLampTiles(osgUtil::CullVisitor& cv)
         osg::Camera* camera = _lampCameras[i].get();
         camera->setViewMatrix(view);
         camera->setProjectionMatrix(projection);
+        camera->setNodeMask(~0u);
+    }
+    for (std::size_t i = count; i < _lampCameras.size(); ++i)
+        _lampCameras[i]->setNodeMask(0);
+    if (count > 0)
+    {
         // the actors only, also outdoors where the cascades' casters include the world
         const unsigned int traversalMask = cv.getTraversalMask();
         cv.setTraversalMask(traversalMask & _lampCasterMask);
         cv.pushStateSet(_shadowCastingStateSet.get());
-        camera->accept(cv);
+        _lampAtlasCamera->accept(cv);
         cv.popStateSet();
         cv.setTraversalMask(traversalMask);
     }
 
-    if (_lampStaticMode && _lampReplacesCascades)
+    if (_lampStaticMode)
         cullLampStatics(cv);
 }
 
@@ -2433,7 +2487,7 @@ void MWShadowTechnique::assignLampUniforms(osgUtil::CullVisitor& cv, Uniforms& u
         floors->setElement(i, used ? _lampTileFloors[i] : 0.f);
     }
 
-    if (_lampStaticMode && _lampReplacesCascades)
+    if (_lampStaticMode)
     {
         findOrAdd("lampStaticAtlas", osg::Uniform::INT, 1)->set(getLampStaticAtlasUnit());
         // each slot's lamp where its maps were drawn and their far plane; 0 while the slot has no complete maps
@@ -3988,6 +4042,8 @@ osg::StateSet* MWShadowTechnique::prepareStateSetForRenderingShadow(ViewDependen
     // outdoor lamp mode: the atlas beside the cascades (its uniforms are among the view's)
     if (_lampMode && _lampAtlas)
         stateset->setTextureAttribute(getLampAtlasUnit(), _lampAtlas.get(), osg::StateAttribute::ON);
+    if (_lampMode && _lampStaticMode && _lampStaticAtlas)
+        stateset->setTextureAttribute(getLampStaticAtlasUnit(), _lampStaticAtlas.get(), osg::StateAttribute::ON);
 
     if (_program.valid())
     {
@@ -4218,15 +4274,21 @@ osg::ref_ptr<osg::StateSet> SceneUtil::MWShadowTechnique::getOrCreateOcclusionBi
     return _occlusionBinStateSet;
 }
 
+const std::string& SceneUtil::MWShadowTechnique::getOrCreateShadowsBinName()
+{
+    if (_shadowsBin == nullptr)
+    {
+        _shadowsBin = new ShadowsBin(_castingPrograms);
+        osgUtil::RenderBin::addRenderBinPrototype(_shadowsBinName, _shadowsBin);
+    }
+    return _shadowsBinName;
+}
+
 osg::ref_ptr<osg::StateSet> SceneUtil::MWShadowTechnique::getOrCreateShadowsBinStateSet()
 {
     if (_shadowsBinStateSet == nullptr)
     {
-        if (_shadowsBin == nullptr)
-        {
-            _shadowsBin = new ShadowsBin(_castingPrograms);
-            osgUtil::RenderBin::addRenderBinPrototype(_shadowsBinName, _shadowsBin);
-        }
+        getOrCreateShadowsBinName();
         _shadowsBinStateSet = new osg::StateSet;
         _shadowsBinStateSet->setRenderBinDetails(osg::StateSet::OPAQUE_BIN, _shadowsBinName, osg::StateSet::OVERRIDE_PROTECTED_RENDERBIN_DETAILS);
     }

@@ -78,6 +78,7 @@ namespace SceneUtil
         bool mEnableShadows;
         bool mIndoorMode = false;
         bool mOutdoorLamps = false;
+        bool mOutdoorLampStatics = false;
 
         osg::ref_ptr<osgShadow::ShadowedScene> mShadowedScene;
         osg::ref_ptr<osgShadow::ShadowSettings> mShadowSettings;

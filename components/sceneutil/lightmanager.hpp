@@ -240,8 +240,8 @@ namespace SceneUtil
         const std::vector<LightSourceTransform>& getLights() const { return mLights; }
 
         /// Lamp shadows: the shadow tile of each light id that has one this frame (receivers dim only that light), and its
-        /// static lamp shadow slot. While active every light list carries both (-1 without): a program keeps the last
-        /// values it was given.
+        /// static lamp shadow slot. While active every light list carries both (PointLightLampSlots): a program keeps
+        /// the last values it was given.
         void setLampShadowSlots(std::map<int, int> slots, std::map<int, int> staticSlots, bool active)
         {
             mLampShadowSlots = std::move(slots);

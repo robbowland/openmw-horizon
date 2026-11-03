@@ -339,6 +339,9 @@ namespace SceneUtil {
             float mRadius = 0.f;
             float mReach = 0.f; // how far past the actors a shadow is drawn (the lamp's radius)
             float mFloor = 0.f; // nothing below this height is shadowed by the tile
+            // the actors' nodes: the tile culls these alone (no walk of the whole scene, which cost about 0.8 ms of cull
+            // time outdoors for six tiles, and no other actors in its view); the whole scene when empty
+            std::vector<osg::ref_ptr<osg::Node>> mCasters;
         };
         static constexpr unsigned int sMaxLampTiles = 6;
         static constexpr unsigned int sLampAtlasColumns = 4;
@@ -347,12 +350,14 @@ namespace SceneUtil {
         void setLampMode(bool lampMode, bool replacesCascades);
         bool isLampMode() const { return _lampMode; }
         void setLampTiles(std::vector<LampTileSpec> tiles) { _lampTileSpecs = std::move(tiles); }
+        const std::vector<LampTileSpec>& getLampTiles() const { return _lampTileSpecs; }
         void setLampCasterMask(unsigned int mask) { _lampCasterMask = mask; }
 
-        /// Static lamp shadows (indoor lamp mode): the world (walls, floors, objects, not actors) shadows the lamps near
-        /// the player. Each lamp of a slot has six depth maps (a cube, one per axis direction) in one atlas, drawn when the
-        /// slot gets the lamp or the lamp moves, then refreshed a face at a time; receivers compare their distance along
-        /// the face's axis with them (lib/light/lampshadows.glsl), for every light of their light list with a slot.
+        /// Static lamp shadows (lamp mode, indoors or outdoors at night): the world (walls, floors, objects, not actors)
+        /// shadows the lamps near the player. Each lamp of a slot has six depth maps (a cube, one per axis direction) in
+        /// one atlas, drawn when the slot gets the lamp or the lamp moves, then refreshed a face at a time; receivers
+        /// compare their distance along the face's axis with them (lib/light/lampshadows.glsl), for every light of their
+        /// light list with a slot.
         struct LampStaticSpec
         {
             int mLightId = -1; // -1: the slot is free
@@ -377,6 +382,8 @@ namespace SceneUtil {
         int getLampStaticAtlasUnit() const;
 
         osg::ref_ptr<osg::StateSet> getOrCreateShadowsBinStateSet();
+        /// The ShadowsBin prototype's name (registered on first use), for casters' bins of their own.
+        const std::string& getOrCreateShadowsBinName();
 
     protected:
         virtual ~MWShadowTechnique();
@@ -476,6 +483,9 @@ namespace SceneUtil {
         std::vector<float>                      _lampTileFloors;
         unsigned int                            _lampFrame = ~0u;
         osg::ref_ptr<osg::Texture2D>            _lampAtlas;
+        // One render-to-texture camera for the atlas (one framebuffer bind and clear a frame) and a nested camera per
+        // tile with its own viewport and casters' bin: six separate passes cost about 2 ms of draw time outdoors.
+        osg::ref_ptr<osg::Camera>               _lampAtlasCamera;
         std::vector<osg::ref_ptr<osg::Camera>>  _lampCameras;
 
         void cullLampStatics(osgUtil::CullVisitor& cv);

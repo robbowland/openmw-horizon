@@ -46,7 +46,10 @@ namespace SceneUtil
         // use the first of them for their atlas, static lamp shadows the next for theirs.
         const bool occlusion = settings.mIndoorShadowOcclusion;
         const bool lamps = settings.mIndoorLampShadows || settings.mOutdoorLampShadows;
-        const int lampUnits = lamps ? (settings.mIndoorLampShadows && settings.mIndoorLampStaticShadows ? 2 : 1) : 0;
+        const bool lampStatics = (settings.mIndoorLampShadows && settings.mIndoorLampStaticShadows)
+            || (settings.mOutdoorLampShadows && settings.mOutdoorLampStaticShadows);
+        const int lampUnits = lamps ? (lampStatics ? 2 : 1) : 0;
+        mOutdoorLampStatics = settings.mOutdoorLampStaticShadows;
         const int extraUnits = std::max(occlusion ? numberOfShadowMapsPerLight : 0, lampUnits);
         mShadowSettings->setBaseShadowTextureUnit(shaderManager.reserveGlobalTextureUnits(
             Shader::ShaderManager::Slot::ShadowMaps, numberOfShadowMapsPerLight + extraUnits));
@@ -125,7 +128,10 @@ namespace SceneUtil
     {
         mOutdoorLamps = enabled;
         if (!mIndoorMode)
+        {
             mShadowTechnique->setLampMode(enabled, false);
+            mShadowTechnique->setLampStaticMode(enabled && mOutdoorLampStatics);
+        }
     }
 
     void ShadowManager::setLampTiles(std::vector<MWShadowTechnique::LampTileSpec> tiles)
@@ -198,18 +204,13 @@ namespace SceneUtil
         // below say; the atlas sampler points at the first fake shadow map above (the same sampler type, always lit),
         // never at unit 0's diffuse map (two sampler types on one unit fail every draw).
         osg::ref_ptr<osg::Uniform> noLampShadows
-            = new osg::Uniform(osg::Uniform::FLOAT, "PointLightShadowSlot", Settings::shaders().mMaxLights);
+            = new osg::Uniform(osg::Uniform::FLOAT, "PointLightLampSlots", Settings::shaders().mMaxLights);
         for (unsigned int i = 0; i < noLampShadows->getNumElements(); ++i)
-            noLampShadows->setElement(i, -1.f);
+            noLampShadows->setElement(i, 0.f);
         stateset.addUniform(noLampShadows, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         stateset.addUniform(
             new osg::Uniform("lampShadowAtlas", static_cast<int>(mShadowSettings->getBaseShadowTextureUnit())),
             osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
-        osg::ref_ptr<osg::Uniform> noStaticLamps
-            = new osg::Uniform(osg::Uniform::FLOAT, "PointLightStaticSlot", Settings::shaders().mMaxLights);
-        for (unsigned int i = 0; i < noStaticLamps->getNumElements(); ++i)
-            noStaticLamps->setElement(i, -1.f);
-        stateset.addUniform(noStaticLamps, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         stateset.addUniform(
             new osg::Uniform("lampStaticAtlas", static_cast<int>(mShadowSettings->getBaseShadowTextureUnit())),
             osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
@@ -292,7 +293,11 @@ namespace SceneUtil
         definesWithShadows["lampShadows"] = lampShadows ? "1" : (!mIndoorMode && mOutdoorLamps ? "2" : "0");
         definesWithShadows["shadowOcclusion"]
             = settings.mIndoorShadowOcclusion && settings.mEnableIndoorShadows && mIndoorMode && !lampShadows ? "1" : "0";
-        definesWithShadows["lampStaticShadows"] = lampShadows && settings.mIndoorLampStaticShadows ? "1" : "0";
+        const bool outdoorLamps = !mIndoorMode && mOutdoorLamps;
+        definesWithShadows["lampStaticShadows"] = (lampShadows && settings.mIndoorLampStaticShadows)
+                || (outdoorLamps && settings.mOutdoorLampStaticShadows)
+            ? "1"
+            : "0";
 
         return definesWithShadows;
     }
@@ -347,7 +352,7 @@ namespace SceneUtil
             mShadowTechnique->invalidateShadowMaps();
         mIndoorMode = false;
         mShadowTechnique->setLampMode(mOutdoorLamps, false);
-        mShadowTechnique->setLampStaticMode(false);
+        mShadowTechnique->setLampStaticMode(mOutdoorLamps && mOutdoorLampStatics);
         mShadowTechnique->setOcclusionActive(false);
         if (mEnableShadows)
             mShadowTechnique->enableShadows();
