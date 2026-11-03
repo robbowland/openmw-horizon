@@ -14,6 +14,7 @@
 #include <components/misc/constants.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/sceneutil/lightcommon.hpp>
+#include <components/sceneutil/lightcontroller.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/lightutil.hpp>
 #include <components/sceneutil/nodecallback.hpp>
@@ -53,23 +54,28 @@ namespace MWRender
                 : mLight(light)
                 , mKey(key)
             {
+                // the light's own controller sets its colour each frame: the daylight goes through it
+                for (osg::Callback* callback = light->getUpdateCallback(); callback != nullptr;
+                     callback = callback->getNestedCallback())
+                    if (auto* controller = dynamic_cast<SceneUtil::LightController*>(callback))
+                        mController = controller;
             }
 
             void operator()(osg::Group* node, osg::NodeVisitor* nv)
             {
                 const bool on = sDaylight.r() + sDaylight.g() + sDaylight.b() > 0.003f && firstAtPlace(mKey, mLight);
                 mLight->setNodeMask(on ? Mask_Lighting : 0);
-                if (on)
+                if (on && mController != nullptr)
                 {
-                    SceneUtil::Light* light = mLight->getLight(nv->getTraversalNumber());
-                    light->setDiffuse(sDaylight);
-                    light->setSpecular(sDaylight);
+                    mController->setDiffuse(sDaylight);
+                    mController->setSpecular(sDaylight);
                 }
                 traverse(node, nv);
             }
 
         private:
             SceneUtil::LightSource* mLight;
+            SceneUtil::LightController* mController = nullptr;
             PlaceKey mKey;
         };
 
