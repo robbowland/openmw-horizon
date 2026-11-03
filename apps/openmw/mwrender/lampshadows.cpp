@@ -4,6 +4,7 @@
 #include <chrono>
 #include <limits>
 #include <optional>
+#include <set>
 #include <cstdlib>
 #include <sstream>
 
@@ -41,8 +42,9 @@ namespace MWRender
         constexpr float sSecondaryShare = 0.25f;
 
         // Frames a lamp that leaves its static slot keeps it while its shadows fade out (MWShadowTechnique fades them
-        // over the same 30 frames).
+        // over the same frames): 30 for a fixed lamp, 8 for a moving light (its maps stay where it left them).
         constexpr unsigned int sStaticFadeFrames = 30;
+        constexpr unsigned int sMovingFadeFrames = 8;
 
         class LampShadowsUpdateCallback : public osg::NodeCallback
         {
@@ -442,10 +444,13 @@ namespace MWRender
         // the lights actors carry, with [Shadows] carried light shadows: each actor's brightest
         const unsigned int carriedCount = Settings::shadows().mCarriedLightShadows;
         std::map<osg::Node*, Candidate> carriedByActors;
+        // the lights of this frame: a slot whose light is gone (another cell) is free at once, without fading
+        std::set<int> live;
         const float radiusMultiplier = mLightRoot->getPointLightRadiusMultiplier();
         for (const auto& transform : mLightRoot->getLights())
         {
             SceneUtil::LightSource* source = transform.mLightSource;
+            live.insert(source->getId());
             if (source->getLight(0)->getDiffuse().x() < 0.f) // a negative light darkens; nothing to shadow
                 continue;
             osg::Node* object = owningObject(source);
@@ -530,8 +535,13 @@ namespace MWRender
             int& id = mStaticSlots[slot];
             if (id < 0 || chosen.contains(id))
                 mStaticLeaving[slot] = 0;
+            else if (!live.contains(id))
+            {
+                id = -1;
+                mStaticLeaving[slot] = 0;
+            }
             else if (mStaticLeaving[slot] == 0)
-                mStaticLeaving[slot] = sStaticFadeFrames;
+                mStaticLeaving[slot] = mStaticSpecs[slot].mDynamic ? sMovingFadeFrames : sStaticFadeFrames;
             else if (--mStaticLeaving[slot] == 0)
                 id = -1;
         }

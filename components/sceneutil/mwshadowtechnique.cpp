@@ -2336,8 +2336,10 @@ namespace
     constexpr unsigned int sLampDynamicFaces = 2;
     constexpr unsigned int sLampCarriedFaces = 2;
     constexpr float sLampCarriedMove = 12.f;
-    // A lamp's shadows fade in once its maps are drawn, and out when it leaves its slot: half a second at 60 fps.
+    // A lamp's shadows fade in once its maps are drawn, and out when it leaves its slot: half a second at 60 fps; a
+    // moving light's fade out takes 8 frames (its maps stay where it left them while it walks on).
     constexpr float sLampStaticFadeStep = 1.f / 30.f;
+    constexpr float sLampMovingFadeOutStep = 1.f / 8.f;
 }
 
 void MWShadowTechnique::setLampStaticMode(bool enabled)
@@ -2394,7 +2396,9 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
         const bool moved = (state.mPosition - spec->mPosition).length2() > sLampStaticMove * sLampStaticMove;
         // whole units: the receivers read the fade from the fraction beside it
         const float reach = std::ceil(spec->mReach * sLampStaticReachShare);
-        if (state.mLightId != spec->mLightId || state.mReach != reach || state.mDynamic != spec->mDynamic || moved)
+        const bool changed
+            = state.mLightId != spec->mLightId || state.mReach != reach || state.mDynamic != spec->mDynamic;
+        if (changed || moved)
         {
             state.mLightId = spec->mLightId;
             state.mPosition = spec->mPosition;
@@ -2402,11 +2406,15 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
             state.mExclude = spec->mExclude;
             state.mDynamic = spec->mDynamic;
             state.mDrawnFaces = 0;
-            state.mFade = 0.f;
+            // a light that jumped keeps its fade: its new maps are drawn this frame (the nearest lamps first)
+            if (changed)
+                state.mFade = 0.f;
         }
-        if (state.mDrawnFaces == 0x3f)
-            state.mFade = spec->mLeaving ? std::max(0.f, state.mFade - sLampStaticFadeStep)
-                                         : std::min(1.f, state.mFade + sLampStaticFadeStep);
+        if (state.mDrawnFaces == 0x3f && spec->mLeaving)
+            state.mFade
+                = std::max(0.f, state.mFade - (state.mDynamic ? sLampMovingFadeOutStep : sLampStaticFadeStep));
+        else if (state.mDrawnFaces == 0x3f)
+            state.mFade = std::min(1.f, state.mFade + sLampStaticFadeStep);
         // a moving light's next faces are drawn where it is now
         if (spec->mDynamic)
             state.mPosition = spec->mPosition;
@@ -2425,6 +2433,11 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
         return _lampStaticSpecs[a].mRank < _lampStaticSpecs[b].mRank;
     });
     std::vector<std::pair<unsigned int, unsigned int>> faces;
+    // a face is drawn once a frame (the refresh and a moving light's turn can pick the same one)
+    const auto add = [&](unsigned int slot, unsigned int face) {
+        if (std::find(faces.begin(), faces.end(), std::make_pair(slot, face)) == faces.end())
+            faces.emplace_back(slot, face);
+    };
     for (unsigned int slot : incomplete)
     {
         if (faces.size() + 6 > sLampStaticFillFaces)
@@ -2440,7 +2453,7 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
         const unsigned int index = (_lampStaticRefresh + i) % (sMaxLampStatics * 6);
         if (_lampStaticStates[index / 6].mDrawnFaces == 0x3f && !leaving(index / 6))
         {
-            faces.emplace_back(index / 6, index % 6);
+            add(index / 6, index % 6);
             _lampStaticRefresh = index + 1;
         }
     }
@@ -2470,12 +2483,12 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
         // a hand's sway moves a torch a few units: within that its faces stay (receivers use each face's origin)
         for (unsigned int k = 0; k < sLampDynamicFaces; ++k)
             if ((state.mFaceOrigin[order[k]] - state.mPosition).length2() > 6.f * 6.f)
-                faces.emplace_back(slot, order[k]);
+                add(slot, order[k]);
     }
     const std::size_t carriedFaces = std::min<std::size_t>(sLampCarriedFaces, carried.size());
     std::partial_sort(carried.begin(), carried.begin() + carriedFaces, carried.end(), std::greater<>());
     for (std::size_t k = 0; k < carriedFaces; ++k)
-        faces.emplace_back(carried[k].second / 6, carried[k].second % 6);
+        add(carried[k].second / 6, carried[k].second % 6);
 
     for (const auto& [slot, face] : faces)
         cullLampStaticFace(cv, slot, face);
@@ -2579,21 +2592,30 @@ void MWShadowTechnique::assignLampUniforms(osgUtil::CullVisitor& cv, Uniforms& u
         // each moving light's faces' origins and far plane (moving light x 6 + face)
         osg::ref_ptr<osg::Uniform> dynamicFaces
             = findOrAdd("lampDynamicFaces", osg::Uniform::FLOAT_VEC4, sMaxLampDynamic * 6);
-        unsigned int dynamic = 0;
+        // the moving lights' indices: the player's first, then the chosen, then those fading out of their slots
+        std::vector<std::pair<int, unsigned int>> moving; // priority, slot
+        for (unsigned int slot = 0; slot < _lampStaticStates.size() && slot < _lampStaticSpecs.size(); ++slot)
+            if (_lampStaticStates[slot].mDynamic && _lampStaticStates[slot].mDrawnFaces == 0x3f)
+                moving.emplace_back(
+                    _lampStaticSpecs[slot].mPlayer ? 0 : (_lampStaticSpecs[slot].mLeaving ? 2 : 1), slot);
+        std::stable_sort(moving.begin(), moving.end());
+        std::vector<int> movingIndex(sMaxLampStatics, -1);
+        for (std::size_t k = 0; k < moving.size() && k < sMaxLampDynamic; ++k)
+            movingIndex[moving[k].second] = static_cast<int>(k);
         for (unsigned int slot = 0; slot < sMaxLampStatics; ++slot)
         {
             const bool drawn = slot < _lampStaticStates.size() && _lampStaticStates[slot].mDrawnFaces == 0x3f;
             const LampStaticState* state = drawn ? &_lampStaticStates[slot] : nullptr;
-            if (state && state->mDynamic && dynamic == sMaxLampDynamic)
+            if (state && state->mDynamic && movingIndex[slot] < 0)
                 state = nullptr;
             const float farPlane = state ? std::max(sLampStaticNear + 1.f, state->mReach) : 0.f;
             if (state && state->mDynamic)
             {
+                const int index = movingIndex[slot];
                 for (unsigned int face = 0; face < 6; ++face)
-                    dynamicFaces->setElement(dynamic * 6 + face, osg::Vec4f(state->mFaceOrigin[face], farPlane));
+                    dynamicFaces->setElement(index * 6 + face, osg::Vec4f(state->mFaceOrigin[face], farPlane));
                 lights->setElement(
-                    slot, osg::Vec4f(state->mPosition, -1.f - static_cast<float>(dynamic) - 0.99f * state->mFade));
-                ++dynamic;
+                    slot, osg::Vec4f(state->mPosition, -1.f - static_cast<float>(index) - 0.99f * state->mFade));
             }
             else
                 lights->setElement(
