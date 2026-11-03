@@ -2326,6 +2326,11 @@ namespace
     // Faces drawn in one frame for lamps that need all of theirs (one lamp), and faces refreshed each frame.
     constexpr unsigned int sLampStaticFillFaces = 6;
     constexpr unsigned int sLampStaticRefreshFaces = 1;
+    // frames between refreshed faces
+    constexpr unsigned int sLampStaticRefreshInterval = 2;
+    // The maps reach this share of the light's reach: past it a lamp gives a tenth of its light or less (Rafael's
+    // falloff), and the shadow thins out before it (lampshadows.glsl); each face draws a third of the volume.
+    constexpr float sLampStaticReachShare = 0.7f;
     // Faces of the player's light redrawn each frame where it is (the whole cube every three frames), and of the
     // lights others carry, shared between them; and how far a carried light moves before its faces are redrawn.
     constexpr unsigned int sLampDynamicFaces = 2;
@@ -2388,7 +2393,7 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
         // a fixed lamp that moved away from its maps; a moving light that jumped (a teleport, a door) since last frame
         const bool moved = (state.mPosition - spec->mPosition).length2() > sLampStaticMove * sLampStaticMove;
         // whole units: the receivers read the fade from the fraction beside it
-        const float reach = std::ceil(spec->mReach);
+        const float reach = std::ceil(spec->mReach * sLampStaticReachShare);
         if (state.mLightId != spec->mLightId || state.mReach != reach || state.mDynamic != spec->mDynamic || moved)
         {
             state.mLightId = spec->mLightId;
@@ -2408,7 +2413,7 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
     }
 
     // Whole lamps (all six faces in the same frame, so a lamp is never half old and half new), the nearest first;
-    // and one face of the drawn lamps in turn, for doors, items and anything else that moved.
+    // and one face of the drawn lamps in turn every other frame, for doors, items and anything else that moved.
     std::vector<unsigned int> incomplete;
     // (a leaving lamp is not drawn again)
     const auto leaving
@@ -2428,7 +2433,9 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
             faces.emplace_back(slot, face);
     }
     const std::size_t filled = faces.size();
-    for (unsigned int i = 0; i < sMaxLampStatics * 6 && faces.size() < filled + sLampStaticRefreshFaces; ++i)
+    const unsigned int refreshFaces
+        = cv.getTraversalNumber() % sLampStaticRefreshInterval == 0 ? sLampStaticRefreshFaces : 0;
+    for (unsigned int i = 0; i < sMaxLampStatics * 6 && faces.size() < filled + refreshFaces; ++i)
     {
         const unsigned int index = (_lampStaticRefresh + i) % (sMaxLampStatics * 6);
         if (_lampStaticStates[index / 6].mDrawnFaces == 0x3f && !leaving(index / 6))

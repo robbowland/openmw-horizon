@@ -235,6 +235,8 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     float reference = max(nearPlane, d - LAMP_STATIC_FILTER_RADIUS * texelWorld - 1.0);
     float depth = 0.5 * ((farPlane + nearPlane) / (farPlane - nearPlane)
         - 2.0 * farPlane * nearPlane / ((farPlane - nearPlane) * reference)) + 0.5;
+    // the shadow thins out over the last fifth of the maps' reach (where the light is faint), not ending in a line
+    fade *= 1.0 - smoothstep(0.8 * farPlane, farPlane, d);
     return mix(1.0, lampStaticFiltered(uv, depth), fade);
 }
 
