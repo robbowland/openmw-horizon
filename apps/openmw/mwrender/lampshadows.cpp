@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <optional>
 #include <cstdlib>
 #include <sstream>
 
@@ -13,6 +14,7 @@
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/shadow.hpp>
+#include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
@@ -60,12 +62,15 @@ namespace MWRender
         }
 
         // The object a light belongs to: its node below a cell's root (a lamp's model, an invisible light, an actor
-        // carrying a torch). Null for lights outside the cells.
+        // carrying a torch), or the player's (RenderingManager's "Player Root", below the scene root). Null for lights
+        // outside the cells.
         osg::Node* owningObject(SceneUtil::LightSource* light)
         {
             osg::Node* node = light;
             for (int depth = 0; depth < 64 && node && node->getNumParents() > 0; ++depth)
             {
+                if (node->getName() == "Player Root")
+                    return node;
                 osg::Node* parent = node->getParent(0);
                 if (parent->getName() == "Cell Root")
                     return node;
@@ -301,8 +306,12 @@ namespace MWRender
             osg::Node* mObject;
             float mReach;
             float mDistance;
+            bool mDynamic = false;
         };
         std::vector<Candidate> candidates;
+        // the player's torch, with [Shadows] player light shadows: its maps follow it (the brightest the player carries)
+        const bool playerLight = Settings::shadows().mPlayerLightShadows;
+        std::optional<Candidate> carried;
         const float radiusMultiplier = mLightRoot->getPointLightRadiusMultiplier();
         for (const auto& transform : mLightRoot->getLights())
         {
@@ -310,6 +319,13 @@ namespace MWRender
             if (source->getLight(0)->getDiffuse().x() < 0.f) // a negative light darkens; nothing to shadow
                 continue;
             osg::Node* object = owningObject(source);
+            if (object && playerLight && (object->getNodeMask() & Mask_Player))
+            {
+                const float reach = 2.f * source->getRadius() * radiusMultiplier;
+                if (!carried || reach > carried->mReach)
+                    carried = Candidate{ &transform, object, reach, -1e9f, true };
+                continue;
+            }
             if (!object || (object->getNodeMask() & (Mask_Actor | Mask_Player)))
                 continue;
             const osg::Vec3f position = transform.mWorldMatrix.getTrans();
@@ -336,6 +352,8 @@ namespace MWRender
         mMotion = std::move(motion);
         std::sort(candidates.begin(), candidates.end(),
             [](const Candidate& a, const Candidate& b) { return a.mDistance < b.mDistance; });
+        if (carried)
+            candidates.insert(candidates.begin(), *carried);
         if (candidates.size() > maxSlots)
             candidates.resize(maxSlots);
 
@@ -367,6 +385,7 @@ namespace MWRender
             spec.mReach = candidate.mReach;
             spec.mExclude = candidate.mObject;
             spec.mRank = static_cast<int>(&candidate - candidates.data());
+            spec.mDynamic = candidate.mDynamic;
             staticSlots[id] = static_cast<int>(slot);
         }
         mShadowManager->setLampStatics(std::move(statics));

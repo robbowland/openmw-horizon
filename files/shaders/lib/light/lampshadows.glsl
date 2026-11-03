@@ -78,6 +78,23 @@ uniform sampler2DShadow lampStaticAtlas;
 // each slot's lamp (where its maps were drawn) and their far plane; w 0 while the slot has no complete maps
 uniform vec4 lampStaticLight[LAMP_STATIC_SLOTS];
 
+// the moving light's slot (the player's torch; -1: none) and the origin and far plane of each of its faces, which are
+// redrawn in turn where it is
+uniform float lampDynamicSlot;
+uniform vec4 lampDynamicFaces[6];
+
+// A point's place on a face: its distance along the face's axis and its coordinates across it (MWShadowTechnique's
+// face views: +x, -x, +y, -y, +z, -z).
+void lampStaticOnFace(float face, vec3 v, out float d, out vec2 xy)
+{
+    if (face < 0.5) { d = v.x; xy = vec2(-v.y, v.z); }
+    else if (face < 1.5) { d = -v.x; xy = vec2(v.y, v.z); }
+    else if (face < 2.5) { d = v.y; xy = vec2(v.x, v.z); }
+    else if (face < 3.5) { d = -v.y; xy = vec2(-v.x, v.z); }
+    else if (face < 4.5) { d = v.z; xy = vec2(-v.x, v.y); }
+    else { d = -v.z; xy = vec2(v.x, v.y); }
+}
+
 // 1 lit, 0 where the world hides the point from the light.
 float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 viewToWorld)
 {
@@ -88,36 +105,38 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     vec4 lamp = lampStaticLight[slot];
     if (lamp.w <= 0.0)
         return 1.0;
-    vec3 toPoint = (viewToWorld * vec4(viewPos, 1.0)).xyz - lamp.xyz;
+    vec3 worldPos = (viewToWorld * vec4(viewPos, 1.0)).xyz;
+    vec3 toPoint = worldPos - lamp.xyz;
     float tanHalf = LAMP_STATIC_FACE_SIZE / (LAMP_STATIC_FACE_SIZE - 2.0 * LAMP_STATIC_BORDER);
     // a texel's width at this distance; the point moves that far off its surface, and towards the lamp (acne)
     vec3 a = abs(toPoint);
     float texelWorld = 2.0 * tanHalf * max(a.x, max(a.y, a.z)) / LAMP_STATIC_FACE_SIZE;
-    toPoint += normalize(mat3(viewToWorld) * viewNormal) * (1.5 * texelWorld);
+    vec3 offset = normalize(mat3(viewToWorld) * viewNormal) * (1.5 * texelWorld);
+    toPoint += offset;
     a = abs(toPoint);
-    // the face along the major axis and the point's place on it (MWShadowTechnique's face views)
+    // the face along the major axis
     float face;
+    if (a.x >= a.y && a.x >= a.z)
+        face = toPoint.x > 0.0 ? 0.0 : 1.0;
+    else if (a.y >= a.z)
+        face = toPoint.y > 0.0 ? 2.0 : 3.0;
+    else
+        face = toPoint.z > 0.0 ? 4.0 : 5.0;
+    float farPlane = lamp.w;
+    if (abs(slotValue - lampDynamicSlot) < 0.5)
+    {
+        // a moving light: through the origin this face was drawn from
+        vec4 origin = lampDynamicFaces[int(face + 0.5)];
+        toPoint = worldPos + offset - origin.xyz;
+        farPlane = origin.w;
+    }
     float d;
     vec2 xy;
-    if (a.x >= a.y && a.x >= a.z)
-    {
-        if (toPoint.x > 0.0) { face = 0.0; d = toPoint.x; xy = vec2(-toPoint.y, toPoint.z); }
-        else { face = 1.0; d = -toPoint.x; xy = vec2(toPoint.y, toPoint.z); }
-    }
-    else if (a.y >= a.z)
-    {
-        if (toPoint.y > 0.0) { face = 2.0; d = toPoint.y; xy = vec2(toPoint.x, toPoint.z); }
-        else { face = 3.0; d = -toPoint.y; xy = vec2(-toPoint.x, toPoint.z); }
-    }
-    else
-    {
-        if (toPoint.z > 0.0) { face = 4.0; d = toPoint.z; xy = vec2(-toPoint.x, toPoint.y); }
-        else { face = 5.0; d = -toPoint.z; xy = vec2(toPoint.x, toPoint.y); }
-    }
-    float farPlane = lamp.w;
+    lampStaticOnFace(face, toPoint, d, xy);
     if (d <= LAMP_STATIC_NEAR || d >= farPlane)
         return 1.0;
-    vec2 local = 0.5 + 0.5 * xy / (d * tanHalf);
+    vec2 local = clamp(0.5 + 0.5 * xy / (d * tanHalf), vec2(LAMP_STATIC_BORDER / LAMP_STATIC_FACE_SIZE),
+        vec2(1.0 - LAMP_STATIC_BORDER / LAMP_STATIC_FACE_SIZE));
     float index = float(slot) * 6.0 + face;
     vec2 cell = vec2(mod(index, LAMP_STATIC_COLUMNS), floor(index / LAMP_STATIC_COLUMNS));
     vec2 uv = (cell + local) / vec2(LAMP_STATIC_COLUMNS, LAMP_STATIC_ROWS);

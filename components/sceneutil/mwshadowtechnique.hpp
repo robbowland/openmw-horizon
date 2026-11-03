@@ -365,6 +365,9 @@ namespace SceneUtil {
             float mReach = 0.f; // the far plane (twice the light's radius, as Rafael's lighting)
             osg::observer_ptr<osg::Node> mExclude; // the lamp's own object (its housing would shadow everything)
             int mRank = 0; // the lamp's place by distance from the player: nearer lamps get their maps first
+            // a light that moves (the player's torch): its faces are redrawn in turn where it is, each keeping the origin
+            // it was drawn from (receivers project through that face's origin)
+            bool mDynamic = false;
         };
         static constexpr unsigned int sMaxLampStatics = 42; // six faces each, in a 16 x 16 atlas of faces
         static constexpr unsigned int sLampStaticColumns = 16;
@@ -497,6 +500,8 @@ namespace SceneUtil {
             float mReach = 0.f;
             osg::observer_ptr<osg::Node> mExclude;
             unsigned int mDrawnFaces = 0; // a bit per face drawn since the slot got its lamp
+            bool mDynamic = false;
+            osg::Vec3f mFaceOrigin[6]; // where each face was drawn from
         };
         bool                                    _lampStaticMode = false;
         unsigned int                            _lampStaticCasterMask = ~0u;

@@ -47,6 +47,7 @@ namespace Settings
         SettingValue<bool> mOutdoorLampShadows{ mIndex, "Shadows", "outdoor lamp shadows" };
         SettingValue<bool> mIndoorLampStaticShadows{ mIndex, "Shadows", "indoor lamp static shadows" };
         SettingValue<bool> mOutdoorLampStaticShadows{ mIndex, "Shadows", "outdoor lamp static shadows" };
+        SettingValue<bool> mPlayerLightShadows{ mIndex, "Shadows", "player light shadows" };
         SettingValue<bool> mSoftShadows{ mIndex, "Shadows", "soft shadows" };
         SettingValue<int> mShadowUpdateInterval{ mIndex, "Shadows", "shadow update interval",
             makeClampSanitizerInt(1, 4) };
