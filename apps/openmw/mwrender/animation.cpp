@@ -64,6 +64,7 @@
 #include "rotatecontroller.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
+#include "windowlights.hpp"
 
 namespace
 {
@@ -2178,6 +2179,14 @@ namespace MWRender
         {
             AddSwitchCallbacksVisitor visitor;
             mObjectRoot->accept(visitor);
+            // daylight through the window, indoors
+            if (Settings::shaders().mWindowLight > 0.f && ptr.isInCell() && !ptr.getCell()->getCell()->isExterior())
+            {
+                const osg::Vec3f pos = ptr.getRefData().getPosition().asVec3();
+                WindowLights::addWindowLight(mObjectRoot,
+                    ptr.getCellRef().getRefId().toDebugString() + " at " + std::to_string(static_cast<int>(pos.x()))
+                        + "," + std::to_string(static_cast<int>(pos.y())) + "," + std::to_string(static_cast<int>(pos.z())));
+            }
         }
 
         if (Settings::game().mGraphicHerbalism && ptr.getRefData().getCustomData() != nullptr

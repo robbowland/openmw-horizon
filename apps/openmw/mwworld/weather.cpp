@@ -1,5 +1,7 @@
 #include "weather.hpp"
 
+#include <array>
+
 #include <components/esm/stringrefid.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
@@ -22,6 +24,7 @@
 
 #include "../mwrender/renderingmanager.hpp"
 #include "../mwrender/sky.hpp"
+#include "../mwrender/windowlights.hpp"
 
 #include "cellstore.hpp"
 #include "esmstore.hpp"
@@ -856,6 +859,7 @@ namespace MWWorld
             mWindSpeed = 0.f;
             mCurrentWindSpeed = 0.f;
             mNextWindSpeed = 0.f;
+            updateWindowDaylight(time.getHour());
             return;
         }
 
@@ -1263,6 +1267,60 @@ namespace MWWorld
         }
         if (mTransitionFactor > 0.f && !mWeatherStore->search(mCurrentWeather))
             mTransitionFactor = 0.f;
+    }
+
+    void WeatherManager::updateWindowDaylight(float gameHour) const
+    {
+        // Daylight through interior windows (MWRender::WindowLights), after Glow in the Dahrk's MWSE interior lights:
+        // the outside sun colour, the weather's brightness (its table), and a ramp up through sunrise and down through
+        // sunset, nothing at night.
+        const float strength = Settings::shaders().mWindowLight;
+        const Weather* current = mWeatherStore->search(mCurrentWeather);
+        if (strength <= 0.f || current == nullptr)
+        {
+            MWRender::WindowLights::setDaylight(osg::Vec4f());
+            return;
+        }
+        const auto brightness = [](const Weather& weather) {
+            // the vanilla weathers' record ids (ESM::Region's); another weather counts as 0.7
+            static const std::array<std::pair<ESM::RefId, float>, 10> table = { {
+                { ESM::RefId::stringRefId("Clear"), 1.f },
+                { ESM::RefId::stringRefId("Cloudy"), 0.9f },
+                { ESM::RefId::stringRefId("Foggy"), 0.5f },
+                { ESM::RefId::stringRefId("Overcast"), 0.6f },
+                { ESM::RefId::stringRefId("Rain"), 0.4f },
+                { ESM::RefId::stringRefId("Thunderstorm"), 0.3f },
+                { ESM::RefId::stringRefId("Ashstorm"), 0.5f },
+                { ESM::RefId::stringRefId("Blight"), 0.5f },
+                { ESM::RefId::stringRefId("Snow"), 0.7f },
+                { ESM::RefId::stringRefId("Blizzard"), 0.6f },
+            } };
+            for (const auto& [id, value] : table)
+                if (weather.mId == id)
+                    return value;
+            return 0.7f;
+        };
+        const Weather* next = mWeatherStore->search(mNextWeather);
+        MWRender::WeatherResult result;
+        float weatherBrightness = brightness(*current);
+        if (next != nullptr)
+        {
+            result = calculateTransitionResult(*current, *next, 1 - mTransitionFactor, gameHour);
+            weatherBrightness += (brightness(*next) - weatherBrightness) * (1 - mTransitionFactor);
+        }
+        else
+            result = calculateResult(*current, gameHour);
+        float ramp = 0.f;
+        const TimeOfDaySettings& t = mTimeSettings;
+        if (gameHour >= t.mDayStart && gameHour <= t.mDayEnd)
+            ramp = 1.f;
+        else if (gameHour > t.mNightEnd && gameHour < t.mDayStart)
+            ramp = (gameHour - t.mNightEnd) / std::max(0.01f, t.mDayStart - t.mNightEnd);
+        else if (gameHour > t.mDayEnd && gameHour < t.mNightStart)
+            ramp = (t.mNightStart - gameHour) / std::max(0.01f, t.mNightStart - t.mDayEnd);
+        osg::Vec4f colour = result.mSunColor * (strength * weatherBrightness * ramp);
+        colour.a() = 1.f;
+        MWRender::WindowLights::setDaylight(colour);
     }
 
     MWRender::WeatherResult WeatherManager::calculateWeatherResult(

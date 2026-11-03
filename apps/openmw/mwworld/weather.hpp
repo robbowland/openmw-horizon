@@ -416,6 +416,8 @@ namespace MWWorld
 
         float getWindSpeed() const;
         NightDayMode getNightDayMode() const;
+        /// Indoors: the colour of the light through the windows (MWRender::WindowLights), from the weather outside.
+        void updateWindowDaylight(float gameHour) const;
 
         /// Are we in an ash or blight storm?
         bool isInStorm() const;
