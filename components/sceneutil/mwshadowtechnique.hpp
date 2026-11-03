@@ -370,10 +370,13 @@ namespace SceneUtil {
             float mReach = 0.f; // the far plane (twice the light's radius, as Rafael's lighting)
             osg::observer_ptr<osg::Node> mExclude; // the lamp's own object (its housing would shadow everything)
             int mRank = 0; // the lamp's place by distance from the player: nearer lamps get their maps first
-            // a light that moves (the player's torch): its faces are redrawn in turn where it is, each keeping the origin
-            // it was drawn from (receivers project through that face's origin)
+            // a light that moves (a torch someone carries): its faces are redrawn in turn where it is, each keeping the
+            // origin it was drawn from (receivers project through that face's origin)
             bool mDynamic = false;
+            // the player's own light: two faces a frame of its own; the lights others carry share two
+            bool mPlayer = false;
         };
+        static constexpr unsigned int sMaxLampDynamic = 4; // moving lights with slots: the player's and three carried
         static constexpr unsigned int sMaxLampStatics = 42; // six faces each, in a 16 x 16 atlas of faces
         static constexpr unsigned int sLampStaticColumns = 16;
         static constexpr unsigned int sLampStaticFaceSize = 256;

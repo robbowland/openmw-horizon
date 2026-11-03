@@ -95,13 +95,13 @@ float lampTileVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lig
 #endif
 
 uniform sampler2DShadow lampStaticAtlas;
-// each slot's lamp (where its maps were drawn) and their far plane; w 0 while the slot has no complete maps
+#define LAMP_DYNAMIC_LIGHTS 4
+// each slot's lamp (where its maps were drawn) and their far plane; w 0 while the slot has no complete maps, and for a
+// moving light (a torch someone carries) minus one more than its index among the moving lights
 uniform vec4 lampStaticLight[LAMP_STATIC_SLOTS];
 
-// the moving light's slot (the player's torch; -1: none) and the origin and far plane of each of its faces, which are
-// redrawn in turn where it is
-uniform float lampDynamicSlot;
-uniform vec4 lampDynamicFaces[6];
+// the origin and far plane of each moving light's faces (moving light x 6 + face), which are redrawn in turn where it is
+uniform vec4 lampDynamicFaces[LAMP_DYNAMIC_LIGHTS * 6];
 
 // A point's place on a face: its distance along the face's axis and its coordinates across it (MWShadowTechnique's
 // face views: +x, -x, +y, -y, +z, -z).
@@ -186,7 +186,7 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
         return 1.0;
     int slot = int(slotValue + 0.5);
     vec4 lamp = lampStaticLight[slot];
-    if (lamp.w <= 0.0)
+    if (lamp.w == 0.0)
         return 1.0;
     vec3 worldPos = (viewToWorld * vec4(viewPos, 1.0)).xyz;
     vec3 toPoint = worldPos - lamp.xyz;
@@ -199,17 +199,18 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     toPoint += offset;
     float face = lampStaticMajorFace(toPoint);
     float farPlane = lamp.w;
-    if (abs(slotValue - lampDynamicSlot) < 0.5)
+    if (lamp.w < 0.0)
     {
         // A moving light: through the origin the face was drawn from, choosing the face again from there (near a
         // seam the faces' origins differ by a few frames of travel); lit where they still disagree.
-        vec4 origin = lampDynamicFaces[int(face + 0.5)];
+        int faces = int(-lamp.w - 0.5) * 6;
+        vec4 origin = lampDynamicFaces[faces + int(face + 0.5)];
         toPoint = worldPos + offset - origin.xyz;
         float fromOrigin = lampStaticMajorFace(toPoint);
         if (fromOrigin != face)
         {
             face = fromOrigin;
-            origin = lampDynamicFaces[int(face + 0.5)];
+            origin = lampDynamicFaces[faces + int(face + 0.5)];
             toPoint = worldPos + offset - origin.xyz;
             if (lampStaticMajorFace(toPoint) != face)
                 return 1.0;

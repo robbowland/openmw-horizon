@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/constants.hpp>
@@ -2324,8 +2325,11 @@ namespace
     // Faces drawn in one frame for lamps that need all of theirs (one lamp), and faces refreshed each frame.
     constexpr unsigned int sLampStaticFillFaces = 6;
     constexpr unsigned int sLampStaticRefreshFaces = 1;
-    // Faces of a moving light (the player's torch) redrawn each frame where it is: the whole cube every three frames.
+    // Faces of the player's light redrawn each frame where it is (the whole cube every three frames), and of the
+    // lights others carry, shared between them; and how far a carried light moves before its faces are redrawn.
     constexpr unsigned int sLampDynamicFaces = 2;
+    constexpr unsigned int sLampCarriedFaces = 2;
+    constexpr float sLampCarriedMove = 12.f;
 }
 
 void MWShadowTechnique::setLampStaticMode(bool enabled)
@@ -2422,12 +2426,24 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
         }
     }
 
-    // A moving light's faces furthest from where it is now, while it moves.
+    // A moving light's faces furthest from where it is now, while it moves: the player's two a frame, the most out of
+    // date of the lights others carry two a frame between them.
+    std::vector<std::pair<float, unsigned int>> carried; // how far each face's origin is behind (squared), slot x 6 + face
     for (unsigned int slot = 0; slot < sMaxLampStatics; ++slot)
     {
         const LampStaticState& state = _lampStaticStates[slot];
         if (!state.mDynamic || state.mDrawnFaces != 0x3f)
             continue;
+        if (!_lampStaticSpecs[slot].mPlayer)
+        {
+            for (unsigned int face = 0; face < 6; ++face)
+            {
+                const float behind = (state.mFaceOrigin[face] - state.mPosition).length2();
+                if (behind > sLampCarriedMove * sLampCarriedMove)
+                    carried.emplace_back(behind, slot * 6 + face);
+            }
+            continue;
+        }
         std::array<unsigned int, 6> order{ 0, 1, 2, 3, 4, 5 };
         std::sort(order.begin(), order.end(), [&](unsigned int a, unsigned int b) {
             return (state.mFaceOrigin[a] - state.mPosition).length2() > (state.mFaceOrigin[b] - state.mPosition).length2();
@@ -2437,6 +2453,10 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
             if ((state.mFaceOrigin[order[k]] - state.mPosition).length2() > 6.f * 6.f)
                 faces.emplace_back(slot, order[k]);
     }
+    const std::size_t carriedFaces = std::min<std::size_t>(sLampCarriedFaces, carried.size());
+    std::partial_sort(carried.begin(), carried.begin() + carriedFaces, carried.end(), std::greater<>());
+    for (std::size_t k = 0; k < carriedFaces; ++k)
+        faces.emplace_back(carried[k].second / 6, carried[k].second % 6);
 
     for (const auto& [slot, face] : faces)
         cullLampStaticFace(cv, slot, face);
@@ -2533,24 +2553,29 @@ void MWShadowTechnique::assignLampUniforms(osgUtil::CullVisitor& cv, Uniforms& u
     if (_lampStaticMode)
     {
         findOrAdd("lampStaticAtlas", osg::Uniform::INT, 1)->set(getLampStaticAtlasUnit());
-        // each slot's lamp where its maps were drawn and their far plane; 0 while the slot has no complete maps
+        // each slot's lamp where its maps were drawn and their far plane; 0 while the slot has no complete maps; a
+        // moving light's w is minus one more than its index among the moving lights
         osg::ref_ptr<osg::Uniform> lights = findOrAdd("lampStaticLight", osg::Uniform::FLOAT_VEC4, sMaxLampStatics);
-        // the moving light's slot (-1: none) and each of its faces' origins
-        osg::ref_ptr<osg::Uniform> dynamicSlot = findOrAdd("lampDynamicSlot", osg::Uniform::FLOAT, 1);
-        osg::ref_ptr<osg::Uniform> dynamicFaces = findOrAdd("lampDynamicFaces", osg::Uniform::FLOAT_VEC4, 6);
-        dynamicSlot->set(-1.f);
+        // each moving light's faces' origins and far plane (moving light x 6 + face)
+        osg::ref_ptr<osg::Uniform> dynamicFaces
+            = findOrAdd("lampDynamicFaces", osg::Uniform::FLOAT_VEC4, sMaxLampDynamic * 6);
+        unsigned int dynamic = 0;
         for (unsigned int slot = 0; slot < sMaxLampStatics; ++slot)
         {
             const bool drawn = slot < _lampStaticStates.size() && _lampStaticStates[slot].mDrawnFaces == 0x3f;
             const LampStaticState* state = drawn ? &_lampStaticStates[slot] : nullptr;
+            if (state && state->mDynamic && dynamic == sMaxLampDynamic)
+                state = nullptr;
             const float farPlane = state ? std::max(sLampStaticNear + 1.f, state->mReach) : 0.f;
-            lights->setElement(slot, state ? osg::Vec4f(state->mPosition, farPlane) : osg::Vec4f());
             if (state && state->mDynamic)
             {
-                dynamicSlot->set(static_cast<float>(slot));
                 for (unsigned int face = 0; face < 6; ++face)
-                    dynamicFaces->setElement(face, osg::Vec4f(state->mFaceOrigin[face], farPlane));
+                    dynamicFaces->setElement(dynamic * 6 + face, osg::Vec4f(state->mFaceOrigin[face], farPlane));
+                lights->setElement(slot, osg::Vec4f(state->mPosition, -1.f - static_cast<float>(dynamic)));
+                ++dynamic;
             }
+            else
+                lights->setElement(slot, state ? osg::Vec4f(state->mPosition, farPlane) : osg::Vec4f());
         }
     }
 }

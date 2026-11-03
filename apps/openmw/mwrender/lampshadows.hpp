@@ -77,6 +77,8 @@ namespace MWRender
         };
         std::map<int, LightMotion> mMotion;
         unsigned int mFrame = 0;
+        std::size_t mCarriedSeen = 0; // lights actors carry, last frame (for the log)
+        std::size_t mCarriedChosen = 0;
 
         /// Static lamp shadows: the lamps nearest the player get slots (fixed lamps, not carried ones). Fills the light
         /// id -> slot map the light lists carry.

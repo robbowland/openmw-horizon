@@ -399,7 +399,8 @@ namespace MWRender
         }
         Log(Debug::Info) << "LAMP_TILES " << mTiles.size() << " of " << byLight.size() << " lamps, " << actors.size()
                          << " actors in range; static slots "
-                         << std::count_if(mStaticSlots.begin(), mStaticSlots.end(), [](int id) { return id >= 0; });
+                         << std::count_if(mStaticSlots.begin(), mStaticSlots.end(), [](int id) { return id >= 0; })
+                         << "; carried lights " << mCarriedChosen << " of " << mCarriedSeen;
     }
 
     void LampShadows::updateStatics(const osg::Vec3f& playerPosition, std::map<int, int>& staticSlots)
@@ -417,7 +418,8 @@ namespace MWRender
             return;
         }
 
-        // Fixed lamps (not carried by an actor, not moving), nearest the player first by the edge of their light.
+        // Fixed lamps (not carried by an actor, not moving), nearest the player first by the edge of their light; before
+        // them the lights carried by the player and the actors nearest the player, whose maps follow them.
         ++mFrame;
         std::map<int, LightMotion> motion;
         struct Candidate
@@ -427,11 +429,15 @@ namespace MWRender
             float mReach;
             float mDistance;
             bool mDynamic = false;
+            bool mPlayer = false;
         };
         std::vector<Candidate> candidates;
         // the player's torch, with [Shadows] player light shadows: its maps follow it (the brightest the player carries)
         const bool playerLight = Settings::shadows().mPlayerLightShadows;
         std::optional<Candidate> carried;
+        // the lights actors carry, with [Shadows] carried light shadows: each actor's brightest
+        const unsigned int carriedCount = Settings::shadows().mCarriedLightShadows;
+        std::map<osg::Node*, Candidate> carriedByActors;
         const float radiusMultiplier = mLightRoot->getPointLightRadiusMultiplier();
         for (const auto& transform : mLightRoot->getLights())
         {
@@ -443,7 +449,21 @@ namespace MWRender
             {
                 const float reach = 2.f * source->getRadius() * radiusMultiplier;
                 if (!carried || reach > carried->mReach)
-                    carried = Candidate{ &transform, object, reach, -1e9f, true };
+                    carried = Candidate{ &transform, object, reach, -1e9f, true, true };
+                continue;
+            }
+            if (object && carriedCount > 0 && (object->getNodeMask() & Mask_Actor)
+                && !(object->getNodeMask() & Mask_Player))
+            {
+                const float reach = 2.f * source->getRadius() * radiusMultiplier;
+                float distance = (transform.mWorldMatrix.getTrans() - playerPosition).length() - reach;
+                // as a lamp, a carried light with a slot keeps it until clearly further than the others
+                if (std::find(mStaticSlots.begin(), mStaticSlots.end(), source->getId()) != mStaticSlots.end())
+                    distance -= 256.f;
+                const auto [it, added]
+                    = carriedByActors.try_emplace(object, Candidate{ &transform, object, reach, distance, true });
+                if (!added && reach > it->second.mReach)
+                    it->second = Candidate{ &transform, object, reach, distance, true };
                 continue;
             }
             if (!object || (object->getNodeMask() & (Mask_Actor | Mask_Player)))
@@ -472,6 +492,16 @@ namespace MWRender
         mMotion = std::move(motion);
         std::sort(candidates.begin(), candidates.end(),
             [](const Candidate& a, const Candidate& b) { return a.mDistance < b.mDistance; });
+        std::vector<Candidate> carriedByOthers;
+        for (const auto& [actor, candidate] : carriedByActors)
+            carriedByOthers.push_back(candidate);
+        std::sort(carriedByOthers.begin(), carriedByOthers.end(),
+            [](const Candidate& a, const Candidate& b) { return a.mDistance < b.mDistance; });
+        if (carriedByOthers.size() > carriedCount)
+            carriedByOthers.resize(carriedCount);
+        mCarriedSeen = carriedByActors.size();
+        mCarriedChosen = carriedByOthers.size();
+        candidates.insert(candidates.begin(), carriedByOthers.begin(), carriedByOthers.end());
         if (carried)
             candidates.insert(candidates.begin(), *carried);
         if (candidates.size() > maxSlots)
@@ -506,6 +536,7 @@ namespace MWRender
             spec.mExclude = candidate.mObject;
             spec.mRank = static_cast<int>(&candidate - candidates.data());
             spec.mDynamic = candidate.mDynamic;
+            spec.mPlayer = candidate.mPlayer;
             staticSlots[id] = static_cast<int>(slot);
         }
         mShadowManager->setLampStatics(std::move(statics));
