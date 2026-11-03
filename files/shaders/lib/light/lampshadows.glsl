@@ -96,8 +96,9 @@ float lampTileVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lig
 
 uniform sampler2DShadow lampStaticAtlas;
 #define LAMP_DYNAMIC_LIGHTS 4
-// each slot's lamp (where its maps were drawn) and their far plane; w 0 while the slot has no complete maps, and for a
-// moving light (a torch someone carries) minus one more than its index among the moving lights
+// each slot's lamp (where its maps were drawn) and their far plane, in whole units; w 0 while the slot has no complete
+// maps, and for a moving light (a torch someone carries) minus one more than its index among the moving lights; the
+// fraction of w is how much of the lamp's shadow shows (x 0.99: it fades in and out as the lamp gets and leaves a slot)
 uniform vec4 lampStaticLight[LAMP_STATIC_SLOTS];
 
 // the origin and far plane of each moving light's faces (moving light x 6 + face), which are redrawn in turn where it is
@@ -186,7 +187,9 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
         return 1.0;
     int slot = int(slotValue + 0.5);
     vec4 lamp = lampStaticLight[slot];
-    if (lamp.w == 0.0)
+    float code = abs(lamp.w);
+    float fade = fract(code) / 0.99;
+    if (fade <= 0.0)
         return 1.0;
     vec3 worldPos = (viewToWorld * vec4(viewPos, 1.0)).xyz;
     vec3 toPoint = worldPos - lamp.xyz;
@@ -198,12 +201,12 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     vec3 offset = normalize(mat3(viewToWorld) * viewNormal) * ((LAMP_STATIC_FILTER_RADIUS + 0.5) * texelWorld);
     toPoint += offset;
     float face = lampStaticMajorFace(toPoint);
-    float farPlane = lamp.w;
+    float farPlane = floor(code);
     if (lamp.w < 0.0)
     {
         // A moving light: through the origin the face was drawn from, choosing the face again from there (near a
         // seam the faces' origins differ by a few frames of travel); lit where they still disagree.
-        int faces = int(-lamp.w - 0.5) * 6;
+        int faces = (int(farPlane + 0.5) - 1) * 6;
         vec4 origin = lampDynamicFaces[faces + int(face + 0.5)];
         toPoint = worldPos + offset - origin.xyz;
         float fromOrigin = lampStaticMajorFace(toPoint);
@@ -232,7 +235,7 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     float reference = max(nearPlane, d - LAMP_STATIC_FILTER_RADIUS * texelWorld - 1.0);
     float depth = 0.5 * ((farPlane + nearPlane) / (farPlane - nearPlane)
         - 2.0 * farPlane * nearPlane / ((farPlane - nearPlane) * reference)) + 0.5;
-    return lampStaticFiltered(uv, depth);
+    return mix(1.0, lampStaticFiltered(uv, depth), fade);
 }
 
 #endif

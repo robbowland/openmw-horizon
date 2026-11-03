@@ -20,6 +20,7 @@
 #include "mwshadowtechnique.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <functional>
 
@@ -2330,6 +2331,8 @@ namespace
     constexpr unsigned int sLampDynamicFaces = 2;
     constexpr unsigned int sLampCarriedFaces = 2;
     constexpr float sLampCarriedMove = 12.f;
+    // A lamp's shadows fade in once its maps are drawn, and out when it leaves its slot: half a second at 60 fps.
+    constexpr float sLampStaticFadeStep = 1.f / 30.f;
 }
 
 void MWShadowTechnique::setLampStaticMode(bool enabled)
@@ -2384,15 +2387,21 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
         }
         // a fixed lamp that moved away from its maps; a moving light that jumped (a teleport, a door) since last frame
         const bool moved = (state.mPosition - spec->mPosition).length2() > sLampStaticMove * sLampStaticMove;
-        if (state.mLightId != spec->mLightId || state.mReach != spec->mReach || state.mDynamic != spec->mDynamic || moved)
+        // whole units: the receivers read the fade from the fraction beside it
+        const float reach = std::ceil(spec->mReach);
+        if (state.mLightId != spec->mLightId || state.mReach != reach || state.mDynamic != spec->mDynamic || moved)
         {
             state.mLightId = spec->mLightId;
             state.mPosition = spec->mPosition;
-            state.mReach = spec->mReach;
+            state.mReach = reach;
             state.mExclude = spec->mExclude;
             state.mDynamic = spec->mDynamic;
             state.mDrawnFaces = 0;
+            state.mFade = 0.f;
         }
+        if (state.mDrawnFaces == 0x3f)
+            state.mFade = spec->mLeaving ? std::max(0.f, state.mFade - sLampStaticFadeStep)
+                                         : std::min(1.f, state.mFade + sLampStaticFadeStep);
         // a moving light's next faces are drawn where it is now
         if (spec->mDynamic)
             state.mPosition = spec->mPosition;
@@ -2401,8 +2410,11 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
     // Whole lamps (all six faces in the same frame, so a lamp is never half old and half new), the nearest first;
     // and one face of the drawn lamps in turn, for doors, items and anything else that moved.
     std::vector<unsigned int> incomplete;
+    // (a leaving lamp is not drawn again)
+    const auto leaving
+        = [&](unsigned int slot) { return slot < _lampStaticSpecs.size() && _lampStaticSpecs[slot].mLeaving; };
     for (unsigned int slot = 0; slot < sMaxLampStatics; ++slot)
-        if (_lampStaticStates[slot].mLightId >= 0 && _lampStaticStates[slot].mDrawnFaces != 0x3f)
+        if (_lampStaticStates[slot].mLightId >= 0 && _lampStaticStates[slot].mDrawnFaces != 0x3f && !leaving(slot))
             incomplete.push_back(slot);
     std::sort(incomplete.begin(), incomplete.end(), [&](unsigned int a, unsigned int b) {
         return _lampStaticSpecs[a].mRank < _lampStaticSpecs[b].mRank;
@@ -2419,7 +2431,7 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
     for (unsigned int i = 0; i < sMaxLampStatics * 6 && faces.size() < filled + sLampStaticRefreshFaces; ++i)
     {
         const unsigned int index = (_lampStaticRefresh + i) % (sMaxLampStatics * 6);
-        if (_lampStaticStates[index / 6].mDrawnFaces == 0x3f)
+        if (_lampStaticStates[index / 6].mDrawnFaces == 0x3f && !leaving(index / 6))
         {
             faces.emplace_back(index / 6, index % 6);
             _lampStaticRefresh = index + 1;
@@ -2432,7 +2444,7 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
     for (unsigned int slot = 0; slot < sMaxLampStatics; ++slot)
     {
         const LampStaticState& state = _lampStaticStates[slot];
-        if (!state.mDynamic || state.mDrawnFaces != 0x3f)
+        if (!state.mDynamic || state.mDrawnFaces != 0x3f || leaving(slot))
             continue;
         if (!_lampStaticSpecs[slot].mPlayer)
         {
@@ -2553,8 +2565,9 @@ void MWShadowTechnique::assignLampUniforms(osgUtil::CullVisitor& cv, Uniforms& u
     if (_lampStaticMode)
     {
         findOrAdd("lampStaticAtlas", osg::Uniform::INT, 1)->set(getLampStaticAtlasUnit());
-        // each slot's lamp where its maps were drawn and their far plane; 0 while the slot has no complete maps; a
-        // moving light's w is minus one more than its index among the moving lights
+        // each slot's lamp where its maps were drawn and their far plane (whole units); 0 while the slot has no complete
+        // maps; a moving light's w is minus one more than its index among the moving lights; the fraction of w is how
+        // much of the lamp's shadow shows (x 0.99)
         osg::ref_ptr<osg::Uniform> lights = findOrAdd("lampStaticLight", osg::Uniform::FLOAT_VEC4, sMaxLampStatics);
         // each moving light's faces' origins and far plane (moving light x 6 + face)
         osg::ref_ptr<osg::Uniform> dynamicFaces
@@ -2571,11 +2584,13 @@ void MWShadowTechnique::assignLampUniforms(osgUtil::CullVisitor& cv, Uniforms& u
             {
                 for (unsigned int face = 0; face < 6; ++face)
                     dynamicFaces->setElement(dynamic * 6 + face, osg::Vec4f(state->mFaceOrigin[face], farPlane));
-                lights->setElement(slot, osg::Vec4f(state->mPosition, -1.f - static_cast<float>(dynamic)));
+                lights->setElement(
+                    slot, osg::Vec4f(state->mPosition, -1.f - static_cast<float>(dynamic) - 0.99f * state->mFade));
                 ++dynamic;
             }
             else
-                lights->setElement(slot, state ? osg::Vec4f(state->mPosition, farPlane) : osg::Vec4f());
+                lights->setElement(
+                    slot, state ? osg::Vec4f(state->mPosition, farPlane + 0.99f * state->mFade) : osg::Vec4f());
         }
     }
 }

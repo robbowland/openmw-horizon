@@ -40,6 +40,10 @@ namespace MWRender
         // between two lamps both shadows show, each fading with its light, rather than one snapping to the other.
         constexpr float sSecondaryShare = 0.25f;
 
+        // Frames a lamp that leaves its static slot keeps it while its shadows fade out (MWShadowTechnique fades them
+        // over the same 30 frames).
+        constexpr unsigned int sStaticFadeFrames = 30;
+
         class LampShadowsUpdateCallback : public osg::NodeCallback
         {
         public:
@@ -507,19 +511,39 @@ namespace MWRender
         if (candidates.size() > maxSlots)
             candidates.resize(maxSlots);
 
-        // A chosen lamp keeps its slot; the others take the free ones.
+        // A chosen lamp keeps its slot; one no longer chosen keeps it while its shadows fade out (MWShadowTechnique),
+        // then the slot is free; the others take the free ones, the nearest first (when every slot is taken, a new
+        // lamp waits for one to fade out).
+        if (mStaticSlots.empty())
+        {
+            mStaticLeaving.clear();
+            mStaticSpecs.clear();
+        }
         mStaticSlots.resize(maxSlots, -1);
+        mStaticLeaving.resize(maxSlots, 0);
+        mStaticSpecs.resize(maxSlots);
         std::map<int, const Candidate*> chosen;
         for (const Candidate& candidate : candidates)
             chosen[candidate.mTransform->mLightSource->getId()] = &candidate;
-        for (int& id : mStaticSlots)
-            if (id >= 0 && !chosen.contains(id))
-                id = -1;
-        for (const auto& [id, candidate] : chosen)
+        for (unsigned int slot = 0; slot < maxSlots; ++slot)
         {
+            int& id = mStaticSlots[slot];
+            if (id < 0 || chosen.contains(id))
+                mStaticLeaving[slot] = 0;
+            else if (mStaticLeaving[slot] == 0)
+                mStaticLeaving[slot] = sStaticFadeFrames;
+            else if (--mStaticLeaving[slot] == 0)
+                id = -1;
+        }
+        for (const Candidate& candidate : candidates)
+        {
+            const int id = candidate.mTransform->mLightSource->getId();
             if (std::find(mStaticSlots.begin(), mStaticSlots.end(), id) != mStaticSlots.end())
                 continue;
-            *std::find(mStaticSlots.begin(), mStaticSlots.end(), -1) = id;
+            const auto free = std::find(mStaticSlots.begin(), mStaticSlots.end(), -1);
+            if (free == mStaticSlots.end())
+                break;
+            *free = id;
         }
 
         std::vector<Spec> statics(maxSlots);
@@ -528,8 +552,16 @@ namespace MWRender
             const int id = mStaticSlots[slot];
             if (id < 0)
                 continue;
-            const Candidate& candidate = *chosen.at(id);
             Spec& spec = statics[slot];
+            staticSlots[id] = static_cast<int>(slot);
+            const auto found = chosen.find(id);
+            if (found == chosen.end())
+            {
+                spec = mStaticSpecs[slot];
+                spec.mLeaving = true;
+                continue;
+            }
+            const Candidate& candidate = *found->second;
             spec.mLightId = id;
             spec.mPosition = candidate.mTransform->mWorldMatrix.getTrans();
             spec.mReach = candidate.mReach;
@@ -537,7 +569,7 @@ namespace MWRender
             spec.mRank = static_cast<int>(&candidate - candidates.data());
             spec.mDynamic = candidate.mDynamic;
             spec.mPlayer = candidate.mPlayer;
-            staticSlots[id] = static_cast<int>(slot);
+            mStaticSpecs[slot] = spec;
         }
         mShadowManager->setLampStatics(std::move(statics));
     }

@@ -375,6 +375,8 @@ namespace SceneUtil {
             bool mDynamic = false;
             // the player's own light: two faces a frame of its own; the lights others carry share two
             bool mPlayer = false;
+            // no longer chosen: its shadows fade out, then the slot is free
+            bool mLeaving = false;
         };
         static constexpr unsigned int sMaxLampDynamic = 4; // moving lights with slots: the player's and three carried
         static constexpr unsigned int sMaxLampStatics = 42; // six faces each, in a 16 x 16 atlas of faces
@@ -511,6 +513,7 @@ namespace SceneUtil {
             unsigned int mDrawnFaces = 0; // a bit per face drawn since the slot got its lamp
             bool mDynamic = false;
             osg::Vec3f mFaceOrigin[6]; // where each face was drawn from
+            float mFade = 0.f; // how much of its shadow shows: up to 1 once drawn, down to 0 while leaving
         };
         bool                                    _lampStaticMode = false;
         unsigned int                            _lampStaticCasterMask = ~0u;

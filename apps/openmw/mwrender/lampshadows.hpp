@@ -8,6 +8,8 @@
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
 
+#include <components/sceneutil/mwshadowtechnique.hpp>
+
 #include "../mwworld/ptr.hpp"
 
 namespace osg
@@ -68,6 +70,10 @@ namespace MWRender
         std::map<const MWWorld::LiveCellRefBase*, int> mChoices;
         // static lamp shadows: the light id of each slot (-1: free); a lamp keeps its slot, and its maps, while chosen
         std::vector<int> mStaticSlots;
+        // a lamp no longer chosen keeps its slot while its shadows fade out: the frames left (0: chosen or free), and
+        // each slot's last spec
+        std::vector<unsigned int> mStaticLeaving;
+        std::vector<SceneUtil::MWShadowTechnique::LampStaticSpec> mStaticSpecs;
         // lights seen moving (a lantern a script carries about): left out for a while, their maps would be redrawn on
         // and on; by light id, where it was last frame and the frame it may come back
         struct LightMotion
