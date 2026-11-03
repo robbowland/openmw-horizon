@@ -630,6 +630,11 @@ namespace MWRender
         needsAdjusting = isInterior && (!Settings::shaders().mClassicFalloff || Settings::shaders().mClusteredLighting);
 
         osg::Vec4f ambient = SceneUtil::colourFromRGB(cell.getMood().mAmbiantColor);
+        if (isInterior)
+        {
+            const float strength = Settings::shaders().mInteriorAmbientStrength;
+            ambient = osg::Vec4f(ambient.r() * strength, ambient.g() * strength, ambient.b() * strength, ambient.a());
+        }
 
         if (needsAdjusting)
         {
@@ -1634,7 +1639,9 @@ namespace MWRender
             {
                 mWater->processChangedSettings(changed);
             }
-            else if (it->first == "Shaders" && it->second == "minimum interior brightness")
+            else if (it->first == "Shaders"
+                && (it->second == "minimum interior brightness" || it->second == "interior ambient strength"
+                    || it->second == "interior sun strength"))
             {
                 if (MWMechanics::getPlayer().isInCell())
                     configureAmbient(*MWMechanics::getPlayer().getCell()->getCell());

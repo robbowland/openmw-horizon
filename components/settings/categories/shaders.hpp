@@ -46,6 +46,8 @@ namespace Settings
         SettingValue<float> mWindowLight{ mIndex, "Shaders", "window light", makeClampSanitizerFloat(0, 4) };
         SettingValue<float> mInteriorSunStrength{ mIndex, "Shaders", "interior sun strength",
             makeClampSanitizerFloat(0, 1) };
+        SettingValue<float> mInteriorAmbientStrength{ mIndex, "Shaders", "interior ambient strength",
+            makeClampSanitizerFloat(0, 1) };
         SettingValue<bool> mAntialiasAlphaTest{ mIndex, "Shaders", "antialias alpha test" };
         SettingValue<bool> mAdjustCoverageForAlphaTest{ mIndex, "Shaders", "adjust coverage for alpha test" };
         SettingValue<bool> mSoftParticles{ mIndex, "Shaders", "soft particles" };
