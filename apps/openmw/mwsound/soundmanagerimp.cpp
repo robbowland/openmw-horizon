@@ -55,6 +55,9 @@ namespace MWSound
         constexpr float sSfxFadeInDuration = 1.0f;
         constexpr float sSfxFadeOutDuration = 1.0f;
         constexpr float sSoundCullDistance = 2000.f;
+        // occlusion tests (three rays each) per update, and how often a sound is tested again
+        constexpr int sOcclusionTestsPerUpdate = 8;
+        constexpr float sOcclusionInterval = 0.2f;
 
         WaterSoundUpdaterSettings makeWaterSoundUpdaterSettings()
         {
@@ -282,6 +285,7 @@ namespace MWSound
                 params.mFlags = PlayMode::Normal | Type::Voice | Play_3D;
                 return params;
             }());
+            startOcclusion(*sound, MWWorld::ConstPtr());
             played = mOutput->streamSound3D(std::move(decoder), sound.get(), true);
         }
         if (!played)
@@ -600,6 +604,7 @@ namespace MWSound
                 params.mFlags = mode | type | Play_3D;
                 return params;
             }());
+            startOcclusion(*sound, ptr);
             played = mOutput->playSound3D(sound.get(), sfx->getHandle(), offset);
         }
         if (!played)
@@ -671,6 +676,7 @@ namespace MWSound
             params.mFlags = mode | type | Play_3D;
             return params;
         }());
+        startOcclusion(*sound, MWWorld::ConstPtr());
         if (!mOutput->playSound3D(sound.get(), sfx->getHandle(), offset))
             return nullptr;
 
@@ -1071,6 +1077,34 @@ namespace MWSound
         }
     }
 
+    void SoundManager::startOcclusion(SoundBase& sound, const MWWorld::ConstPtr& emitter)
+    {
+        if (!sound.getUseEnv() || Settings::sound().mSoundOcclusion <= 0.0f)
+            return;
+        sound.setOcclusion(mAcoustics.occlusion(mListenerPos, sound.getPosition(), emitter));
+    }
+
+    void SoundManager::updateOcclusion(
+        SoundBase& sound, const MWWorld::ConstPtr& emitter, float duration, int& budget)
+    {
+        if (!sound.getUseEnv())
+            return;
+        if (Settings::sound().mSoundOcclusion <= 0.0f)
+        {
+            sound.setOcclusion(0.0f);
+            return;
+        }
+        // sounds beyond their range are silent anyway
+        const float range = sound.getMaxDistance();
+        if (budget > 0 && sound.getOcclusionAge() >= sOcclusionInterval
+            && (sound.getPosition() - mListenerPos).length2() < range * range)
+        {
+            --budget;
+            sound.setOcclusionTarget(mAcoustics.occlusion(mListenerPos, sound.getPosition(), emitter));
+        }
+        sound.updateOcclusion(duration);
+    }
+
     void SoundManager::updateSounds(float duration)
     {
         // We update active say sounds map for specific actors here
@@ -1104,6 +1138,11 @@ namespace MWSound
         mOutput->startUpdate();
         mOutput->updateListener(mListenerPos, mListenerDir, mListenerUp, mListenerVel, env);
 
+        mAcoustics.update(mListenerPos, duration);
+        if (const auto reverb = mAcoustics.takeReverbUpdate())
+            mOutput->updateReverb(*reverb);
+        int occlusionBudget = sOcclusionTestsPerUpdate;
+
         updateMusic(duration);
 
         // Check if any sounds are finished playing, and trash them
@@ -1128,6 +1167,7 @@ namespace MWSound
                     }
 
                     cull3DSound(sound);
+                    updateOcclusion(*sound, ptr, duration, occlusionBudget);
                 }
 
                 if (!sound->updateFade(duration) || !mOutput->isSoundPlaying(sound))
@@ -1169,6 +1209,8 @@ namespace MWSound
                 }
 
                 cull3DSound(sound);
+                // aimed at the head already
+                updateOcclusion(*sound, MWWorld::ConstPtr(), duration, occlusionBudget);
             }
 
             if (!sound->updateFade(duration) || !mOutput->isStreamPlaying(sound))

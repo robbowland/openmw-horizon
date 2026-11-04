@@ -42,6 +42,9 @@ namespace MWSound
         float mFadeVolume = 1.0f;
         float mFadeTarget = 0.0f;
         float mFadeStep = 0.0f;
+        float mOcclusion = 0.0f;
+        float mOcclusionTarget = 0.0f;
+        float mOcclusionAge = 0.0f;
     };
 
     class SoundBase
@@ -54,6 +57,8 @@ namespace MWSound
 
     protected:
         Sound_Instance mHandle = nullptr;
+        // the occlusion last given to the output, negative for none yet
+        float mAppliedOcclusion = -1.0f;
 
         friend class OpenALOutput;
 
@@ -63,6 +68,26 @@ namespace MWSound
         void setVelocity(const osg::Vec3f& vel) { mParams.mVel = vel; }
         void setVolume(float volume) { mParams.mVolume = volume; }
         void setBaseVolume(float volume) { mParams.mBaseVolume = volume; }
+
+        /// Share of the way to the listener that is blocked (0 in the open, 1 behind a wall). A new sound takes it at
+        /// once; later tests set a target the sound eases to, so a sound passing a corner does not jump.
+        void setOcclusion(float occlusion)
+        {
+            mParams.mOcclusion = mParams.mOcclusionTarget = occlusion;
+            mParams.mOcclusionAge = 0.0f;
+        }
+        void setOcclusionTarget(float occlusion)
+        {
+            mParams.mOcclusionTarget = occlusion;
+            mParams.mOcclusionAge = 0.0f;
+        }
+        void updateOcclusion(float dt)
+        {
+            mParams.mOcclusionAge += dt;
+            mParams.mOcclusion += (mParams.mOcclusionTarget - mParams.mOcclusion) * std::min(1.0f, dt / 0.15f);
+        }
+        float getOcclusion() const { return mParams.mOcclusion; }
+        float getOcclusionAge() const { return mParams.mOcclusionAge; }
         void setFadeout(float duration) { setFade(duration, 0.0, Play_StopAtFadeEnd); }
 
         /// Fade to the given linear gain within the specified amount of time.
@@ -172,6 +197,7 @@ namespace MWSound
         {
             mParams = params;
             mHandle = nullptr;
+            mAppliedOcclusion = -1.0f;
         }
 
         SoundBase() = default;

@@ -12,6 +12,7 @@
 #include <components/misc/strings/algorithm.hpp>
 #include <components/settings/settings.hpp>
 
+#include "acoustics.hpp"
 #include "../mwbase/soundmanager.hpp"
 
 #include "regionsoundselector.hpp"
@@ -110,6 +111,8 @@ namespace MWSound
 
         RegionSoundSelector mRegionSoundSelector;
 
+        Acoustics mAcoustics;
+
         float mTimePassed;
 
         const MWWorld::Cell* mLastCell;
@@ -122,6 +125,10 @@ namespace MWSound
         DecoderPtr loadVoice(VFS::Path::NormalizedView voicefile);
 
         SoundPtr getSoundRef();
+
+        // Occlusion of a sound when it starts, and its later tests (a few each update, the stalest first)
+        void startOcclusion(SoundBase& sound, const MWWorld::ConstPtr& emitter);
+        void updateOcclusion(SoundBase& sound, const MWWorld::ConstPtr& emitter, float duration, int& budget);
         StreamPtr getStreamRef();
 
         StreamPtr playVoice(DecoderPtr decoder, const osg::Vec3f& pos, bool playlocal);

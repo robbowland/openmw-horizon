@@ -50,6 +50,9 @@ namespace MWSound
         Environment mListenerEnv;
 
         ALuint mWaterFilter;
+        // direct and reverb-send filters for sounds behind walls (their gains are set per source before use)
+        ALuint mOcclusionFilter;
+        ALuint mOcclusionSendFilter;
         ALuint mWaterEffect;
         ALuint mDefaultEffect;
         ALuint mEffectSlot;
@@ -72,6 +75,8 @@ namespace MWSound
             ALfloat pitch, bool useenv);
 
         float getTimeScaledPitch(SoundBase* sound);
+
+        void applyOcclusion(ALuint source, SoundBase* sound);
 
         OpenALOutput& operator=(const OpenALOutput& rhs);
         OpenALOutput(const OpenALOutput& rhs);
@@ -111,6 +116,8 @@ namespace MWSound
 
         void updateListener(const osg::Vec3f& pos, const osg::Vec3f& atdir, const osg::Vec3f& updir,
             const osg::Vec3f& vel, Environment env) override;
+
+        void updateReverb(const EnvironmentReverb& reverb) override;
 
         void pauseSounds(int types) override;
         void resumeSounds(int types) override;

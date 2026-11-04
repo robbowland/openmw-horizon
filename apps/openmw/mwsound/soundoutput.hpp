@@ -30,6 +30,20 @@ namespace MWSound
 
     using HrtfMode = Settings::HrtfMode;
 
+    /// Reverb of the space around the listener (EAX reverb terms)
+    struct EnvironmentReverb
+    {
+        float mDensity = 1.0f;
+        float mGain = 0.0f;
+        float mGainHF = 0.89f;
+        float mDecayTime = 1.0f;
+        float mDecayHFRatio = 0.83f;
+        float mReflectionsGain = 0.05f;
+        float mReflectionsDelay = 0.007f;
+        float mLateGain = 1.0f;
+        float mLateDelay = 0.011f;
+    };
+
     class SoundOutput
     {
         SoundManager& mManager;
@@ -64,6 +78,8 @@ namespace MWSound
         virtual void updateListener(const osg::Vec3f& pos, const osg::Vec3f& atdir, const osg::Vec3f& updir,
             const osg::Vec3f& vel, Environment env)
             = 0;
+
+        virtual void updateReverb(const EnvironmentReverb& reverb) = 0;
 
         virtual void pauseSounds(int types) = 0;
         virtual void resumeSounds(int types) = 0;

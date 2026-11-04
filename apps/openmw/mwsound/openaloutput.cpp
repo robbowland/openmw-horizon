@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -925,6 +926,20 @@ namespace MWSound
                 alGetError();
             }
 
+            for (ALuint* filter : { &mOcclusionFilter, &mOcclusionSendFilter })
+            {
+                alGenFilters(1, filter);
+                if (alGetError() != AL_NO_ERROR)
+                    continue;
+                alFilteri(*filter, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+                if (alGetError() != AL_NO_ERROR)
+                {
+                    alDeleteFilters(1, filter);
+                    *filter = 0;
+                    alGetError();
+                }
+            }
+
             alGenAuxiliaryEffectSlots(1, &mEffectSlot);
             alGetError();
 
@@ -992,6 +1007,12 @@ namespace MWSound
         if (mWaterFilter)
             alDeleteFilters(1, &mWaterFilter);
         mWaterFilter = 0;
+        for (ALuint* filter : { &mOcclusionFilter, &mOcclusionSendFilter })
+        {
+            if (*filter)
+                alDeleteFilters(1, filter);
+            *filter = 0;
+        }
 
         if (alEventCallbackSOFT)
             alEventCallbackSOFT(nullptr, nullptr);
@@ -1253,6 +1274,7 @@ namespace MWSound
         initCommon3D(source, sound->getPosition(), sound->getVelocity(), sound->getMinDistance(),
             sound->getMaxDistance(), sound->getRealVolume(), getTimeScaledPitch(sound), sound->getIsLooping(),
             sound->getUseEnv());
+        applyOcclusion(source, sound);
         alSourcei(source, AL_BUFFER, GET_PTRID(data));
         alSourcef(source, AL_SEC_OFFSET, offset);
         if (getALError() != AL_NO_ERROR)
@@ -1317,6 +1339,8 @@ namespace MWSound
 
         updateCommon(source, sound->getPosition(), sound->getVelocity(), sound->getMaxDistance(),
             sound->getRealVolume(), getTimeScaledPitch(sound), sound->getUseEnv());
+        if (sound->getIs3D())
+            applyOcclusion(source, sound);
         getALError();
     }
 
@@ -1365,6 +1389,7 @@ namespace MWSound
 
         initCommon3D(source, sound->getPosition(), sound->getVelocity(), sound->getMinDistance(),
             sound->getMaxDistance(), sound->getRealVolume(), getTimeScaledPitch(sound), false, sound->getUseEnv());
+        applyOcclusion(source, sound);
         if (getALError() != AL_NO_ERROR)
             return false;
 
@@ -1448,6 +1473,8 @@ namespace MWSound
 
         updateCommon(source, sound->getPosition(), sound->getVelocity(), sound->getMaxDistance(),
             sound->getRealVolume(), getTimeScaledPitch(sound), sound->getUseEnv());
+        if (sound->getIs3D())
+            applyOcclusion(source, sound);
         getALError();
     }
 
@@ -1484,12 +1511,14 @@ namespace MWSound
                     {
                         if (sound->getUseEnv())
                             alSourcei(GET_PTRID(sound->mHandle), AL_DIRECT_FILTER, filter);
+                        sound->mAppliedOcclusion = -1.0f;
                     }
                     for (Stream* sound : mActiveStreams)
                     {
                         if (sound->getUseEnv())
                             alSourcei(reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle)->mSource, AL_DIRECT_FILTER,
                                 filter);
+                        sound->mAppliedOcclusion = -1.0f;
                     }
                 }
                 // Update the environment effect
@@ -1503,6 +1532,60 @@ namespace MWSound
         mListenerPos = pos;
         mListenerVel = vel;
         mListenerEnv = env;
+    }
+
+    void OpenALOutput::applyOcclusion(ALuint source, SoundBase* sound)
+    {
+        if (!sound->getUseEnv() || !mOcclusionFilter || !mOcclusionSendFilter)
+            return;
+        // underwater the water filter is the direct filter
+        const float occlusion = (mListenerEnv == Env_Underwater)
+            ? 0.0f
+            : std::clamp(sound->getOcclusion() * Settings::sound().mSoundOcclusion, 0.0f, 1.0f);
+        if (sound->mAppliedOcclusion >= 0.0f && std::abs(occlusion - sound->mAppliedOcclusion) < 0.01f)
+            return;
+        sound->mAppliedOcclusion = occlusion;
+
+        if (occlusion < 0.005f)
+        {
+            if (mListenerEnv != Env_Underwater)
+                alSourcei(source, AL_DIRECT_FILTER, AL_FILTER_NULL);
+            if (mEffectSlot)
+                alSource3i(source, AL_AUXILIARY_SEND_FILTER, mEffectSlot, 0, AL_FILTER_NULL);
+            return;
+        }
+        // through a wall: about -6 dB and most of the treble gone; the room sound it reaches us by keeps more
+        // (the filter's properties are copied into the source, so one filter serves every source)
+        alFilterf(mOcclusionFilter, AL_LOWPASS_GAIN, 1.0f - 0.5f * occlusion);
+        alFilterf(mOcclusionFilter, AL_LOWPASS_GAINHF, 1.0f - 0.88f * occlusion);
+        alSourcei(source, AL_DIRECT_FILTER, mOcclusionFilter);
+        if (mEffectSlot)
+        {
+            alFilterf(mOcclusionSendFilter, AL_LOWPASS_GAIN, 1.0f - 0.3f * occlusion);
+            alFilterf(mOcclusionSendFilter, AL_LOWPASS_GAINHF, 1.0f - 0.6f * occlusion);
+            alSource3i(source, AL_AUXILIARY_SEND_FILTER, mEffectSlot, 0, mOcclusionSendFilter);
+        }
+    }
+
+    void OpenALOutput::updateReverb(const EnvironmentReverb& reverb)
+    {
+        if (!mContext || !mDefaultEffect)
+            return;
+        EFXEAXREVERBPROPERTIES props = EFX_REVERB_PRESET_GENERIC;
+        props.flDensity = reverb.mDensity;
+        props.flGain = reverb.mGain;
+        props.flGainHF = reverb.mGainHF;
+        props.flDecayTime = reverb.mDecayTime;
+        props.flDecayHFRatio = reverb.mDecayHFRatio;
+        props.flReflectionsGain = reverb.mReflectionsGain;
+        props.flReflectionsDelay = reverb.mReflectionsDelay;
+        props.flLateReverbGain = reverb.mLateGain;
+        props.flLateReverbDelay = reverb.mLateDelay;
+        LoadEffect(mDefaultEffect, props);
+        // the slot takes a copy of the effect: give it the new one unless the water's is in use
+        if (mEffectSlot && mListenerEnv != Env_Underwater)
+            alAuxiliaryEffectSloti(mEffectSlot, AL_EFFECTSLOT_EFFECT, mDefaultEffect);
+        getALError();
     }
 
     void OpenALOutput::pauseSounds(int types)
@@ -1589,6 +1672,8 @@ namespace MWSound
         , mContext(nullptr)
         , mListenerEnv(Env_Normal)
         , mWaterFilter(0)
+        , mOcclusionFilter(0)
+        , mOcclusionSendFilter(0)
         , mWaterEffect(0)
         , mDefaultEffect(0)
         , mEffectSlot(0)
