@@ -82,8 +82,8 @@ namespace SceneUtil
 
         /// The height shadow map, world xy to its uv (scale, offset) and the heights its channels span (off while
         /// the first is not below the second).
-        void setHeightShadows(
-            osg::ref_ptr<osg::Texture2D> texture, const osg::Vec4f& transform, const osg::Vec2f& zRange);
+        void setHeightShadows(osg::ref_ptr<osg::Texture2D> texture, const osg::Vec4f& transform,
+            const osg::Vec2f& zRange, float skyStrength);
 
     private:
         float mNear = 0.f;
@@ -97,6 +97,7 @@ namespace SceneUtil
         osg::ref_ptr<osg::Texture2D> mHeightShadowTexture;
         osg::Vec4f mHeightShadowTransform;
         osg::Vec2f mHeightShadowZRange;
+        float mHeightSkyStrength = 0.f;
     };
 
     class StateUpdater : public StateSetUpdater

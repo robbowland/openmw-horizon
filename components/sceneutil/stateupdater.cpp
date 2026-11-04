@@ -100,6 +100,7 @@ namespace SceneUtil
             stateset->addUniform(new osg::Uniform("heightShadowMap", mHeightShadowUnit));
             stateset->addUniform(new osg::Uniform("heightShadowTransform", osg::Vec4f()));
             stateset->addUniform(new osg::Uniform("heightShadowZRange", osg::Vec2f()));
+            stateset->addUniform(new osg::Uniform("heightSkyStrength", 0.f));
         }
     }
 
@@ -118,6 +119,7 @@ namespace SceneUtil
                 stateset->setTextureAttribute(mHeightShadowUnit, mHeightShadowTexture, osg::StateAttribute::ON);
             stateset->getUniform("heightShadowTransform")->set(mHeightShadowTransform);
             stateset->getUniform("heightShadowZRange")->set(mHeightShadowTexture ? mHeightShadowZRange : osg::Vec2f());
+            stateset->getUniform("heightSkyStrength")->set(mHeightSkyStrength);
         }
     }
 
@@ -152,12 +154,13 @@ namespace SceneUtil
         reset();
     }
 
-    void SharedUniformStateUpdater::setHeightShadows(
-        osg::ref_ptr<osg::Texture2D> texture, const osg::Vec4f& transform, const osg::Vec2f& zRange)
+    void SharedUniformStateUpdater::setHeightShadows(osg::ref_ptr<osg::Texture2D> texture, const osg::Vec4f& transform,
+        const osg::Vec2f& zRange, float skyStrength)
     {
         mHeightShadowTexture = std::move(texture);
         mHeightShadowTransform = transform;
         mHeightShadowZRange = zRange;
+        mHeightSkyStrength = skyStrength;
     }
 
     void StateUpdater::setDefaults(osg::StateSet* stateset)

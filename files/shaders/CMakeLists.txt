@@ -58,6 +58,7 @@ set(SHADER_FILES
     compatibility/terrain_composite.frag
     compatibility/shadows_vertex.glsl
     lib/core/viewinverse.glsl
+    lib/light/heightshadows.glsl
     compatibility/shadows_fragment.glsl
     compatibility/shadowcasting.vert
     compatibility/shadowcasting.frag

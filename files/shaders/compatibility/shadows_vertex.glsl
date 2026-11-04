@@ -16,8 +16,8 @@
 
 #if @heightShadows
 #include "lib/core/viewinverse.glsl"
+#include "lib/light/heightshadows.glsl"
     uniform vec4 heightShadowTransform;
-    varying vec3 passHeightShadowCoord;
 #endif
 #endif // SHADOWS
 

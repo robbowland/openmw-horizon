@@ -55,7 +55,7 @@ namespace MWRender
     private:
         void schedule(osg::Vec2i origin, ESM::RefId worldspace, const osg::Vec3f& towardsSun,
             std::shared_ptr<const std::vector<float>> heights, std::shared_ptr<const std::vector<float>> objects,
-            std::shared_ptr<const std::vector<float>> depth);
+            std::shared_ptr<const std::vector<float>> depth, std::shared_ptr<const std::vector<float>> sky);
         void applyResult();
         void startCapture();
         void renderTile();
@@ -67,6 +67,7 @@ namespace MWRender
         std::shared_ptr<HeightShadowWork> mWork;
         std::shared_ptr<const std::vector<float>> mHeights;
         std::shared_ptr<const std::vector<float>> mObjects;
+        std::shared_ptr<const std::vector<float>> mSky;
         osg::Vec2i mOrigin;
         ESM::RefId mWorldspace;
         osg::Vec3f mTowardsSun;

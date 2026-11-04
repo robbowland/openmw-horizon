@@ -172,26 +172,7 @@ float getFilteredShadowing(sampler2DShadow tex, vec4 coord, mat4 matrix)
 
 // ============================================================================
 
-#if SHADOWS && @heightShadows
-uniform sampler2D heightShadowMap;
-uniform vec2 heightShadowZRange;
-varying vec3 passHeightShadowCoord;
-
-// The land's shadow (MWRender::TerrainHeightShadows): lit above the highest rays of a sun a degree lower (red), dark
-// below those of a sun a degree higher (green), out to the view distance; with the objects' (blue, alpha) as `objects`
-// rises from 0 to 1.
-float heightShadowing(float objects)
-{
-    vec2 uv = passHeightShadowCoord.xy;
-    if (heightShadowZRange.y <= heightShadowZRange.x || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
-        return 1.0;
-    vec4 encoded = texture2D(heightShadowMap, uv);
-    vec2 rays = mix(vec2(heightShadowZRange.x), vec2(heightShadowZRange.y), mix(encoded.rg, encoded.ba, objects));
-    // between its vertices the land can sit a little under the filtered grid: keep it lit
-    const float bias = 48.0;
-    return clamp((passHeightShadowCoord.z + bias - rays.y) / max(rays.x - rays.y, 1.0), 0.0, 1.0);
-}
-#endif
+#include "lib/light/heightshadows.glsl"
 
 float unshadowedLightRatio(float distance)
 {

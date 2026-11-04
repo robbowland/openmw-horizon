@@ -41,6 +41,8 @@ namespace Settings
         SettingValue<bool> mPlayerShadows{ mIndex, "Shadows", "player shadows" };
         SettingValue<bool> mTerrainShadows{ mIndex, "Shadows", "terrain shadows" };
         SettingValue<bool> mDistantTerrainShadows{ mIndex, "Shadows", "distant terrain shadows" };
+        SettingValue<float> mDistantSkyOcclusion{ mIndex, "Shadows", "distant sky occlusion",
+            makeClampSanitizerFloat(0, 1) };
         SettingValue<bool> mObjectShadows{ mIndex, "Shadows", "object shadows" };
         SettingValue<bool> mEnableIndoorShadows{ mIndex, "Shadows", "enable indoor shadows" };
         SettingValue<bool> mIndoorShadowOcclusion{ mIndex, "Shadows", "indoor shadow occlusion" };

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <array>
 #include <cstdlib>
 #include <limits>
 #include <mutex>
@@ -25,6 +26,7 @@
 #include <components/esmterrain/storage.hpp>
 #include <components/sceneutil/stateupdater.hpp>
 #include <components/sceneutil/workqueue.hpp>
+#include <components/settings/values.hpp>
 
 #include "terrainstorage.hpp"
 #include "vismask.hpp"
@@ -57,6 +59,11 @@ namespace MWRender
         constexpr float sCaptureDepth = 48000.f;
         constexpr float sCaptureClear = -1e6f;
         constexpr float sNothing = -std::numeric_limits<float>::max();
+        // The sky light: for eight directions, which of these elevations (degrees) the land and objects block, a ground
+        // texel counted as blocked when the rays arriving pass this far above it.
+        constexpr std::array<float, 4> sSkyElevations = { 10.f, 25.f, 45.f, 65.f };
+        constexpr int sSkyDirections = 8;
+        constexpr float sSkyBias = 64.f;
         // QA: OPENMW_HEIGHT_SHADOWS_RESWEEP=1 sweeps (and uploads) again whenever the last sweep is done, the worst
         // case of a turning sun.
         const bool sResweep = std::getenv("OPENMW_HEIGHT_SHADOWS_RESWEEP") != nullptr;
@@ -102,7 +109,7 @@ namespace MWRender
             glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
             glTexImage2D(
-                GL_TEXTURE_2D, 0, GL_RGBA16, sSize, sSize, 0, GL_RGBA, GL_UNSIGNED_SHORT, mData->data());
+                GL_TEXTURE_2D, 0, GL_RGBA16, 2 * sSize, sSize, 0, GL_RGBA, GL_UNSIGNED_SHORT, mData->data());
             mNextRow = sSize;
         }
 
@@ -117,10 +124,12 @@ namespace MWRender
                 return;
             mLastFrame = frame;
             const int rows = std::min(sSlabRows, sSize - mNextRow);
+            // the shadows' half; the sky's changes only with the grid (a new texture)
             glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
-            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 2 * sSize);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, mNextRow, sSize, rows, GL_RGBA, GL_UNSIGNED_SHORT,
-                mData->data() + static_cast<std::size_t>(4) * mNextRow * sSize);
+                mData->data() + static_cast<std::size_t>(4) * mNextRow * 2 * sSize);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
             mNextRow += rows;
         }
 
@@ -143,14 +152,17 @@ namespace MWRender
     public:
         HeightShadowWork(TerrainStorage* storage, ESM::RefId worldspace, osg::Vec2i origin,
             std::shared_ptr<const std::vector<float>> heights, std::shared_ptr<const std::vector<float>> objects,
-            std::shared_ptr<const std::vector<float>> depth, const osg::Vec3f& towardsSun)
+            std::shared_ptr<const std::vector<float>> depth, std::shared_ptr<const std::vector<float>> sky,
+            const osg::Vec3f& towardsSun, bool withSky)
             : mStorage(storage)
             , mWorldspace(worldspace)
             , mOrigin(origin)
             , mTowardsSun(towardsSun)
+            , mWithSky(withSky)
             , mHeights(std::move(heights))
             , mObjects(std::move(objects))
             , mDepth(std::move(depth))
+            , mSky(std::move(sky))
         {
         }
 
@@ -162,6 +174,11 @@ namespace MWRender
                 mHeights = buildHeights();
             if (mDepth)
                 mObjects = objectHeights();
+            if (mWithSky && (newHeights || mDepth || !mSky))
+            {
+                mSky = skyVisibility();
+                mSkyChanged = true;
+            }
             sweep();
             Log(Debug::Verbose) << "Distant terrain shadows: " << (newHeights ? "grid and sweep" : "sweep")
                                 << (mObjects ? " with objects" : "") << " at " << mOrigin.x() << ", " << mOrigin.y()
@@ -175,9 +192,13 @@ namespace MWRender
         const ESM::RefId mWorldspace;
         const osg::Vec2i mOrigin;
         const osg::Vec3f mTowardsSun;
+        const bool mWithSky;
         std::shared_ptr<const std::vector<float>> mHeights;
         std::shared_ptr<const std::vector<float>> mObjects;
         std::shared_ptr<const std::vector<float>> mDepth;
+        // the share of the sky each ground texel sees (1 open)
+        std::shared_ptr<const std::vector<float>> mSky;
+        bool mSkyChanged = false;
         std::shared_ptr<const Packed> mPacked;
         osg::Vec2f mZRange;
 
@@ -233,23 +254,24 @@ namespace MWRender
             return objects;
         }
 
-        // For each texel, the highest rays over it from the land and objects before it on the light's path (not its
-        // own: a wall is not shaded by its own roof), for a fall of `fall` a step: from the edge the light comes in
-        // at, a line of texels at a time along the light's major axis.
-        void sweepReceivers(const std::vector<float>& tops, float fall, std::vector<float>& receivers) const
+        // For each texel, the highest rays over it from the land and objects before it on the path of light coming
+        // from `towards` (not its own: a wall is not shaded by its own roof): from the edge the light comes in at, a
+        // line of texels at a time along the light's major axis.
+        void sweepReceivers(const std::vector<float>& tops, osg::Vec3f towards, std::vector<float>& receivers) const
         {
             receivers.assign(tops.size(), sNothing);
-            osg::Vec3f towardsSun = mTowardsSun;
-            towardsSun.normalize();
-            const float horizontal = std::hypot(towardsSun.x(), towardsSun.y());
-            if (towardsSun.z() <= 0.f || horizontal <= 1e-4f)
+            towards.normalize();
+            const float horizontal = std::hypot(towards.x(), towards.y());
+            if (towards.z() <= 0.f || horizontal <= 1e-4f)
                 return;
-            const float travelX = -towardsSun.x() / horizontal;
-            const float travelY = -towardsSun.y() / horizontal;
+            const float travelX = -towards.x() / horizontal;
+            const float travelY = -towards.y() / horizontal;
             const bool xMajor = std::abs(travelX) >= std::abs(travelY);
             const float major = xMajor ? travelX : travelY;
             const float minorStep = (xMajor ? travelY : travelX) / std::abs(major);
             const int sign = major > 0.f ? 1 : -1;
+            const float fall
+                = getSpacing(mWorldspace) * std::sqrt(1.f + minorStep * minorStep) * towards.z() / horizontal;
             const auto index = [xMajor](int majorIndex, int minorIndex) {
                 return xMajor ? minorIndex * sSize + majorIndex : majorIndex * sSize + minorIndex;
             };
@@ -279,34 +301,76 @@ namespace MWRender
             }
         }
 
-        // RGBA: the land's rays for the sun a degree lower and higher, then the land's and objects' rays.
-        void sweep()
+        static osg::Vec3f direction(float azimuth, float elevation)
         {
-            const std::vector<float>& heights = *mHeights;
-            std::vector<float> all = heights;
+            return osg::Vec3f(std::cos(azimuth) * std::cos(elevation), std::sin(azimuth) * std::cos(elevation),
+                std::sin(elevation));
+        }
+
+        std::vector<float> landAndObjects() const
+        {
+            std::vector<float> all = *mHeights;
             if (mObjects)
                 for (std::size_t i = 0; i < all.size(); ++i)
                     all[i] = std::max(all[i], (*mObjects)[i]);
+            return all;
+        }
 
-            osg::Vec3f towardsSun = mTowardsSun;
-            towardsSun.normalize();
-            const float horizontal = std::hypot(towardsSun.x(), towardsSun.y());
-            const float elevation = std::atan2(towardsSun.z(), std::max(horizontal, 1e-4f));
-            const float minorStep = horizontal > 1e-4f
-                ? std::min(std::abs(towardsSun.x()), std::abs(towardsSun.y()))
-                    / std::max(std::abs(towardsSun.x()), std::abs(towardsSun.y()))
-                : 0.f;
-            const float stepLength = getSpacing(mWorldspace) * std::sqrt(1.f + minorStep * minorStep);
-            const float upperFall = stepLength * std::tan(std::max(0.f, elevation - sPenumbra));
-            const float lowerFall = stepLength * std::tan(std::min(osg::PI_2f - 0.01f, elevation + sPenumbra));
+        // The share of a uniform sky a level ground texel sees: in each of eight directions the highest of the sample
+        // elevations the land and objects before it block (cos^2 of it is what the sky above it gives a level surface),
+        // averaged.
+        std::shared_ptr<const std::vector<float>> skyVisibility() const
+        {
+            const std::vector<float>& ground = *mHeights;
+            const std::vector<float> all = landAndObjects();
+            auto visible = std::make_shared<std::vector<float>>(ground.size(), 0.f);
+            std::vector<int> blocked(ground.size());
+            std::vector<float> receivers;
+            std::array<float, sSkyElevations.size() + 1> share;
+            share[0] = 1.f;
+            for (std::size_t k = 0; k < sSkyElevations.size(); ++k)
+            {
+                const float c = std::cos(osg::DegreesToRadians(sSkyElevations[k]));
+                share[k + 1] = c * c;
+            }
+            for (int d = 0; d < sSkyDirections; ++d)
+            {
+                const float azimuth = 2.f * osg::PIf * d / sSkyDirections;
+                std::fill(blocked.begin(), blocked.end(), 0);
+                for (std::size_t k = 0; k < sSkyElevations.size(); ++k)
+                {
+                    sweepReceivers(all, direction(azimuth, osg::DegreesToRadians(sSkyElevations[k])), receivers);
+                    for (std::size_t i = 0; i < ground.size(); ++i)
+                        if (receivers[i] > ground[i] + sSkyBias)
+                            blocked[i] = static_cast<int>(k) + 1;
+                }
+                for (std::size_t i = 0; i < ground.size(); ++i)
+                    (*visible)[i] += share[blocked[i]] / sSkyDirections;
+            }
+            return visible;
+        }
+
+        // Left half, RGBA: the land's rays for the sun a degree lower and higher, then the land's and objects'.
+        // Right half: the sky's share and the ground's height.
+        void sweep()
+        {
+            const std::vector<float>& heights = *mHeights;
+            const std::vector<float> all = landAndObjects();
+
+            osg::Vec3f sun = mTowardsSun;
+            sun.normalize();
+            const float azimuth = std::atan2(sun.y(), sun.x());
+            const float elevation = std::asin(std::clamp(sun.z(), -1.f, 1.f));
+            const osg::Vec3f upper = direction(azimuth, std::max(0.001f, elevation - sPenumbra));
+            const osg::Vec3f lower = direction(azimuth, std::min(osg::PI_2f - 0.01f, elevation + sPenumbra));
 
             std::vector<float> channels[4];
-            sweepReceivers(heights, upperFall, channels[0]);
-            sweepReceivers(heights, lowerFall, channels[1]);
+            sweepReceivers(heights, upper, channels[0]);
+            sweepReceivers(heights, lower, channels[1]);
             if (mObjects)
             {
-                sweepReceivers(all, upperFall, channels[2]);
-                sweepReceivers(all, lowerFall, channels[3]);
+                sweepReceivers(all, upper, channels[2]);
+                sweepReceivers(all, lower, channels[3]);
             }
             else
             {
@@ -318,11 +382,21 @@ namespace MWRender
             const auto [lowest, highest] = std::minmax_element(all.begin(), all.end());
             mZRange = osg::Vec2f(*lowest, std::max(*highest, *lowest + 1.f));
             const float scale = 65535.f / (mZRange.y() - mZRange.x());
-            auto packed = std::make_shared<Packed>(heights.size() * 4);
-            for (std::size_t i = 0; i < heights.size(); ++i)
-                for (int c = 0; c < 4; ++c)
-                    (*packed)[4 * i + c] = static_cast<std::uint16_t>(
-                        std::lround(std::clamp((channels[c][i] - mZRange.x()) * scale, 0.f, 65535.f)));
+            const auto encode = [&](float height) {
+                return static_cast<std::uint16_t>(std::lround(std::clamp((height - mZRange.x()) * scale, 0.f, 65535.f)));
+            };
+            auto packed = std::make_shared<Packed>(heights.size() * 8);
+            for (int y = 0; y < sSize; ++y)
+                for (int x = 0; x < sSize; ++x)
+                {
+                    const std::size_t i = static_cast<std::size_t>(y) * sSize + x;
+                    std::uint16_t* left = packed->data() + (static_cast<std::size_t>(y) * 2 * sSize + x) * 4;
+                    for (int c = 0; c < 4; ++c)
+                        left[c] = encode(channels[c][i]);
+                    std::uint16_t* right = left + static_cast<std::size_t>(sSize) * 4;
+                    right[0] = static_cast<std::uint16_t>(std::lround(std::clamp(mSky ? (*mSky)[i] : 1.f, 0.f, 1.f) * 65535.f));
+                    right[1] = encode(heights[i]);
+                }
             mPacked = std::move(packed);
         }
     };
@@ -416,28 +490,30 @@ namespace MWRender
             if (!mWork)
             {
                 if (!current)
-                    schedule(origin, worldspace, sun, nullptr, nullptr, nullptr);
+                    schedule(origin, worldspace, sun, nullptr, nullptr, nullptr, nullptr);
                 else if (mCaptureDepth)
                 {
-                    schedule(mOrigin, worldspace, sun, mHeights, nullptr, std::move(mCaptureDepth));
+                    schedule(mOrigin, worldspace, sun, mHeights, nullptr, std::move(mCaptureDepth), nullptr);
                     mObjectsScheduled = true;
                 }
                 else if (sResweep || sun * mTowardsSun < sTurnCos)
-                    schedule(mOrigin, worldspace, sun, mHeights, mObjects, nullptr);
+                    schedule(mOrigin, worldspace, sun, mHeights, mObjects, nullptr, mSky);
             }
             if (current && !mObjects && !mObjectsScheduled && !mCaptureDepth && !mCapturing
                 && ++mFramesSinceGrid > sCaptureDelay)
                 startCapture();
         }
-        mUniforms->setHeightShadows(mTexture, mTransform, current ? mZRange : osg::Vec2f());
+        mUniforms->setHeightShadows(
+            mTexture, mTransform, current ? mZRange : osg::Vec2f(), Settings::shadows().mDistantSkyOcclusion);
     }
 
     void TerrainHeightShadows::schedule(osg::Vec2i origin, ESM::RefId worldspace, const osg::Vec3f& towardsSun,
         std::shared_ptr<const std::vector<float>> heights, std::shared_ptr<const std::vector<float>> objects,
-        std::shared_ptr<const std::vector<float>> depth)
+        std::shared_ptr<const std::vector<float>> depth, std::shared_ptr<const std::vector<float>> sky)
     {
         mWork = std::make_shared<HeightShadowWork>(mStorage, worldspace, origin, std::move(heights),
-            std::move(objects), std::move(depth), towardsSun);
+            std::move(objects), std::move(depth), std::move(sky), towardsSun,
+            Settings::shadows().mDistantSkyOcclusion > 0.f);
         mWorkQueue->addWorkItem(mWork);
     }
 
@@ -448,6 +524,7 @@ namespace MWRender
         if (newGrid)
         {
             mObjects = nullptr;
+            mSky = nullptr;
             mCaptureDepth = nullptr;
             mObjectsScheduled = false;
             mFramesSinceGrid = 0;
@@ -455,20 +532,21 @@ namespace MWRender
         mHeights = work->mHeights;
         if (work->mObjects)
             mObjects = work->mObjects;
+        mSky = work->mSky;
         mOrigin = work->mOrigin;
         mWorldspace = work->mWorldspace;
         mTowardsSun = work->mTowardsSun;
 
         // The same grid and range: the new sweep goes up a slab at a time. Otherwise a new texture, uploaded whole
         // (the stateset being drawn keeps the old one until its next update).
-        if (!newGrid && work->mZRange == mZRange)
+        if (!newGrid && !work->mSkyChanged && work->mZRange == mZRange)
         {
             mUpload->update(work->mPacked);
             return;
         }
         mUpload = new HeightShadowUpload(work->mPacked);
         mTexture = new osg::Texture2D;
-        mTexture->setTextureSize(sSize, sSize);
+        mTexture->setTextureSize(2 * sSize, sSize);
         mTexture->setInternalFormat(GL_RGBA16);
         mTexture->setSourceFormat(GL_RGBA);
         mTexture->setSourceType(GL_UNSIGNED_SHORT);
