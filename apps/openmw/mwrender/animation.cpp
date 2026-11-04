@@ -109,9 +109,18 @@ namespace
     class DayNightCallback : public SceneUtil::NodeCallback<DayNightCallback, osg::Switch*>
     {
     public:
+        explicit DayNightCallback(const MWRender::WindowLights::NightHours& hours)
+            : mHours(hours)
+        {
+        }
+
         void operator()(osg::Switch* node, osg::NodeVisitor* nv)
         {
-            unsigned int state = MWBase::Environment::get().getWorld()->getNightDayMode();
+            const MWBase::World& world = *MWBase::Environment::get().getWorld();
+            unsigned int state = world.getNightDayMode();
+            // after its people's bedtime the window shows its day (unlit) child
+            if (state == 1 && !mHours.lit(world.getTimeStamp().getHour()))
+                state = 0;
             const unsigned int newState = node->getNumChildren() > state ? state : 0;
 
             const osg::Switch::ValueList& values = node->getValueList();
@@ -120,23 +129,30 @@ namespace
 
             traverse(node, nv);
         }
+
+    private:
+        MWRender::WindowLights::NightHours mHours;
     };
 
     class AddSwitchCallbacksVisitor : public osg::NodeVisitor
     {
     public:
-        AddSwitchCallbacksVisitor()
+        explicit AddSwitchCallbacksVisitor(const MWRender::WindowLights::NightHours& hours)
             : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+            , mHours(hours)
         {
         }
 
         void apply(osg::Switch& switchNode) override
         {
             if (switchNode.getName() == Constants::NightDayLabel)
-                switchNode.addUpdateCallback(new DayNightCallback());
+                switchNode.addUpdateCallback(new DayNightCallback(mHours));
 
             traverse(switchNode);
         }
+
+    private:
+        MWRender::WindowLights::NightHours mHours;
     };
 
     class HarvestVisitor : public osg::NodeVisitor
@@ -2177,7 +2193,11 @@ namespace MWRender
 
         if (Settings::game().mDayNightSwitches && SceneUtil::hasUserDescription(mObjectRoot, Constants::NightDayLabel))
         {
-            AddSwitchCallbacksVisitor visitor;
+            const bool exterior = ptr.isInCell() && ptr.getCell()->getCell()->isExterior();
+            const WindowLights::NightHours hours = exterior
+                ? WindowLights::nightHours(ptr.getRefData().getPosition().asVec3())
+                : WindowLights::NightHours();
+            AddSwitchCallbacksVisitor visitor(hours);
             mObjectRoot->accept(visitor);
             // daylight through the window, indoors
             if (Settings::shaders().mWindowLight > 0.f && ptr.isInCell() && !ptr.getCell()->getCell()->isExterior())
@@ -2189,7 +2209,7 @@ namespace MWRender
             }
             // and at night outdoors, its light on the street
             else if (Settings::shaders().mNightWindowLight > 0.f && ptr.isInCell() && ptr.getCell()->getCell()->isExterior())
-                WindowLights::addNightWindowLights(mObjectRoot, ptr.getCellRef().getRefId().toDebugString());
+                WindowLights::addNightWindowLights(mObjectRoot, ptr.getCellRef().getRefId().toDebugString(), hours);
         }
 
         if (Settings::game().mGraphicHerbalism && ptr.getRefData().getCustomData() != nullptr

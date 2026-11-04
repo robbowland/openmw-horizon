@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <tuple>
 #include <vector>
 
 #include <osg/MatrixTransform>
+#include <osg/TriangleFunctor>
 #include <osgUtil/CullVisitor>
 #include <osg/Switch>
 #include <osg/Texture>
@@ -29,6 +31,7 @@
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwworld/timestamp.hpp"
 
 #include "vismask.hpp"
 
@@ -281,8 +284,66 @@ namespace MWRender
         // World::getNightDayMode() at night outdoors (MWWorld::WeatherManager::ExteriorNight)
         constexpr unsigned int sExteriorNight = 1;
 
-        // The boxes of the shapes under a switch child (not its rays) and of the whole object, in the object root's
-        // frame.
+        // A pane lights the street only if it glows at night (Glow in the Dahrk's lit glass is emissive) and no unlit
+        // shape of the night child covers half of it this close in front or behind (Nords shut your windows closes a
+        // shutter over the lit glass).
+        constexpr float sNightPaneGlow = 0.1f;
+        constexpr float sNightPaneCovered = 0.5f;
+        constexpr float sNightCoverDepth = 40.f;
+
+        struct TriangleCollector
+        {
+            std::vector<osg::Vec3f>* mOut = nullptr;
+            osg::Matrix mToRoot;
+
+            void operator()(const osg::Vec3& a, const osg::Vec3& b, const osg::Vec3& c,
+                bool /*temp*/ = false) // for OSG versions less than 3.5.6
+            {
+                mOut->push_back(a * mToRoot);
+                mOut->push_back(b * mToRoot);
+                mOut->push_back(c * mToRoot);
+            }
+        };
+
+        // The share of a pane's face that triangles cover, on a grid of points across it.
+        float coveredShare(const osg::BoundingBox& pane, const std::vector<osg::Vec3f>& triangles)
+        {
+            const osg::Vec3f extent = pane._max - pane._min;
+            const int depth = extent.x() <= extent.y() && extent.x() <= extent.z() ? 0 : (extent.y() <= extent.z() ? 1 : 2);
+            const int u = (depth + 1) % 3;
+            const int v = (depth + 2) % 3;
+            const auto inside = [&](float pu, float pv, const osg::Vec3f& a, const osg::Vec3f& b, const osg::Vec3f& c) {
+                const auto side = [&](const osg::Vec3f& p, const osg::Vec3f& q) {
+                    return (q[u] - p[u]) * (pv - p[v]) - (q[v] - p[v]) * (pu - p[u]);
+                };
+                const float ab = side(a, b);
+                const float bc = side(b, c);
+                const float ca = side(c, a);
+                return (ab >= 0.f && bc >= 0.f && ca >= 0.f) || (ab <= 0.f && bc <= 0.f && ca <= 0.f);
+            };
+            constexpr int grid = 6;
+            int covered = 0;
+            for (int i = 0; i < grid; ++i)
+                for (int j = 0; j < grid; ++j)
+                {
+                    const float pu = pane._min[u] + extent[u] * (i + 0.5f) / grid;
+                    const float pv = pane._min[v] + extent[v] * (j + 0.5f) / grid;
+                    for (std::size_t t = 0; t + 2 < triangles.size(); t += 3)
+                    {
+                        const float middle = (triangles[t][depth] + triangles[t + 1][depth] + triangles[t + 2][depth]) / 3.f;
+                        if (std::abs(middle - pane.center()[depth]) <= sNightCoverDepth
+                            && inside(pu, pv, triangles[t], triangles[t + 1], triangles[t + 2]))
+                        {
+                            ++covered;
+                            break;
+                        }
+                    }
+                }
+            return static_cast<float>(covered) / (grid * grid);
+        }
+
+        // The boxes of the shapes under a switch child (not its rays) that glow, the triangles of those that do not
+        // and the box of the whole object, in the object root's frame.
         class PaneFinder : public osg::NodeVisitor
         {
         public:
@@ -314,12 +375,32 @@ namespace MWRender
                 for (unsigned int i = 0; i < 8; ++i)
                     box.expandBy(local.corner(i) * toRoot);
                 mAll.expandBy(box);
-                if (mInLit > 0 && mInRays == 0)
+                if (mInLit == 0 || mInRays > 0)
+                    return;
+                // the material nearest the shape
+                const SceneUtil::Material* material = getMaterial(drawable);
+                for (auto it = getNodePath().rbegin(); material == nullptr && it != getNodePath().rend(); ++it)
+                    material = getMaterial(**it);
+                const osg::Vec4f emission = material != nullptr ? material->getEmission() : osg::Vec4f();
+                const float glow = std::max({ emission.r(), emission.g(), emission.b() });
+                mBrightest = std::max(mBrightest, glow);
+                if (glow >= sNightPaneGlow)
                     mPanes.push_back(box);
+                else
+                {
+                    ++mDark;
+                    osg::TriangleFunctor<TriangleCollector> collector;
+                    collector.mOut = &mUnlit;
+                    collector.mToRoot = toRoot;
+                    drawable.accept(collector);
+                }
             }
 
             osg::BoundingBox mAll;
             std::vector<osg::BoundingBox> mPanes;
+            std::vector<osg::Vec3f> mUnlit;
+            int mDark = 0;
+            float mBrightest = 0.f;
 
         private:
             const osg::Node* mLit;
@@ -327,18 +408,27 @@ namespace MWRender
             int mInRays = 0;
         };
 
-        // A night window light is drawn only at night and within reach of the camera.
+        // A night window light is drawn only at night while its window is lit and within reach of the camera.
         class NightWindowCull : public SceneUtil::NodeCallback<NightWindowCull, osg::Node*, osgUtil::CullVisitor*>
         {
         public:
+            explicit NightWindowCull(const WindowLights::NightHours& hours)
+                : mHours(hours)
+            {
+            }
+
             void operator()(osg::Node* node, osgUtil::CullVisitor* cv)
             {
-                if (MWBase::Environment::get().getWorld()->getNightDayMode() != sExteriorNight)
+                const MWBase::World& world = *MWBase::Environment::get().getWorld();
+                if (world.getNightDayMode() != sExteriorNight || !mHours.lit(world.getTimeStamp().getHour()))
                     return;
                 if ((node->getBound().center() - cv->getEyeLocal()).length2() > sNightWindowReach * sNightWindowReach)
                     return;
                 traverse(node, cv);
             }
+
+        private:
+            WindowLights::NightHours mHours;
         };
 
         class FindNightDaySwitch : public osg::NodeVisitor
@@ -358,6 +448,38 @@ namespace MWRender
 
             osg::Switch* mFound = nullptr;
         };
+    }
+
+    bool WindowLights::NightHours::lit(float hour) const
+    {
+        const float night = hour < 12.f ? hour + 24.f : hour;
+        return night < mBedtime || night >= mRising;
+    }
+
+    WindowLights::NightHours WindowLights::nightHours(const osg::Vec3f& position)
+    {
+        NightHours hours;
+        if (!Settings::game().mWindowBedtimes)
+            return hours;
+        // two numbers in [0, 1) from the place
+        std::uint32_t seed = static_cast<std::uint32_t>(std::lround(position.x())) * 73856093u
+            ^ static_cast<std::uint32_t>(std::lround(position.y())) * 19349663u
+            ^ static_cast<std::uint32_t>(std::lround(position.z())) * 83492791u;
+        const auto next = [&seed] {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            return static_cast<float>(seed % 10000u) / 10000.f;
+        };
+        next();
+        const float bed = next();
+        const float rise = next();
+        if (bed < 0.1f)
+            return hours;
+        hours.mBedtime = 21.f + 5.f * (bed - 0.1f) / 0.9f;
+        if (rise < 0.3f)
+            hours.mRising = 28.f + 1.5f * rise / 0.3f;
+        return hours;
     }
 
     void WindowLights::setDaylight(const osg::Vec3f& sun, float dimmer, float strength)
@@ -448,7 +570,7 @@ namespace MWRender
                             << ", " << tinted << " of " << litShapes.mShapes.size() << " lit shapes tinted";
     }
 
-    void WindowLights::addNightWindowLights(osg::Group* objectRoot, std::string_view label)
+    void WindowLights::addNightWindowLights(osg::Group* objectRoot, std::string_view label, const NightHours& hours)
     {
         FindNightDaySwitch findSwitch;
         objectRoot->accept(findSwitch);
@@ -466,8 +588,22 @@ namespace MWRender
             return;
         PaneFinder finder(night);
         objectRoot->accept(finder);
+        int shuttered = 0;
+        if (!finder.mUnlit.empty())
+        {
+            const auto end = std::remove_if(finder.mPanes.begin(), finder.mPanes.end(),
+                [&](const osg::BoundingBox& pane) { return coveredShare(pane, finder.mUnlit) >= sNightPaneCovered; });
+            shuttered = static_cast<int>(finder.mPanes.end() - end);
+            finder.mPanes.erase(end, finder.mPanes.end());
+        }
         if (!finder.mAll.valid() || finder.mPanes.empty())
+        {
+            if (finder.mDark > 0)
+                Log(Debug::Verbose) << "No night window light for " << label << ": " << shuttered
+                                    << " glowing panes shuttered, " << finder.mDark
+                                    << " unlit shapes (brightest emission " << finder.mBrightest << ")";
             return;
+        }
 
         // panes close together share a light; the biggest groups first
         struct Group
@@ -507,7 +643,7 @@ namespace MWRender
                 - osg::Vec3f(0.f, 0.f, group.mBox.zMax() - group.mBox.zMin()) * 0.25f;
             osg::ref_ptr<osg::MatrixTransform> attach = new osg::MatrixTransform(osg::Matrix::translate(position));
             attach->setName("NightWindowLight");
-            attach->addCullCallback(new NightWindowCull);
+            attach->addCullCallback(new NightWindowCull(hours));
             objectRoot->addChild(attach);
 
             ESM::Light record;
@@ -528,6 +664,7 @@ namespace MWRender
             attach->addChild(light);
         }
         Log(Debug::Verbose) << "Night window lights for " << label << ": " << groups.size() << " from "
-                            << finder.mPanes.size() << " panes";
+                            << finder.mPanes.size() << " glowing panes (" << shuttered << " shuttered, " << finder.mDark
+                            << " unlit shapes), lit until " << hours.mBedtime;
     }
 }

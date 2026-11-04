@@ -28,10 +28,25 @@ namespace MWRender
         /// light shines.
         void addWindowLight(osg::Group* objectRoot, const osg::Vec3f& position, std::string_view label);
 
+        /// When an exterior window is lit at night ([Game] window bedtimes): until its people's bedtime (from 21:00 to
+        /// 2:00, one in ten never), and again from their rising before dawn (three in ten, from 4:00). Always lit
+        /// without bedtimes.
+        struct NightHours
+        {
+            // hours past noon of the night's first day: 21:00 is 21, 2:00 is 26
+            float mBedtime = 48.f;
+            float mRising = 48.f;
+
+            bool lit(float hour) const;
+        };
+
+        /// The hours of a window at this place (the same place, the same hours).
+        NightHours nightHours(const osg::Vec3f& position);
+
         /// Adds night lights to an exterior object whose mesh has a NightDaySwitch ([Shaders] night window light): a
-        /// warm light a little outside each group of the panes of its night child, on at night within reach of the
-        /// camera.
-        void addNightWindowLights(osg::Group* objectRoot, std::string_view label);
+        /// warm light a little outside each group of the panes of its night child that glow and are not shuttered, on
+        /// at night while the window is lit and within reach of the camera.
+        void addNightWindowLights(osg::Group* objectRoot, std::string_view label, const NightHours& hours);
 
         /// The name of the night window lights' sources (lamp shadows leave them out).
         constexpr std::string_view sNightWindowLightName = "NightWindowLight";
