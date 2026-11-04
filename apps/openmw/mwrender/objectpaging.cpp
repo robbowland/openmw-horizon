@@ -766,7 +766,7 @@ namespace MWRender
                         return found->second;
                     return mLODNameCache
                         .emplace_hint(found, std::move(key),
-                            Misc::ResourceHelpers::getLODMeshName(world.getESMVersions()[refNum.mContentFile], mesh,
+                            Misc::ResourceHelpers::getLODMeshName(world.getGameFormats()[refNum.mContentFile], mesh,
                                 *mSceneManager->getVFS(), level))
                         ->second;
                 };
