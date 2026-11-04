@@ -147,6 +147,26 @@ namespace NifOsg
             state.getAttributeDispatchers().activateNormalArray(mNormalArray);
         }
         osgParticle::ParticleSystem::drawImplementation(renderInfo);
+
+#ifdef __APPLE__
+        // Particles from client memory, not a buffer object: osgParticle rewrites its vertex buffer every frame
+        // (glBufferSubData), and Apple's GL over Metal flushes and waits for a free command buffer each time the buffer
+        // is still in use. With the lamps' flames, a town's night spent about 6 ms a frame there (Seyda Neen's square
+        // 37.8 -> 33.1 ms, 2026-11-04).
+        {
+            ArrayData& arrays = _bufferedArrayData[state.getContextID()];
+            if (arrays.vertexBufferObject.valid())
+            {
+                for (osg::Array* array : { static_cast<osg::Array*>(arrays.vertices.get()),
+                         static_cast<osg::Array*>(arrays.normals.get()), static_cast<osg::Array*>(arrays.colors.get()),
+                         static_cast<osg::Array*>(arrays.texcoords2.get()),
+                         static_cast<osg::Array*>(arrays.texcoords3.get()) })
+                    if (array != nullptr)
+                        array->setBufferObject(nullptr);
+                arrays.vertexBufferObject = nullptr;
+            }
+        }
+#endif
     }
 
     void InverseWorldMatrix::operator()(osg::MatrixTransform* node, osg::NodeVisitor* nv)
