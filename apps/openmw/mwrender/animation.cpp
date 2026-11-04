@@ -2195,7 +2195,8 @@ namespace MWRender
         {
             const bool exterior = ptr.isInCell() && ptr.getCell()->getCell()->isExterior();
             const WindowLights::NightHours hours = exterior
-                ? WindowLights::nightHours(ptr.getRefData().getPosition().asVec3())
+                ? WindowLights::nightHours(
+                    ptr.getRefData().getPosition().asVec3(), ptr.getCell()->getCell()->getWorldSpace())
                 : WindowLights::NightHours();
             AddSwitchCallbacksVisitor visitor(hours);
             mObjectRoot->accept(visitor);

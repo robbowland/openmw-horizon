@@ -101,6 +101,7 @@
 #include "util.hpp"
 #include "terrainheightshadows.hpp"
 #include "vismask.hpp"
+#include "windowlights.hpp"
 #include "water.hpp"
 
 namespace
@@ -915,6 +916,7 @@ namespace MWRender
 
     void RenderingManager::update(float dt, bool paused)
     {
+        WindowLights::update();
         reportStats();
 
         mResourceSystem->getSceneManager()->getShaderManager().update(*mViewer);

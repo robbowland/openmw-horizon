@@ -1,9 +1,12 @@
 #ifndef OPENMW_MWRENDER_WINDOWLIGHTS_H
 #define OPENMW_MWRENDER_WINDOWLIGHTS_H
 
+#include <memory>
 #include <string_view>
 
 #include <osg/Vec3f>
+
+#include <components/esm/refid.hpp>
 
 namespace osg
 {
@@ -28,20 +31,34 @@ namespace MWRender
         /// light shines.
         void addWindowLight(osg::Group* objectRoot, const osg::Vec3f& position, std::string_view label);
 
-        /// When an exterior window is lit at night ([Game] window bedtimes): until its people's bedtime (from 21:00 to
-        /// 2:00, one in ten never), and again from their rising before dawn (three in ten, from 4:00). Always lit
+        struct WindowSchedule;
+
+        /// When an exterior window is lit at night ([Game] window bedtimes), by who is in its building: the interior
+        /// behind the nearest door. Nobody: dark; a temple, a fort or a watch house with its guards: all night; a
+        /// tavern: until 1:00-2:30; a guild hall or an office: 23:00-0:30; a shop: 21:30-23:00; a home: its household's
+        /// bedtime, 21:00-1:00 (one in ten up all night), and some rise before dawn. Each window a little apart (its
+        /// room). Until its building is known (see update()), the window's own bedtime from its place. Always lit
         /// without bedtimes.
-        struct NightHours
+        class NightHours
         {
-            // hours past noon of the night's first day: 21:00 is 21, 2:00 is 26
-            float mBedtime = 48.f;
-            float mRising = 48.f;
+        public:
+            NightHours() = default;
+            explicit NightHours(std::shared_ptr<WindowSchedule> schedule);
 
             bool lit(float hour) const;
+            /// For the log: when it goes dark (hours past noon, 48: never), as known now.
+            float bedtime() const;
+
+        private:
+            std::shared_ptr<WindowSchedule> mSchedule;
         };
 
-        /// The hours of a window at this place (the same place, the same hours).
-        NightHours nightHours(const osg::Vec3f& position);
+        /// The hours of an exterior window at this place.
+        NightHours nightHours(const osg::Vec3f& position, ESM::RefId worldspace);
+
+        /// Once a frame: links a waiting window to its building, or counts the people of a building (each building
+        /// again every game hour), one at a time.
+        void update();
 
         /// Adds night lights to an exterior object whose mesh has a NightDaySwitch ([Shaders] night window light): a
         /// warm light a little outside each group of the panes of its night child that glow and are not shuttered, on

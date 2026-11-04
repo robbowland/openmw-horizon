@@ -5,6 +5,12 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <cctype>
+#include <set>
+#include <string>
+#include <functional>
+#include <cstdlib>
+#include <deque>
 #include <tuple>
 #include <vector>
 
@@ -16,7 +22,10 @@
 #include <osg/observer_ptr>
 
 #include <components/debug/debuglog.hpp>
+#include <components/esm/util.hpp>
+#include <components/esm3/loaddoor.hpp>
 #include <components/esm3/loadligh.hpp>
+#include <components/esm3/loadnpc.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/sceneutil/lightcommon.hpp>
@@ -31,6 +40,10 @@
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwworld/cellstore.hpp"
+#include "../mwworld/class.hpp"
+#include "../mwworld/worldmodel.hpp"
+#include "../mwmechanics/creaturestats.hpp"
 #include "../mwworld/timestamp.hpp"
 
 #include "vismask.hpp"
@@ -450,36 +463,321 @@ namespace MWRender
         };
     }
 
-    bool WindowLights::NightHours::lit(float hour) const
+    namespace
     {
-        const float night = hour < 12.f ? hour + 24.f : hour;
-        return night < mBedtime || night >= mRising;
-    }
-
-    WindowLights::NightHours WindowLights::nightHours(const osg::Vec3f& position)
-    {
-        NightHours hours;
-        if (!Settings::game().mWindowBedtimes)
-            return hours;
-        // two numbers in [0, 1) from the place
-        std::uint32_t seed = static_cast<std::uint32_t>(std::lround(position.x())) * 73856093u
-            ^ static_cast<std::uint32_t>(std::lround(position.y())) * 19349663u
-            ^ static_cast<std::uint32_t>(std::lround(position.z())) * 83492791u;
-        const auto next = [&seed] {
+        // a number in [0, 1) from a seed, the seed moved on
+        float nextUnit(std::uint32_t& seed)
+        {
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;
             return static_cast<float>(seed % 10000u) / 10000.f;
+        }
+
+        std::uint32_t placeSeed(const osg::Vec3f& position)
+        {
+            std::uint32_t seed = static_cast<std::uint32_t>(std::lround(position.x())) * 73856093u
+                ^ static_cast<std::uint32_t>(std::lround(position.y())) * 19349663u
+                ^ static_cast<std::uint32_t>(std::lround(position.z())) * 83492791u;
+            nextUnit(seed);
+            return seed;
+        }
+
+        // hours past noon of the night's first day: 21:00 is 21, 2:00 is 26; 48 never
+        constexpr float sNever = 48.f;
+        // a window's door: the nearest leading inside within this distance
+        constexpr float sDoorReach = 1600.f;
+        // people disabled this close to a building's door count as home (NPC Schedule sends them home at night by
+        // walking them to their door and disabling them there)
+        constexpr float sHomeReach = 500.f;
+
+        // The people behind a building's door and what the building is.
+        struct Household
+        {
+            enum class Kind
+            {
+                Unknown,
+                Empty,
+                AllNight,
+                Lit, // until mBedtime, and again from mRising
+            };
+            ESM::RefId mCell;
+            osg::Vec3f mDoor; // outside: the door the first window found
+            ESM::RefId mWorldspace;
+            Kind mKind = Kind::Unknown;
+            float mBedtime = sNever;
+            float mRising = sNever;
         };
-        next();
-        const float bed = next();
-        const float rise = next();
-        if (bed < 0.1f)
-            return hours;
-        hours.mBedtime = 21.f + 5.f * (bed - 0.1f) / 0.9f;
+
+        std::map<ESM::RefId, std::shared_ptr<Household>> sHouseholds;
+        std::deque<std::weak_ptr<WindowLights::WindowSchedule>> sWaiting;
+        std::deque<std::weak_ptr<Household>> sToCount;
+        int sCountedHour = -1;
+
+        bool containsAny(std::string_view name, std::initializer_list<std::string_view> words)
+        {
+            for (std::string_view word : words)
+                if (name.find(word) != std::string_view::npos)
+                    return true;
+            return false;
+        }
+
+        // A sewer, a cave, a mine or a tomb: a word of the last part of the cell's name ("Balmora, Labor Town Sewers",
+        // not "Shulk Egg Mine, Miner's Shack").
+        bool isUnderground(std::string_view cellName)
+        {
+            static const std::set<std::string, std::less<>> words = { "sewer", "sewers", "cave", "caves", "grotto",
+                "mine", "tomb", "crypt", "barrow", "ruin", "ruins", "catacomb", "catacombs", "underworks", "canalworks",
+                "cistern", "waterworks", "dungeon" };
+            const std::size_t comma = cellName.rfind(',');
+            const std::string last
+                = Misc::StringUtils::lowerCase(comma == std::string_view::npos ? cellName : cellName.substr(comma + 1));
+            std::string word;
+            for (char c : last + ' ')
+            {
+                if (std::isalnum(static_cast<unsigned char>(c)) || c == '\'')
+                    word += c;
+                else
+                {
+                    if (words.contains(word))
+                        return true;
+                    word.clear();
+                }
+            }
+            return false;
+        }
+
+        // Counts who is in the interior now (its own people and anyone moved in, alive and enabled) and what they do.
+        void count(Household& household)
+        {
+            MWWorld::CellStore* cell = MWBase::Environment::get().getWorldModel()->findCell(household.mCell, false);
+            if (cell == nullptr)
+                return;
+            if (cell->getState() != MWWorld::CellStore::State_Loaded)
+                cell->load();
+            int people = 0;
+            bool publican = false;
+            bool trader = false;
+            cell->forEachType<ESM::NPC>([&](const MWWorld::Ptr& npc) {
+                if (!npc.getRefData().isEnabled())
+                    return true;
+                // an NPC never met has no stats yet: alive
+                if (npc.getRefData().getCustomData() != nullptr && npc.getClass().getCreatureStats(npc).isDead())
+                    return true;
+                ++people;
+                const ESM::NPC* record = npc.get<ESM::NPC>()->mBase;
+                if (record->mClass == ESM::RefId::stringRefId("publican"))
+                    publican = true;
+                if (record->mAiData.mServices & ESM::NPC::AllItems)
+                    trader = true;
+                return true;
+            });
+            // and those sent home at their door
+            const ESM::ExteriorCellLocation outside
+                = ESM::positionToExteriorCellLocation(household.mDoor.x(), household.mDoor.y(), household.mWorldspace);
+            MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy)
+                {
+                    MWWorld::CellStore& near = model.getExterior(
+                        ESM::ExteriorCellLocation(outside.mX + dx, outside.mY + dy, household.mWorldspace), false);
+                    if (near.getState() != MWWorld::CellStore::State_Loaded)
+                        continue;
+                    near.forEachType<ESM::NPC>([&](const MWWorld::Ptr& npc) {
+                        if (npc.getRefData().isEnabled()
+                            || (npc.getRefData().getPosition().asVec3() - household.mDoor).length2()
+                                > sHomeReach * sHomeReach)
+                            return true;
+                        if (npc.getRefData().getCustomData() != nullptr
+                            && npc.getClass().getCreatureStats(npc).isDead())
+                            return true;
+                        ++people;
+                        return true;
+                    });
+                }
+            const std::string name = Misc::StringUtils::lowerCase(cell->getCell()->getNameId());
+            std::uint32_t seed = static_cast<std::uint32_t>(std::hash<std::string>()(name)) | 1u;
+            const float bed = nextUnit(seed);
+            const float rise = nextUnit(seed);
+            household.mBedtime = sNever;
+            household.mRising = sNever;
+            using Kind = Household::Kind;
+            if (containsAny(name, { "temple", "shrine", "chapel", "cathedral", "fane" }))
+                household.mKind = Kind::AllNight;
+            else if (people == 0)
+                household.mKind = Kind::Empty;
+            else if (containsAny(name, { "fort", "barracks", "garrison", "watch", "guard" }))
+                household.mKind = Kind::AllNight;
+            else
+            {
+                household.mKind = Kind::Lit;
+                if (publican || containsAny(name, { "tavern", " inn", "cornerclub", "club", "tradehouse" }))
+                    household.mBedtime = 25.f + 1.5f * bed;
+                else if (containsAny(name, { "guild", "college", "library", "office", "census" }))
+                    household.mBedtime = 23.f + 1.5f * bed;
+                else if (trader)
+                {
+                    household.mBedtime = 21.5f + 1.5f * bed;
+                    if (rise < 0.3f)
+                        household.mRising = 28.5f + rise / 0.3f;
+                }
+                else if (bed >= 0.1f)
+                {
+                    household.mBedtime = 21.f + 4.f * (bed - 0.1f) / 0.9f;
+                    if (rise < 0.3f)
+                        household.mRising = 28.f + 1.5f * rise / 0.3f;
+                }
+            }
+            static const bool log = std::getenv("OPENMW_WINDOW_LOG") != nullptr;
+            if (log)
+                Log(Debug::Info) << "Windows of " << cell->getCell()->getNameId() << ": " << people << " inside"
+                                 << (publican ? ", publican" : "") << (trader ? ", trader" : "") << ", kind "
+                                 << static_cast<int>(household.mKind) << ", dark from " << household.mBedtime
+                                 << ", lit again from " << household.mRising;
+        }
+
+        // The building behind the door nearest the window that leads inside.
+        std::shared_ptr<Household> findHousehold(const osg::Vec3f& position, ESM::RefId worldspace)
+        {
+            MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
+            const ESM::ExteriorCellLocation centre
+                = ESM::positionToExteriorCellLocation(position.x(), position.y(), worldspace);
+            float nearest = sDoorReach * sDoorReach;
+            ESM::RefId destination;
+            osg::Vec3f doorPosition;
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy)
+                {
+                    MWWorld::CellStore& cell = model.getExterior(
+                        ESM::ExteriorCellLocation(centre.mX + dx, centre.mY + dy, worldspace), false);
+                    if (cell.getState() != MWWorld::CellStore::State_Loaded)
+                        continue;
+                    cell.forEachType<ESM::Door>([&](const MWWorld::Ptr& door) {
+                        const MWWorld::CellRef& ref = door.getCellRef();
+                        if (!ref.getTeleport() || ref.getDestCell().empty())
+                            return true;
+                        osg::Vec3f offset = door.getRefData().getPosition().asVec3() - position;
+                        offset.z() = 0.f;
+                        if (offset.length2() >= nearest)
+                            return true;
+                        const MWWorld::CellStore* inside = model.findCell(ref.getDestCell(), false);
+                        if (inside == nullptr || inside->getCell()->isExterior())
+                            return true;
+                        // not a building with windows: a sewer, a cave or a tomb whose door is by a house
+                        if (isUnderground(inside->getCell()->getNameId()))
+                            return true;
+                        nearest = offset.length2();
+                        destination = ref.getDestCell();
+                        doorPosition = door.getRefData().getPosition().asVec3();
+                        return true;
+                    });
+                }
+            if (destination.empty())
+                return nullptr;
+            std::shared_ptr<Household>& household = sHouseholds[destination];
+            if (!household)
+            {
+                household = std::make_shared<Household>();
+                household->mCell = destination;
+                household->mDoor = doorPosition;
+                household->mWorldspace = worldspace;
+                sToCount.push_back(household);
+            }
+            return household;
+        }
+    }
+
+    struct WindowLights::WindowSchedule
+    {
+        osg::Vec3f mPosition;
+        ESM::RefId mWorldspace;
+        // the window's own hours from its place, until its building is known
+        float mBedtime = sNever;
+        float mRising = sNever;
+        // its room's share of the household's hours
+        float mOffset = 0.f;
+        std::shared_ptr<Household> mHousehold;
+    };
+
+    WindowLights::NightHours::NightHours(std::shared_ptr<WindowSchedule> schedule)
+        : mSchedule(std::move(schedule))
+    {
+    }
+
+    bool WindowLights::NightHours::lit(float hour) const
+    {
+        if (!mSchedule)
+            return true;
+        const float night = hour < 12.f ? hour + 24.f : hour;
+        float bedtime = mSchedule->mBedtime;
+        float rising = mSchedule->mRising;
+        if (const Household* household = mSchedule->mHousehold.get(); household && household->mKind != Household::Kind::Unknown)
+        {
+            if (household->mKind == Household::Kind::Empty)
+                return false;
+            if (household->mKind == Household::Kind::AllNight)
+                return true;
+            bedtime = household->mBedtime + mSchedule->mOffset;
+            rising = household->mRising + mSchedule->mOffset;
+        }
+        return night < bedtime || night >= rising;
+    }
+
+    float WindowLights::NightHours::bedtime() const
+    {
+        return mSchedule ? mSchedule->mBedtime : sNever;
+    }
+
+    WindowLights::NightHours WindowLights::nightHours(const osg::Vec3f& position, ESM::RefId worldspace)
+    {
+        if (!Settings::game().mWindowBedtimes)
+            return NightHours();
+        auto schedule = std::make_shared<WindowSchedule>();
+        schedule->mPosition = position;
+        schedule->mWorldspace = worldspace;
+        std::uint32_t seed = placeSeed(position);
+        const float bed = nextUnit(seed);
+        const float rise = nextUnit(seed);
+        if (bed >= 0.1f)
+            schedule->mBedtime = 21.f + 5.f * (bed - 0.1f) / 0.9f;
         if (rise < 0.3f)
-            hours.mRising = 28.f + 1.5f * rise / 0.3f;
-        return hours;
+            schedule->mRising = 28.f + 1.5f * rise / 0.3f;
+        // rooms of a building go dark within forty minutes of one another
+        schedule->mOffset = (nextUnit(seed) - 0.5f) * (2.f / 3.f);
+        sWaiting.push_back(schedule);
+        return NightHours(std::move(schedule));
+    }
+
+    void WindowLights::update()
+    {
+        if (!Settings::game().mWindowBedtimes)
+            return;
+        const MWWorld::TimeStamp now = MWBase::Environment::get().getWorld()->getTimeStamp();
+        const int hour = now.getDay() * 24 + static_cast<int>(now.getHour());
+        if (hour != sCountedHour)
+        {
+            sCountedHour = hour;
+            for (const auto& [cell, household] : sHouseholds)
+                sToCount.push_back(household);
+        }
+        while (!sWaiting.empty())
+        {
+            std::shared_ptr<WindowSchedule> schedule = sWaiting.front().lock();
+            sWaiting.pop_front();
+            if (!schedule)
+                continue;
+            schedule->mHousehold = findHousehold(schedule->mPosition, schedule->mWorldspace);
+            break;
+        }
+        while (!sToCount.empty())
+        {
+            std::shared_ptr<Household> household = sToCount.front().lock();
+            sToCount.pop_front();
+            if (!household)
+                continue;
+            count(*household);
+            break;
+        }
     }
 
     void WindowLights::setDaylight(const osg::Vec3f& sun, float dimmer, float strength)
@@ -665,6 +963,6 @@ namespace MWRender
         }
         Log(Debug::Verbose) << "Night window lights for " << label << ": " << groups.size() << " from "
                             << finder.mPanes.size() << " glowing panes (" << shuttered << " shuttered, " << finder.mDark
-                            << " unlit shapes), lit until " << hours.mBedtime;
+                            << " unlit shapes), lit until " << hours.bedtime();
     }
 }
