@@ -3,7 +3,10 @@
 
 #include <memory>
 #include <string_view>
+#include <utility>
+#include <vector>
 
+#include <osg/BoundingBox>
 #include <osg/Vec3f>
 
 #include <components/esm/refid.hpp>
@@ -11,6 +14,7 @@
 namespace osg
 {
     class Group;
+    class Node;
 }
 
 namespace MWRender
@@ -53,6 +57,10 @@ namespace MWRender
             std::shared_ptr<WindowSchedule> mSchedule;
         };
 
+        /// A window's own hours from its place (bedtime, rising; hours past noon, 48 never), as before its building is
+        /// known; never dark without bedtimes.
+        std::pair<float, float> placeHours(const osg::Vec3f& position);
+
         /// The hours of an exterior window at this place.
         NightHours nightHours(const osg::Vec3f& position, ESM::RefId worldspace);
 
@@ -64,6 +72,21 @@ namespace MWRender
         /// warm light a little outside each group of the panes of its night child that glow and are not shuttered, on
         /// at night while the window is lit and within reach of the camera.
         void addNightWindowLights(osg::Group* objectRoot, std::string_view label, const NightHours& hours);
+
+        /// An object's lit window panes at night, in its own frame: its night child's glowing panes not behind a
+        /// shutter, grouped (panes within 300 units together, the groups with the most panes first), and the colour of
+        /// their lit glass (its textures at full brightness).
+        struct NightPanes
+        {
+            osg::BoundingBox mObject;
+            std::vector<osg::BoundingBox> mGroups;
+            osg::Vec3f mColour;
+            int mPanes = 0;
+            int mShuttered = 0;
+            int mUnlitShapes = 0;
+            float mBrightest = 0.f;
+        };
+        NightPanes findNightPanes(osg::Node& objectRoot);
 
         /// The name of the night window lights' sources (lamp shadows leave them out).
         constexpr std::string_view sNightWindowLightName = "NightWindowLight";

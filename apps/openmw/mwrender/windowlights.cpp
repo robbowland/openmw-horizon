@@ -398,7 +398,14 @@ namespace MWRender
                 const float glow = std::max({ emission.r(), emission.g(), emission.b() });
                 mBrightest = std::max(mBrightest, glow);
                 if (glow >= sNightPaneGlow)
+                {
                     mPanes.push_back(box);
+                    const osg::Image* image = getBaseImage(drawable);
+                    for (auto it = getNodePath().rbegin(); image == nullptr && it != getNodePath().rend(); ++it)
+                        image = getBaseImage(**it);
+                    if (image != nullptr)
+                        mGlassImages.push_back(image);
+                }
                 else
                 {
                     ++mDark;
@@ -411,6 +418,7 @@ namespace MWRender
 
             osg::BoundingBox mAll;
             std::vector<osg::BoundingBox> mPanes;
+            std::vector<const osg::Image*> mGlassImages;
             std::vector<osg::Vec3f> mUnlit;
             int mDark = 0;
             float mBrightest = 0.f;
@@ -728,6 +736,17 @@ namespace MWRender
         return mSchedule ? mSchedule->mBedtime : sNever;
     }
 
+    std::pair<float, float> WindowLights::placeHours(const osg::Vec3f& position)
+    {
+        if (!Settings::game().mWindowBedtimes)
+            return { sNever, sNever };
+        std::uint32_t seed = placeSeed(position);
+        const float bed = nextUnit(seed);
+        const float rise = nextUnit(seed);
+        return { bed >= 0.1f ? 21.f + 5.f * (bed - 0.1f) / 0.9f : sNever,
+            rise < 0.3f ? 28.f + 1.5f * rise / 0.3f : sNever };
+    }
+
     WindowLights::NightHours WindowLights::nightHours(const osg::Vec3f& position, ESM::RefId worldspace)
     {
         if (!Settings::game().mWindowBedtimes)
@@ -868,13 +887,14 @@ namespace MWRender
                             << ", " << tinted << " of " << litShapes.mShapes.size() << " lit shapes tinted";
     }
 
-    void WindowLights::addNightWindowLights(osg::Group* objectRoot, std::string_view label, const NightHours& hours)
+    WindowLights::NightPanes WindowLights::findNightPanes(osg::Node& objectRoot)
     {
+        NightPanes result;
         FindNightDaySwitch findSwitch;
-        objectRoot->accept(findSwitch);
+        objectRoot.accept(findSwitch);
         osg::Switch* nightDay = findSwitch.mFound;
         if (!nightDay)
-            return;
+            return result;
         // the night child: by name, else the second (Glow in the Dahrk's off, on, int-day)
         osg::Node* night = nullptr;
         for (unsigned int i = 0; i < nightDay->getNumChildren(); ++i)
@@ -883,53 +903,102 @@ namespace MWRender
         if (!night && nightDay->getNumChildren() > 1)
             night = nightDay->getChild(1);
         if (!night)
-            return;
+            return result;
         PaneFinder finder(night);
-        objectRoot->accept(finder);
-        int shuttered = 0;
+        objectRoot.accept(finder);
         if (!finder.mUnlit.empty())
         {
             const auto end = std::remove_if(finder.mPanes.begin(), finder.mPanes.end(),
                 [&](const osg::BoundingBox& pane) { return coveredShare(pane, finder.mUnlit) >= sNightPaneCovered; });
-            shuttered = static_cast<int>(finder.mPanes.end() - end);
+            result.mShuttered = static_cast<int>(finder.mPanes.end() - end);
             finder.mPanes.erase(end, finder.mPanes.end());
         }
-        if (!finder.mAll.valid() || finder.mPanes.empty())
-        {
-            if (finder.mDark > 0)
-                Log(Debug::Verbose) << "No night window light for " << label << ": " << shuttered
-                                    << " glowing panes shuttered, " << finder.mDark
-                                    << " unlit shapes (brightest emission " << finder.mBrightest << ")";
-            return;
-        }
+        result.mObject = finder.mAll;
+        result.mPanes = static_cast<int>(finder.mPanes.size());
+        result.mUnlitShapes = finder.mDark;
+        result.mBrightest = finder.mBrightest;
+        if (!finder.mAll.valid())
+            return result;
 
         // panes close together share a light; the biggest groups first
+        std::vector<int> counts;
+        for (const osg::BoundingBox& pane : finder.mPanes)
+        {
+            auto near = std::find_if(result.mGroups.begin(), result.mGroups.end(),
+                [&](const osg::BoundingBox& group) { return (group.center() - pane.center()).length() < sNightWindowGroup; });
+            if (near == result.mGroups.end())
+            {
+                result.mGroups.push_back(pane);
+                counts.push_back(1);
+            }
+            else
+            {
+                near->expandBy(pane);
+                ++counts[near - result.mGroups.begin()];
+            }
+        }
+        std::vector<std::size_t> order(result.mGroups.size());
+        for (std::size_t k = 0; k < order.size(); ++k)
+            order[k] = k;
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return counts[a] > counts[b]; });
+        std::vector<osg::BoundingBox> sorted;
+        for (std::size_t k : order)
+            sorted.push_back(result.mGroups[k]);
+        result.mGroups = std::move(sorted);
+
+        // the lit glass's colour: its textures, sampled across, at full brightness (the glow sets how bright)
+        osg::Vec3f sum;
+        int samples = 0;
+        for (const osg::Image* image : finder.mGlassImages)
+        {
+            if (image->data() == nullptr || image->s() == 0 || image->t() == 0)
+                continue;
+            for (int u = 1; u <= 3; ++u)
+                for (int v = 1; v <= 3; ++v)
+                {
+                    const osg::Vec4f colour = image->getColor(osg::Vec2f(u / 4.f, v / 4.f));
+                    sum += osg::Vec3f(colour.r(), colour.g(), colour.b());
+                    ++samples;
+                }
+        }
+        // candlelight through glass of that hue (grey glass: candlelight), at full brightness
+        osg::Vec3f colour = sNightWindowColour;
+        if (samples > 0)
+        {
+            const float glassBrightest = std::max({ sum.x(), sum.y(), sum.z() });
+            if (glassBrightest > 0.f)
+            {
+                const osg::Vec3f glass = sum / glassBrightest;
+                colour = osg::Vec3f(colour.x() * glass.x(), colour.y() * glass.y(), colour.z() * glass.z());
+            }
+        }
+        const float brightest = std::max({ colour.x(), colour.y(), colour.z() });
+        result.mColour = brightest > 0.f ? colour / brightest : sNightWindowColour;
+        return result;
+    }
+
+    void WindowLights::addNightWindowLights(osg::Group* objectRoot, std::string_view label, const NightHours& hours)
+    {
+        NightPanes panes = findNightPanes(*objectRoot);
+        if (!panes.mObject.valid() || panes.mGroups.empty())
+        {
+            if (panes.mUnlitShapes > 0)
+                Log(Debug::Verbose) << "No night window light for " << label << ": " << panes.mShuttered
+                                    << " glowing panes shuttered, " << panes.mUnlitShapes
+                                    << " unlit shapes (brightest emission " << panes.mBrightest << ")";
+            return;
+        }
+        if (panes.mGroups.size() > sNightWindowMaxLights)
+            panes.mGroups.resize(sNightWindowMaxLights);
         struct Group
         {
             osg::BoundingBox mBox;
-            int mPanes = 0;
         };
         std::vector<Group> groups;
-        for (const osg::BoundingBox& pane : finder.mPanes)
-        {
-            auto near = std::find_if(groups.begin(), groups.end(), [&](const Group& group) {
-                return (group.mBox.center() - pane.center()).length() < sNightWindowGroup;
-            });
-            if (near == groups.end())
-                groups.push_back({ pane, 1 });
-            else
-            {
-                near->mBox.expandBy(pane);
-                ++near->mPanes;
-            }
-        }
-        std::stable_sort(
-            groups.begin(), groups.end(), [](const Group& a, const Group& b) { return a.mPanes > b.mPanes; });
-        if (groups.size() > sNightWindowMaxLights)
-            groups.resize(sNightWindowMaxLights);
-
+        for (const osg::BoundingBox& box : panes.mGroups)
+            groups.push_back({ box });
+        const osg::Vec3f centre = panes.mObject.center();
         const float strength = Settings::shaders().mNightWindowLight;
-        const osg::Vec3f centre = finder.mAll.center();
         for (const Group& group : groups)
         {
             // outside the glass, away from the object's centre, a little below the window's middle
@@ -962,7 +1031,7 @@ namespace MWRender
             attach->addChild(light);
         }
         Log(Debug::Verbose) << "Night window lights for " << label << ": " << groups.size() << " from "
-                            << finder.mPanes.size() << " glowing panes (" << shuttered << " shuttered, " << finder.mDark
-                            << " unlit shapes), lit until " << hours.bedtime();
+                            << panes.mPanes << " glowing panes (" << panes.mShuttered << " shuttered, "
+                            << panes.mUnlitShapes << " unlit shapes), lit until " << hours.bedtime();
     }
 }

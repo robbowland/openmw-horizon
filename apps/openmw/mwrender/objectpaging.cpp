@@ -18,6 +18,7 @@
 #include <osgUtil/IncrementalCompileOperation>
 
 #include <components/esm/path.hpp>
+#include <components/esm3/loadligh.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/loadacti.hpp>
 #include <components/esm3/loadcell.hpp>
@@ -56,6 +57,8 @@
 
 #include "detailclip.hpp"
 #include "vismask.hpp"
+#include "windowlights.hpp"
+#include "distantlights.hpp"
 
 namespace MWRender
 {
@@ -533,8 +536,9 @@ namespace MWRender
             };
         }
 
-        std::map<ESM::RefNum, PagedCellRef> collectESM3References(
-            float size, const osg::Vec2i& startCell, const MWWorld::ESMStore& store)
+        // lights: when given, the lights' references too (DistantLights)
+        std::map<ESM::RefNum, PagedCellRef> collectESM3References(float size, const osg::Vec2i& startCell,
+            const MWWorld::ESMStore& store, std::map<ESM::RefNum, PagedCellRef>* lights = nullptr)
         {
             std::map<ESM::RefNum, PagedCellRef> refs;
             ESM::ReadersCache readers;
@@ -567,6 +571,14 @@ namespace MWRender
                                     continue;
 
                                 int type = store.findStatic(ref.mRefID);
+                                if (lights != nullptr && type == ESM::REC_LIGH)
+                                {
+                                    if (deleted)
+                                        lights->erase(ref.mRefNum);
+                                    else
+                                        lights->insert_or_assign(ref.mRefNum, makePagedCellRef(ref));
+                                    continue;
+                                }
                                 if (!typeFilter(type, size >= 2))
                                     continue;
                                 if (deleted)
@@ -589,9 +601,16 @@ namespace MWRender
                         if (deleted)
                         {
                             refs.erase(ref.mRefNum);
+                            if (lights != nullptr)
+                                lights->erase(ref.mRefNum);
                             continue;
                         }
                         int type = store.findStatic(ref.mRefID);
+                        if (lights != nullptr && type == ESM::REC_LIGH)
+                        {
+                            lights->insert_or_assign(ref.mRefNum, makePagedCellRef(ref));
+                            continue;
+                        }
                         if (!typeFilter(type, size >= 2))
                             continue;
                         refs.insert_or_assign(ref.mRefNum, makePagedCellRef(ref));
@@ -650,11 +669,16 @@ namespace MWRender
         const MWWorld::ESMStore& store = world.getStore();
 
         std::map<ESM::RefNum, PagedCellRef> refs;
+        // a glow for each lit window and lamp of a distant chunk (the landmark layer: only beyond the loaded cells)
+        const bool distantLights
+            = mLandmark && !activeGrid && mWorldspace == ESM::Cell::sDefaultWorldspaceId && DistantLights::enabled();
+        std::map<ESM::RefNum, PagedCellRef> lightRefs;
+        std::vector<DistantLights::Point> glowPoints;
 
         const bool keepOnlyLOD = size >= Settings::terrain().mChunkSizeLimit;
         if (mWorldspace == ESM::Cell::sDefaultWorldspaceId)
         {
-            refs = collectESM3References(size, startCell, store);
+            refs = collectESM3References(size, startCell, store, distantLights ? &lightRefs : nullptr);
         }
         else
         {
@@ -710,6 +734,8 @@ namespace MWRender
 
         AnalyzeVisitor analyzeVisitor(copyMask);
         const float minSize = mMinSizeMergeFactor ? mMinSize * mMinSizeMergeFactor : mMinSize;
+        const osg::Vec3f worldCenterOfChunk
+            = osg::Vec3f(center.x(), center.y(), 0) * static_cast<float>(getCellSize(mWorldspace));
         for (const auto& [refNum, ref] : refs)
         {
             if (size < 1.f)
@@ -720,6 +746,32 @@ namespace MWRender
                     || (maxBound.x() < ceilMaxBound.x() && cellPos.x() >= maxBound.x())
                     || (maxBound.y() < ceilMaxBound.y() && cellPos.y() >= maxBound.y()))
                     continue;
+            }
+
+            if (distantLights)
+            {
+                const int windowType = store.findStatic(ref.mRefId);
+                const VFS::Path::Normalized windowModel = getModel(windowType, ref.mRefId, store);
+                if (!windowModel.empty())
+                {
+                    const VFS::Path::Normalized full = Misc::ResourceHelpers::correctMeshPath(windowModel);
+                    osg::ref_ptr<const osg::Node> objectTemplate = mSceneManager->getTemplate(full, false);
+                    if (SceneUtil::hasUserDescription(objectTemplate, Constants::NightDayLabel))
+                    {
+                        const osg::Quat attitude = osg::Quat(ref.mRotation.z(), osg::Vec3f(0, 0, -1))
+                            * osg::Quat(ref.mRotation.y(), osg::Vec3f(0, -1, 0))
+                            * osg::Quat(ref.mRotation.x(), osg::Vec3f(-1, 0, 0));
+                        const auto [bedtime, rising] = WindowLights::placeHours(ref.mPosition);
+                        for (DistantLights::Point point : DistantLights::windowPoints(full, *objectTemplate))
+                        {
+                            point.mPosition = ref.mPosition - worldCenterOfChunk + attitude * (point.mPosition * ref.mScale);
+                            point.mSize *= ref.mScale;
+                            point.mBedtime = bedtime;
+                            point.mRising = rising;
+                            glowPoints.push_back(point);
+                        }
+                    }
+                }
             }
 
             const float dSqr = (viewPoint - ref.mPosition).length2();
@@ -1050,6 +1102,33 @@ namespace MWRender
             auto compileSet = new osgUtil::IncrementalCompileOperation::CompileSet(group);
             compileSet->buildCompileMap(ico->getContextSet(), stateToCompile);
             ico->add(compileSet, false);
+        }
+
+        if (distantLights)
+        {
+            for (const auto& [refNum, ref] : lightRefs)
+            {
+                const osg::Vec3f cellPos = ref.mPosition / static_cast<float>(cellSize);
+                if (cellPos.x() < minBound.x() || cellPos.y() < minBound.y() || cellPos.x() >= maxBound.x()
+                    || cellPos.y() >= maxBound.y())
+                    continue;
+                const ESM::Light* light = store.get<ESM::Light>().searchStatic(ref.mRefId);
+                // lamps one can see: with a mesh, not darkness, lit from the start
+                if (light == nullptr || light->mModel.empty()
+                    || (light->mData.mFlags & (ESM::Light::Negative | ESM::Light::OffDefault)))
+                    continue;
+                const std::uint32_t colour = light->mData.mColor;
+                DistantLights::Point point;
+                point.mPosition = ref.mPosition - worldCenter;
+                point.mColour = osg::Vec3f((colour & 0xff) / 255.f, ((colour >> 8) & 0xff) / 255.f,
+                    ((colour >> 16) & 0xff) / 255.f);
+                point.mSize = std::clamp(light->mData.mRadius * 0.15f, 30.f, 120.f);
+                glowPoints.push_back(point);
+            }
+            if (!glowPoints.empty())
+                group->addChild(DistantLights::createNode(glowPoints));
+            Log(Debug::Verbose) << "Distant lights: chunk " << center.x() << ", " << center.y() << " size " << size
+                                << ": " << glowPoints.size() << " points (" << lightRefs.size() << " light references)";
         }
 
         group->getBound();

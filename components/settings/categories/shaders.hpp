@@ -49,6 +49,7 @@ namespace Settings
         SettingValue<float> mInteriorAmbientStrength{ mIndex, "Shaders", "interior ambient strength",
             makeClampSanitizerFloat(0, 1) };
         SettingValue<float> mMoonlitNights{ mIndex, "Shaders", "moonlit nights", makeClampSanitizerFloat(0, 1) };
+        SettingValue<float> mDistantLights{ mIndex, "Shaders", "distant lights", makeClampSanitizerFloat(0, 4) };
         SettingValue<float> mNightWindowLight{ mIndex, "Shaders", "night window light",
             makeClampSanitizerFloat(0, 4) };
         SettingValue<bool> mAntialiasAlphaTest{ mIndex, "Shaders", "antialias alpha test" };
