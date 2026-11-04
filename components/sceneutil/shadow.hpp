@@ -70,6 +70,7 @@ namespace SceneUtil
         /// Static lamp shadows: each slot's lamp (MWRender::LampShadows), what casts them, and whether they run (indoors).
         void setLampStatics(std::vector<MWShadowTechnique::LampStaticSpec> statics);
         void setLampStaticCasterMask(unsigned int mask);
+        void markLampStaticChange(const osg::BoundingSphere& bound);
         bool isLampStaticMode() const;
 
     protected:

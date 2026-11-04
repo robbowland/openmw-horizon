@@ -28,11 +28,27 @@ uniform float PointLightLampSlots[@maxLights];
 uniform mat4 lampShadowMatrix[LAMP_SHADOW_TILES];
 uniform float lampShadowFloor[LAMP_SHADOW_TILES];
 
+// The receiving point and its normal in world space, worked out by the first light of the fragment that needs them:
+// the same for every light of the lighting loop.
+bool lampWorldReady = false;
+vec3 lampWorldPos;
+vec3 lampWorldNormal;
+
+void lampPrepareWorld(vec3 viewPos, vec3 viewNormal, mat4 viewToWorld)
+{
+    if (lampWorldReady)
+        return;
+    lampWorldPos = (viewToWorld * vec4(viewPos, 1.0)).xyz;
+    lampWorldNormal = normalize(mat3(viewToWorld) * viewNormal);
+    lampWorldReady = true;
+}
+
 // 1 lit, 0 in the shadow of this tile.
 float lampTileVisibilityAt(int tile, vec3 viewPos, vec3 viewNormal, vec3 lightDir, mat4 viewToWorld)
 {
     // nothing below the actors' feet (the room under a balcony)
-    if ((viewToWorld * vec4(viewPos, 1.0)).z < lampShadowFloor[tile])
+    lampPrepareWorld(viewPos, viewNormal, viewToWorld);
+    if (lampWorldPos.z < lampShadowFloor[tile])
         return 1.0;
     vec4 coords = lampShadowMatrix[tile]
         * vec4(viewPos + viewNormal * LAMP_SHADOW_NORMAL_OFFSET + lightDir * LAMP_SHADOW_LIGHT_OFFSET, 1.0);
@@ -191,14 +207,19 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     float fade = fract(code) / 0.99;
     if (fade <= 0.0)
         return 1.0;
-    vec3 worldPos = (viewToWorld * vec4(viewPos, 1.0)).xyz;
+    lampPrepareWorld(viewPos, viewNormal, viewToWorld);
+    vec3 worldPos = lampWorldPos;
     vec3 toPoint = worldPos - lamp.xyz;
+    // a fixed lamp's shadow ends at its maps' far plane (whole units of w), by distance: nothing further to look up
+    float distanceToLamp = length(toPoint);
+    if (lamp.w > 0.0 && distanceToLamp >= floor(code))
+        return 1.0;
     float tanHalf = LAMP_STATIC_FACE_SIZE / (LAMP_STATIC_FACE_SIZE - 2.0 * LAMP_STATIC_BORDER);
     // a texel's width at this distance; the point moves off its surface by the filter's reach, and towards the lamp
     // (acne)
     vec3 a = abs(toPoint);
     float texelWorld = 2.0 * tanHalf * max(a.x, max(a.y, a.z)) / LAMP_STATIC_FACE_SIZE;
-    vec3 offset = normalize(mat3(viewToWorld) * viewNormal) * ((LAMP_STATIC_FILTER_RADIUS + 0.5) * texelWorld);
+    vec3 offset = lampWorldNormal * ((LAMP_STATIC_FILTER_RADIUS + 0.5) * texelWorld);
     toPoint += offset;
     float face = lampStaticMajorFace(toPoint);
     float farPlane = floor(code);
@@ -235,8 +256,9 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     float reference = max(nearPlane, d - LAMP_STATIC_FILTER_RADIUS * texelWorld - 1.0);
     float depth = 0.5 * ((farPlane + nearPlane) / (farPlane - nearPlane)
         - 2.0 * farPlane * nearPlane / ((farPlane - nearPlane) * reference)) + 0.5;
-    // the shadow thins out over the last fifth of the maps' reach (where the light is faint), not ending in a line
-    fade *= 1.0 - smoothstep(0.8 * farPlane, farPlane, d);
+    // the shadow thins out over the last fifth of the maps' reach (where the light is faint), not ending in a line; by
+    // distance from the lamp, so that the lookup can stop there
+    fade *= 1.0 - smoothstep(0.8 * farPlane, farPlane, distanceToLamp);
     return mix(1.0, lampStaticFiltered(uv, depth), fade);
 }
 

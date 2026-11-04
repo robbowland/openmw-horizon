@@ -394,6 +394,9 @@ namespace SceneUtil {
         void setLampStatics(std::vector<LampStaticSpec> statics) { _lampStaticSpecs = std::move(statics); }
         void setLampStaticCasterMask(unsigned int mask) { _lampStaticCasterMask = mask; }
         int getLampStaticAtlasUnit() const;
+        /// Something that casts into the static lamp maps moved, appeared or vanished (a door, an item someone dropped):
+        /// the faces of the lamps that look towards where it was or is are drawn again, in turn. Any thread.
+        void markLampStaticChange(const osg::BoundingSphere& bound);
 
         osg::ref_ptr<osg::StateSet> getOrCreateShadowsBinStateSet();
         /// The ShadowsBin prototype's name (registered on first use), for casters' bins of their own.
@@ -511,6 +514,7 @@ namespace SceneUtil {
             float mReach = 0.f;
             osg::observer_ptr<osg::Node> mExclude;
             unsigned int mDrawnFaces = 0; // a bit per face drawn since the slot got its lamp
+            unsigned int mStaleFaces = 0; // a bit per drawn face that saw something change since
             bool mDynamic = false;
             osg::Vec3f mFaceOrigin[6]; // where each face was drawn from
             float mFade = 0.f; // how much of its shadow shows: up to 1 once drawn, down to 0 while leaving
@@ -520,6 +524,8 @@ namespace SceneUtil {
         std::vector<LampStaticSpec>             _lampStaticSpecs;
         std::vector<LampStaticState>            _lampStaticStates;
         unsigned int                            _lampStaticRefresh = 0; // the next face to refresh (slot x 6 + face)
+        std::mutex                              _lampStaticChangesMutex;
+        std::vector<osg::BoundingSphere>        _lampStaticChanges; // since the last cull
         unsigned int                            _lampStaticIdleFrames = 0; // frames since static mode went off
         osg::ref_ptr<osg::Texture2D>            _lampStaticAtlas;
         osg::ref_ptr<osg::Texture2D>            _lampStaticColour;

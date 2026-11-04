@@ -8,6 +8,8 @@
 #include <components/settings/settings.hpp>
 #include <components/vfs/pathutil.hpp>
 
+#include <osg/Quat>
+#include <osg/BoundingSphere>
 #include <osg/ref_ptr>
 
 #include <osgUtil/IncrementalCompileOperation>
@@ -177,6 +179,9 @@ namespace MWRender
         void scaleObject(const MWWorld::Ptr& ptr, const osg::Vec3f& scale);
 
         void removeObject(const MWWorld::Ptr& ptr);
+        /// The object appeared, moved or is about to vanish: the static lamp shadows that see it are drawn again, for a
+        /// move or turn once it is clearly away from where they last saw it (always: whatever the change).
+        void markLampStaticChange(const MWWorld::Ptr& ptr, bool always = true);
 
         void setWaterEnabled(bool enabled);
         void setWaterHeight(float level);
@@ -320,6 +325,15 @@ namespace MWRender
         osg::Vec2f getProjectionOffset() const { return mProjectionOffset; }
 
     private:
+        // where each object was when the static lamp shadows last saw it (by its live reference; dropped with its cell)
+        struct LampStaticMark
+        {
+            const MWWorld::CellStore* mCell = nullptr;
+            osg::BoundingSphere mBound;
+            osg::Quat mAttitude;
+        };
+        std::unordered_map<const MWWorld::LiveCellRefBase*, LampStaticMark> mLampStaticMarks;
+
         void updateTextureFiltering();
         void updateAmbient();
         struct WorldspaceChunkMgr

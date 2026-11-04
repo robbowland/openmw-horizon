@@ -144,6 +144,11 @@ namespace SceneUtil
         mShadowTechnique->setLampStatics(std::move(statics));
     }
 
+    void ShadowManager::markLampStaticChange(const osg::BoundingSphere& bound)
+    {
+        mShadowTechnique->markLampStaticChange(bound);
+    }
+
     void ShadowManager::setLampStaticCasterMask(unsigned int mask)
     {
         mShadowTechnique->setLampStaticCasterMask(mask);

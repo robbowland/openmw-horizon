@@ -2323,9 +2323,15 @@ namespace
     const osg::Vec3d sLampStaticUp[6] = { { 0, 0, 1 }, { 0, 0, 1 }, { 0, 0, 1 }, { 0, 0, 1 }, { 0, 1, 0 }, { 0, 1, 0 } };
     // A lamp that moves further than this from where its maps were drawn gets new ones; a swinging lantern keeps its own.
     constexpr float sLampStaticMove = 24.f;
-    // Faces drawn in one frame for lamps that need all of theirs (one lamp), and faces refreshed each frame.
+    // Faces drawn in one frame for lamps that need all of theirs (one lamp), and faces that saw something change redrawn
+    // each refresh.
     constexpr unsigned int sLampStaticFillFaces = 6;
     constexpr unsigned int sLampStaticRefreshFaces = 1;
+    // and one face in turn every this many frames whether or not anything changed in its view, for what changes without
+    // telling (an animation a script plays on an object)
+    constexpr unsigned int sLampStaticSweepInterval = 64;
+    // changes queued at most (a busy frame drops the rest: those lamps' faces wait for the sweep)
+    constexpr std::size_t sLampStaticMaxChanges = 256;
     // frames between refreshed faces
     constexpr unsigned int sLampStaticRefreshInterval = 2;
     // The maps reach this share of the light's reach: past it a lamp gives a tenth of its light or less (Rafael's
@@ -2355,6 +2361,15 @@ int MWShadowTechnique::getLampStaticAtlasUnit() const
 {
     // the unit after the lamp atlas, reserved with it by ShadowManager when static lamp shadows are on
     return getLampAtlasUnit() + 1;
+}
+
+void MWShadowTechnique::markLampStaticChange(const osg::BoundingSphere& bound)
+{
+    if (!bound.valid())
+        return;
+    std::lock_guard lock(_lampStaticChangesMutex);
+    if (_lampStaticChanges.size() < sLampStaticMaxChanges)
+        _lampStaticChanges.push_back(bound);
 }
 
 void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
@@ -2406,6 +2421,7 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
             state.mExclude = spec->mExclude;
             state.mDynamic = spec->mDynamic;
             state.mDrawnFaces = 0;
+            state.mStaleFaces = 0;
             // a light that jumped keeps its fade: its new maps are drawn this frame (the nearest lamps first)
             if (changed)
                 state.mFade = 0.f;
@@ -2445,19 +2461,51 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
         for (unsigned int face = 0; face < 6; ++face)
             faces.emplace_back(slot, face);
     }
-    const std::size_t filled = faces.size();
-    const unsigned int refreshFaces
-        = cv.getTraversalNumber() % sLampStaticRefreshInterval == 0 ? sLampStaticRefreshFaces : 0;
-    for (unsigned int i = 0; i < sMaxLampStatics * 6 && faces.size() < filled + refreshFaces; ++i)
+    // The faces of drawn lamps that saw something change (a door, an item), the nearest lamps first, one every other
+    // frame; and one face in turn now and then, for what changes without telling.
+    std::vector<osg::BoundingSphere> changes;
     {
-        const unsigned int index = (_lampStaticRefresh + i) % (sMaxLampStatics * 6);
-        if (_lampStaticStates[index / 6].mDrawnFaces == 0x3f && !leaving(index / 6))
-        {
-            add(index / 6, index % 6);
-            _lampStaticRefresh = index + 1;
-        }
+        std::lock_guard lock(_lampStaticChangesMutex);
+        changes.swap(_lampStaticChanges);
     }
+    for (const osg::BoundingSphere& bound : changes)
+        for (LampStaticState& state : _lampStaticStates)
+        {
+            if (state.mLightId < 0 || state.mDrawnFaces != 0x3f)
+                continue;
+            const osg::Vec3f toBound = bound.center() - state.mPosition;
+            if (toBound.length() - bound.radius() > state.mReach)
+                continue;
+            // a face sees a part of the sphere only if the sphere reaches past its near plane along its axis
+            for (unsigned int face = 0; face < 6; ++face)
+                if (toBound[face / 2] * (face % 2 == 0 ? 1.f : -1.f) + bound.radius() > sLampStaticNear)
+                    state.mStaleFaces |= 1u << face;
+        }
+    const std::size_t filled = faces.size();
+    if (cv.getTraversalNumber() % sLampStaticRefreshInterval == 0)
+    {
+        int nearest = -1;
+        for (unsigned int slot = 0; slot < sMaxLampStatics; ++slot)
+            if (_lampStaticStates[slot].mStaleFaces != 0 && _lampStaticStates[slot].mDrawnFaces == 0x3f && !leaving(slot)
+                && (nearest < 0 || _lampStaticSpecs[slot].mRank < _lampStaticSpecs[nearest].mRank))
+                nearest = static_cast<int>(slot);
+        for (unsigned int face = 0; nearest >= 0 && face < 6 && faces.size() < filled + sLampStaticRefreshFaces; ++face)
+            if (_lampStaticStates[nearest].mStaleFaces & (1u << face))
+                add(static_cast<unsigned int>(nearest), face);
+    }
+    if (cv.getTraversalNumber() % sLampStaticSweepInterval == 0)
+        for (unsigned int i = 0; i < sMaxLampStatics * 6; ++i)
+        {
+            const unsigned int index = (_lampStaticRefresh + i) % (sMaxLampStatics * 6);
+            if (_lampStaticStates[index / 6].mDrawnFaces == 0x3f && !leaving(index / 6))
+            {
+                add(index / 6, index % 6);
+                _lampStaticRefresh = index + 1;
+                break;
+            }
+        }
 
+    const std::size_t beforeMoving = faces.size();
     // A moving light's faces furthest from where it is now, while it moves: the player's two a frame, the most out of
     // date of the lights others carry two a frame between them.
     std::vector<std::pair<float, unsigned int>> carried; // how far each face's origin is behind (squared), slot x 6 + face
@@ -2492,6 +2540,24 @@ void MWShadowTechnique::cullLampStatics(osgUtil::CullVisitor& cv)
 
     for (const auto& [slot, face] : faces)
         cullLampStaticFace(cv, slot, face);
+
+    // QA: OPENMW_LAMP_STATIC_LOG=1 counts the faces drawn every two seconds (fills, after changes and the rest)
+    static const bool qaLog = std::getenv("OPENMW_LAMP_STATIC_LOG") != nullptr;
+    if (qaLog)
+    {
+        static std::size_t frames = 0, filledFaces = 0, allFaces = 0, changeCount = 0, movingFaces = 0;
+        ++frames;
+        filledFaces += filled;
+        allFaces += faces.size();
+        movingFaces += faces.size() - beforeMoving;
+        changeCount += changes.size();
+        if (frames == 120)
+        {
+            Log(Debug::Info) << "Lamp static faces in 120 frames: " << allFaces << " (" << filledFaces << " fills, "
+                             << movingFaces << " moving lights), " << changeCount << " changes";
+            frames = filledFaces = allFaces = changeCount = movingFaces = 0;
+        }
+    }
 }
 
 void MWShadowTechnique::cullLampStaticFace(osgUtil::CullVisitor& cv, unsigned int slot, unsigned int face)
@@ -2549,6 +2615,7 @@ void MWShadowTechnique::cullLampStaticFace(osgUtil::CullVisitor& cv, unsigned in
     if (exclude)
         exclude->setNodeMask(excludedMask);
     state.mDrawnFaces |= 1u << face;
+    state.mStaleFaces &= ~(1u << face);
     state.mFaceOrigin[face] = state.mPosition;
 }
 

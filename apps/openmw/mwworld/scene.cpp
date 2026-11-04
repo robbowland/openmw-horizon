@@ -124,10 +124,16 @@ namespace
 
         ESM::RefNum refnum = ptr.getCellRef().getRefNum();
         if (!refnum.hasContentFile() || !std::binary_search(pagedRefs.begin(), pagedRefs.end(), refnum))
+        {
             ptr.getClass().insertObjectRendering(ptr, model, rendering);
+            setNodeRotation(ptr, rendering, rotation);
+            rendering.markLampStaticChange(ptr);
+        }
         else
+        {
             ptr.getRefData().setBaseNode(pagedNode);
-        setNodeRotation(ptr, rendering, rotation);
+            setNodeRotation(ptr, rendering, rotation);
+        }
 
         if (ptr.getClass().useAnim())
             MWBase::Environment::get().getMechanicsManager()->add(ptr);
