@@ -871,7 +871,7 @@ namespace MWWorld
             return;
         }
 
-        const MWRender::WeatherResult result = calculateWeatherResult(time.getHour(), duration, paused);
+        MWRender::WeatherResult result = calculateWeatherResult(time.getHour(), duration, paused);
 
         if (!paused)
         {
@@ -936,8 +936,31 @@ namespace MWWorld
 
         mRendering.getSkyManager()->setGlareTimeOfDayFade(glareFade);
 
-        mRendering.getSkyManager()->setMasserState(mMasser.calculateState(time));
-        mRendering.getSkyManager()->setSecundaState(mSecunda.calculateState(time));
+        const MWRender::MoonState masser = mMasser.calculateState(time);
+        const MWRender::MoonState secunda = mSecunda.calculateState(time);
+        mRendering.getSkyManager()->setMasserState(masser);
+        mRendering.getSkyManager()->setSecundaState(secunda);
+
+        // Moonlit nights: the night's moonlight (the sun light) and ambient light follow how much of Masser (two thirds)
+        // and Secunda (a third) is lit and above the horizon, fading in and out with the ambient light's own dusk and
+        // dawn. With the moons full and up the night is Morrowind's.
+        if (const float moonlit = Settings::shaders().mMoonlitNights; moonlit > 0.f)
+        {
+            static const TimeOfDayInterpolator<float> nightWeight(0.5f, 0.f, 0.5f, 1.f);
+            const auto lit = [](const MWRender::MoonState& moon) {
+                return MWRender::MoonState::phaseToInt(moon.mPhase) / 4.f * std::clamp(moon.mMoonAlpha, 0.f, 1.f);
+            };
+            const float moonlight = std::min(1.f, 2.f / 3.f * lit(masser) + 1.f / 3.f * lit(secunda));
+            const float scale
+                = 1.f - moonlit * nightWeight.getValue(time.getHour(), mTimeSettings, "Ambient") * (1.f - moonlight);
+            result.mAmbientColor = osg::Vec4f(osg::Vec3f(result.mAmbientColor.r(), result.mAmbientColor.g(),
+                                                  result.mAmbientColor.b())
+                    * scale,
+                result.mAmbientColor.a());
+            result.mSunColor = osg::Vec4f(
+                osg::Vec3f(result.mSunColor.r(), result.mSunColor.g(), result.mSunColor.b()) * scale,
+                result.mSunColor.a());
+        }
 
         mRendering.configureFog(
             result.mFogDepth, underwaterFog, result.mDLFogFactor, result.mDLFogOffset / 100.0f, result.mFogColor);
