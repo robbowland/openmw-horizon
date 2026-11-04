@@ -240,8 +240,11 @@ namespace MWSound
         else if (firstHits > 0.0)
             freePath = static_cast<float>(s.mFirstLength / firstHits);
 
+        // small rooms are full: shelves, goods, beds and cloth absorb more of their sound (up to twice the surfaces' share
+        // below a 2 m mean free path)
+        const float absorption = sAbsorption * (1.0f + std::clamp((6.0f - freePath) / 4.0f, 0.0f, 1.0f));
         // Eyring: T60 = 0.161 V / (-S ln(1 - a)) = 0.04025 l / -ln(energy kept per reflection)
-        const float kept = std::max((1.0f - sAbsorption) * (1.0f - escape), 1e-3f);
+        const float kept = std::max((1.0f - absorption) * (1.0f - escape), 1e-3f);
         const float decay = 0.04025f * freePath / -std::log(kept);
 
         // first reflections: from a typical nearby surface, not the nearest
@@ -261,11 +264,15 @@ namespace MWSound
         reverb.mDecayTime = std::clamp(decay, 0.1f, 8.0f);
         // the reverberant field holds what does not escape
         reverb.mLateGain = 1.2f * closed * closed;
-        reverb.mReflectionsGain = 0.05f + 0.45f * (1.0f - openness) * (1.0f - openness);
+        // early reflections only a little above the late field: strong ones a few ms after a nearby voice comb-filter it
+        // (a tinny, hollow sound across a shop counter)
+        reverb.mReflectionsGain = 0.05f + 0.25f * (1.0f - openness) * (1.0f - openness);
         reverb.mReflectionsDelay = std::clamp(2.0f * early / sSpeedOfSound, 0.003f, 0.3f);
         reverb.mLateDelay = std::clamp(freePath / sSpeedOfSound, 0.005f, 0.1f);
-        reverb.mGainHF = 0.4f + 0.5f * closed;
-        reverb.mDensity = std::clamp(freePath / 6.0f, 0.3f, 1.0f);
+        // furnished rooms swallow treble first: a warm, dense tail (a sparse one rings metallically in small rooms)
+        reverb.mGainHF = 0.3f + 0.4f * closed;
+        reverb.mDecayHFRatio = 0.6f;
+        reverb.mDensity = 1.0f;
 
         auto* self = const_cast<Acoustics*>(this);
         self->mFreePath = freePath;
@@ -283,7 +290,8 @@ namespace MWSound
 
         osg::Vec3f path = target - listener;
         const float length = path.length();
-        if (length < 100.0f)
+        // someone across a table or a counter is not behind a wall; only rays round them would clip the furniture
+        if (length < 180.0f)
             return 0.0f;
         path /= length;
         osg::Vec3f side = path ^ osg::Vec3f(0.0f, 0.0f, 1.0f);
