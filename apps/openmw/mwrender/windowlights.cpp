@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <osg/MatrixTransform>
+#include <osgUtil/CullVisitor>
 #include <osg/Switch>
 #include <osg/Texture>
 #include <osg/observer_ptr>
@@ -24,6 +25,10 @@
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/sceneutil/statesetupdater.hpp>
 #include <components/sceneutil/visitor.hpp>
+#include <components/settings/values.hpp>
+
+#include "../mwbase/environment.hpp"
+#include "../mwbase/world.hpp"
 
 #include "vismask.hpp"
 
@@ -265,6 +270,77 @@ namespace MWRender
             int mInRays = 0;
         };
 
+        // Night window lights: a warm light (Morrowind's candle light) this far outside each group of panes this close
+        // together, up to four an object, used within this distance of the camera.
+        constexpr float sNightWindowRadius = 320.f;
+        constexpr float sNightWindowOutside = 80.f;
+        constexpr float sNightWindowGroup = 300.f;
+        constexpr std::size_t sNightWindowMaxLights = 4;
+        constexpr float sNightWindowReach = 3000.f;
+        const osg::Vec3f sNightWindowColour(1.f, 0.72f, 0.42f);
+        // World::getNightDayMode() at night outdoors (MWWorld::WeatherManager::ExteriorNight)
+        constexpr unsigned int sExteriorNight = 1;
+
+        // The boxes of the shapes under a switch child (not its rays) and of the whole object, in the object root's
+        // frame.
+        class PaneFinder : public osg::NodeVisitor
+        {
+        public:
+            explicit PaneFinder(const osg::Node* lit)
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+                , mLit(lit)
+            {
+            }
+
+            void apply(osg::Group& group) override
+            {
+                const bool lit = &group == mLit;
+                const bool rays = mInLit > 0 && Misc::StringUtils::ciEqual(group.getName(), "rays");
+                mInLit += lit;
+                mInRays += rays;
+                traverse(group);
+                mInLit -= lit;
+                mInRays -= rays;
+            }
+
+            void apply(osg::Drawable& drawable) override
+            {
+                osg::NodePath path(getNodePath().begin() + 1, getNodePath().end());
+                const osg::Matrix toRoot = osg::computeLocalToWorld(path);
+                const osg::BoundingBox local = drawable.getBoundingBox();
+                if (!local.valid())
+                    return;
+                osg::BoundingBox box;
+                for (unsigned int i = 0; i < 8; ++i)
+                    box.expandBy(local.corner(i) * toRoot);
+                mAll.expandBy(box);
+                if (mInLit > 0 && mInRays == 0)
+                    mPanes.push_back(box);
+            }
+
+            osg::BoundingBox mAll;
+            std::vector<osg::BoundingBox> mPanes;
+
+        private:
+            const osg::Node* mLit;
+            int mInLit = 0;
+            int mInRays = 0;
+        };
+
+        // A night window light is drawn only at night and within reach of the camera.
+        class NightWindowCull : public SceneUtil::NodeCallback<NightWindowCull, osg::Node*, osgUtil::CullVisitor*>
+        {
+        public:
+            void operator()(osg::Node* node, osgUtil::CullVisitor* cv)
+            {
+                if (MWBase::Environment::get().getWorld()->getNightDayMode() != sExteriorNight)
+                    return;
+                if ((node->getBound().center() - cv->getEyeLocal()).length2() > sNightWindowReach * sNightWindowReach)
+                    return;
+                traverse(node, cv);
+            }
+        };
+
         class FindNightDaySwitch : public osg::NodeVisitor
         {
         public:
@@ -370,5 +446,88 @@ namespace MWRender
         parent->addUpdateCallback(new WindowLightCallback(light, key));
         Log(Debug::Verbose) << "Window light for " << label << (findAttach.mFoundNode ? " at its AttachLight" : "")
                             << ", " << tinted << " of " << litShapes.mShapes.size() << " lit shapes tinted";
+    }
+
+    void WindowLights::addNightWindowLights(osg::Group* objectRoot, std::string_view label)
+    {
+        FindNightDaySwitch findSwitch;
+        objectRoot->accept(findSwitch);
+        osg::Switch* nightDay = findSwitch.mFound;
+        if (!nightDay)
+            return;
+        // the night child: by name, else the second (Glow in the Dahrk's off, on, int-day)
+        osg::Node* night = nullptr;
+        for (unsigned int i = 0; i < nightDay->getNumChildren(); ++i)
+            if (Misc::StringUtils::ciEqual(nightDay->getChild(i)->getName(), "on"))
+                night = nightDay->getChild(i);
+        if (!night && nightDay->getNumChildren() > 1)
+            night = nightDay->getChild(1);
+        if (!night)
+            return;
+        PaneFinder finder(night);
+        objectRoot->accept(finder);
+        if (!finder.mAll.valid() || finder.mPanes.empty())
+            return;
+
+        // panes close together share a light; the biggest groups first
+        struct Group
+        {
+            osg::BoundingBox mBox;
+            int mPanes = 0;
+        };
+        std::vector<Group> groups;
+        for (const osg::BoundingBox& pane : finder.mPanes)
+        {
+            auto near = std::find_if(groups.begin(), groups.end(), [&](const Group& group) {
+                return (group.mBox.center() - pane.center()).length() < sNightWindowGroup;
+            });
+            if (near == groups.end())
+                groups.push_back({ pane, 1 });
+            else
+            {
+                near->mBox.expandBy(pane);
+                ++near->mPanes;
+            }
+        }
+        std::stable_sort(
+            groups.begin(), groups.end(), [](const Group& a, const Group& b) { return a.mPanes > b.mPanes; });
+        if (groups.size() > sNightWindowMaxLights)
+            groups.resize(sNightWindowMaxLights);
+
+        const float strength = Settings::shaders().mNightWindowLight;
+        const osg::Vec3f centre = finder.mAll.center();
+        for (const Group& group : groups)
+        {
+            // outside the glass, away from the object's centre, a little below the window's middle
+            osg::Vec3f outward = group.mBox.center() - centre;
+            outward.z() = 0.f;
+            if (outward.length2() > 1.f)
+                outward.normalize();
+            const osg::Vec3f position = group.mBox.center() + outward * sNightWindowOutside
+                - osg::Vec3f(0.f, 0.f, group.mBox.zMax() - group.mBox.zMin()) * 0.25f;
+            osg::ref_ptr<osg::MatrixTransform> attach = new osg::MatrixTransform(osg::Matrix::translate(position));
+            attach->setName("NightWindowLight");
+            attach->addCullCallback(new NightWindowCull);
+            objectRoot->addChild(attach);
+
+            ESM::Light record;
+            record.mData.mRadius = static_cast<int>(sNightWindowRadius);
+            record.mData.mColor = 0xffffffff;
+            record.mData.mFlags = 0;
+            osg::ref_ptr<SceneUtil::LightSource> light = SceneUtil::createLightSource(
+                SceneUtil::LightCommon(record), Mask_Lighting, false, osg::Vec4f(0, 0, 0, 1));
+            light->setName(std::string(sNightWindowLightName));
+            for (osg::Callback* callback = light->getUpdateCallback(); callback != nullptr;
+                 callback = callback->getNestedCallback())
+                if (auto* controller = dynamic_cast<SceneUtil::LightController*>(callback))
+                {
+                    const osg::Vec4f colour(sNightWindowColour * strength, 1.f);
+                    controller->setDiffuse(colour);
+                    controller->setSpecular(colour);
+                }
+            attach->addChild(light);
+        }
+        Log(Debug::Verbose) << "Night window lights for " << label << ": " << groups.size() << " from "
+                            << finder.mPanes.size() << " panes";
     }
 }

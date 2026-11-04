@@ -24,6 +24,7 @@
 #include "../mwworld/class.hpp"
 
 #include "vismask.hpp"
+#include "windowlights.hpp"
 
 namespace MWRender
 {
@@ -452,6 +453,8 @@ namespace MWRender
             SceneUtil::LightSource* source = transform.mLightSource;
             live.insert(source->getId());
             if (source->getLight(0)->getDiffuse().x() < 0.f) // a negative light darkens; nothing to shadow
+                continue;
+            if (source->getName() == WindowLights::sNightWindowLightName) // a window's glow on the street
                 continue;
             osg::Node* object = owningObject(source);
             if (object && playerLight && (object->getNodeMask() & Mask_Player))

@@ -2187,6 +2187,9 @@ namespace MWRender
                     ptr.getCellRef().getRefId().toDebugString() + " at " + std::to_string(static_cast<int>(pos.x()))
                         + "," + std::to_string(static_cast<int>(pos.y())) + "," + std::to_string(static_cast<int>(pos.z())));
             }
+            // and at night outdoors, its light on the street
+            else if (Settings::shaders().mNightWindowLight > 0.f && ptr.isInCell() && ptr.getCell()->getCell()->isExterior())
+                WindowLights::addNightWindowLights(mObjectRoot, ptr.getCellRef().getRefId().toDebugString());
         }
 
         if (Settings::game().mGraphicHerbalism && ptr.getRefData().getCustomData() != nullptr
