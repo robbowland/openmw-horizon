@@ -178,13 +178,15 @@ uniform vec2 heightShadowZRange;
 varying vec3 passHeightShadowCoord;
 
 // The land's shadow (MWRender::TerrainHeightShadows): lit above the highest rays of a sun a degree lower (red), dark
-// below those of a sun a degree higher (green), out to the view distance.
-float heightShadowing()
+// below those of a sun a degree higher (green), out to the view distance; with the objects' (blue, alpha) as `objects`
+// rises from 0 to 1.
+float heightShadowing(float objects)
 {
     vec2 uv = passHeightShadowCoord.xy;
     if (heightShadowZRange.y <= heightShadowZRange.x || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
         return 1.0;
-    vec2 rays = mix(vec2(heightShadowZRange.x), vec2(heightShadowZRange.y), texture2D(heightShadowMap, uv).rg);
+    vec4 encoded = texture2D(heightShadowMap, uv);
+    vec2 rays = mix(vec2(heightShadowZRange.x), vec2(heightShadowZRange.y), mix(encoded.rg, encoded.ba, objects));
     // between its vertices the land can sit a little under the filtered grid: keep it lit
     const float bias = 48.0;
     return clamp((passHeightShadowCoord.z + bias - rays.y) / max(rays.x - rays.y, 1.0), 0.0, 1.0);
@@ -194,15 +196,24 @@ float heightShadowing()
 float unshadowedLightRatio(float distance)
 {
     float shadowing = 1.0;
-#if SHADOWS && @heightShadows
-    float landShadowing = heightShadowing();
-#else
-    float landShadowing = 1.0;
-#endif
     // In indoor lamp mode the cascades are not drawn.
 #if SHADOWS && @lampShadows != 1
 #if @limitShadowMapDistance
     float fade = clamp((distance - shadowFadeStart) / (maximumShadowMapDistance - shadowFadeStart), 0.0, 1.0);
+#else
+    float fade = 0.0;
+#endif
+#else
+    float fade = 1.0;
+#endif
+    // the objects' shadows from the map only where the shadow maps fade out
+#if SHADOWS && @heightShadows
+    float landShadowing = heightShadowing(fade);
+#else
+    float landShadowing = 1.0;
+#endif
+#if SHADOWS && @lampShadows != 1
+#if @limitShadowMapDistance
     if (fade == 1.0)
         return landShadowing;
 #endif
@@ -250,7 +261,7 @@ void applyShadowDebugOverlay()
 {
 #if SHADOWS && @useShadowDebugOverlay && @heightShadows
     // the land's shadow in blue
-    gl_FragData[0].z += 0.3 * (1.0 - heightShadowing());
+    gl_FragData[0].z += 0.3 * (1.0 - heightShadowing(1.0));
 #endif
 #if SHADOWS && @useShadowDebugOverlay
     bool doneOverlay = false;

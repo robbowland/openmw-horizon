@@ -5,8 +5,16 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
+#include <mutex>
+#include <string>
 
+#include <osg/Camera>
+#include <osg/ColorMask>
+#include <osg/Depth>
 #include <osg/Image>
+#include <osg/Program>
+#include <osg/Shader>
 #include <osg/Texture2D>
 
 #include <components/debug/debuglog.hpp>
@@ -19,9 +27,12 @@
 #include <components/sceneutil/workqueue.hpp>
 
 #include "terrainstorage.hpp"
+#include "vismask.hpp"
 
 namespace MWRender
 {
+    using Packed = std::vector<std::uint16_t>;
+
     namespace
     {
         // Texels a side, a texel per land vertex: 1024 * 128 units, 16 Morrowind cells.
@@ -34,6 +45,18 @@ namespace MWRender
         const float sTurnCos = std::cos(osg::DegreesToRadians(0.1f));
         // The soft edge: the shadow of a sun this much lower and this much higher.
         const float sPenumbra = osg::DegreesToRadians(1.f);
+        // A new sweep reaches the texture this many rows a frame, not all at once (a 1 ms spike).
+        constexpr int sSlabRows = sSize / 16;
+        // The objects are captured this many frames after a new grid shows (the paged objects around it loaded), a
+        // tile of this many texels a side every other frame: all at once is a hitch of a second.
+        constexpr int sCaptureDelay = 30;
+        constexpr int sTile = 256;
+        constexpr int sTiles = sSize / sTile;
+        // The capture looks down from this height over this depth; where it sees nothing it keeps the clear height.
+        constexpr float sCaptureTop = 40000.f;
+        constexpr float sCaptureDepth = 48000.f;
+        constexpr float sCaptureClear = -1e6f;
+        constexpr float sNothing = -std::numeric_limits<float>::max();
         // QA: OPENMW_HEIGHT_SHADOWS_RESWEEP=1 sweeps (and uploads) again whenever the last sweep is done, the worst
         // case of a turning sun.
         const bool sResweep = std::getenv("OPENMW_HEIGHT_SHADOWS_RESWEEP") != nullptr;
@@ -42,18 +65,92 @@ namespace MWRender
         {
             return value >= 0 ? value / divisor : -((-value + divisor - 1) / divisor);
         }
+
+        float getSpacing(ESM::RefId worldspace)
+        {
+            return static_cast<float>(ESM::getCellSize(worldspace)) / sCellVertices;
+        }
+
+
+        class CaptureDone : public osg::Camera::DrawCallback
+        {
+        public:
+            explicit CaptureDone(std::atomic_bool& done)
+                : mDone(done)
+            {
+            }
+
+            void operator()(osg::RenderInfo& /*renderInfo*/) const override { mDone = true; }
+
+        private:
+            std::atomic_bool& mDone;
+        };
     }
+
+    /// Uploads a texture's data whole on creation, and a new sweep's a slab of rows a frame.
+    class HeightShadowUpload : public osg::Texture2D::SubloadCallback
+    {
+    public:
+        explicit HeightShadowUpload(std::shared_ptr<const Packed> data)
+            : mData(std::move(data))
+        {
+        }
+
+        void load(const osg::Texture2D& /*texture*/, osg::State& /*state*/) const override
+        {
+            std::lock_guard lock(mMutex);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            glTexImage2D(
+                GL_TEXTURE_2D, 0, GL_RGBA16, sSize, sSize, 0, GL_RGBA, GL_UNSIGNED_SHORT, mData->data());
+            mNextRow = sSize;
+        }
+
+        void subload(const osg::Texture2D& /*texture*/, osg::State& state) const override
+        {
+            std::lock_guard lock(mMutex);
+            if (mNextRow >= sSize)
+                return;
+            // applied once per camera: a slab a frame
+            const unsigned int frame = state.getFrameStamp() ? state.getFrameStamp()->getFrameNumber() : 0;
+            if (frame == mLastFrame)
+                return;
+            mLastFrame = frame;
+            const int rows = std::min(sSlabRows, sSize - mNextRow);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, mNextRow, sSize, rows, GL_RGBA, GL_UNSIGNED_SHORT,
+                mData->data() + static_cast<std::size_t>(4) * mNextRow * sSize);
+            mNextRow += rows;
+        }
+
+        void update(std::shared_ptr<const Packed> data)
+        {
+            std::lock_guard lock(mMutex);
+            mData = std::move(data);
+            mNextRow = 0;
+        }
+
+    private:
+        mutable std::mutex mMutex;
+        mutable std::shared_ptr<const Packed> mData;
+        mutable int mNextRow = sSize;
+        mutable unsigned int mLastFrame = ~0u;
+    };
 
     class HeightShadowWork : public SceneUtil::WorkItem
     {
     public:
         HeightShadowWork(TerrainStorage* storage, ESM::RefId worldspace, osg::Vec2i origin,
-            std::shared_ptr<const std::vector<float>> heights, const osg::Vec3f& towardsSun)
+            std::shared_ptr<const std::vector<float>> heights, std::shared_ptr<const std::vector<float>> objects,
+            std::shared_ptr<const std::vector<float>> depth, const osg::Vec3f& towardsSun)
             : mStorage(storage)
             , mWorldspace(worldspace)
             , mOrigin(origin)
             , mTowardsSun(towardsSun)
             , mHeights(std::move(heights))
+            , mObjects(std::move(objects))
+            , mDepth(std::move(depth))
         {
         }
 
@@ -63,9 +160,12 @@ namespace MWRender
             const bool newHeights = !mHeights;
             if (newHeights)
                 mHeights = buildHeights();
+            if (mDepth)
+                mObjects = objectHeights();
             sweep();
-            Log(Debug::Verbose) << "Distant terrain shadows: " << (newHeights ? "grid and sweep" : "sweep") << " at "
-                                << mOrigin.x() << ", " << mOrigin.y() << " in "
+            Log(Debug::Verbose) << "Distant terrain shadows: " << (newHeights ? "grid and sweep" : "sweep")
+                                << (mObjects ? " with objects" : "") << " at " << mOrigin.x() << ", " << mOrigin.y()
+                                << " in "
                                 << std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start)
                                        .count()
                                 << " ms, heights " << mZRange.x() << " to " << mZRange.y();
@@ -76,7 +176,9 @@ namespace MWRender
         const osg::Vec2i mOrigin;
         const osg::Vec3f mTowardsSun;
         std::shared_ptr<const std::vector<float>> mHeights;
-        osg::ref_ptr<osg::Image> mImage;
+        std::shared_ptr<const std::vector<float>> mObjects;
+        std::shared_ptr<const std::vector<float>> mDepth;
+        std::shared_ptr<const Packed> mPacked;
         osg::Vec2f mZRange;
 
     private:
@@ -113,86 +215,183 @@ namespace MWRender
             return heights;
         }
 
-        // The highest sun rays over each texel, for the sun a degree lower (upper) and higher (lower): from the edge
-        // the light comes in at, a line of texels at a time along the light's major axis, each texel takes the higher
-        // of its land and the rays over the texel before it on the light's path, lowered by the fall over one step.
-        void sweep()
+        // The tops of the objects seen from above (the capture's heights; the clear height where there is none).
+        std::shared_ptr<const std::vector<float>> objectHeights() const
         {
-            const std::vector<float>& heights = *mHeights;
-            std::vector<float> upper = heights;
-            std::vector<float> lower = heights;
+            auto objects = std::make_shared<std::vector<float>>(mDepth->size());
+            std::size_t covered = 0;
+            float top = sNothing;
+            for (std::size_t i = 0; i < mDepth->size(); ++i)
+            {
+                const bool seen = (*mDepth)[i] > sCaptureClear * 0.5f;
+                (*objects)[i] = seen ? (*mDepth)[i] : sNothing;
+                covered += seen;
+                top = std::max(top, (*objects)[i]);
+            }
+            Log(Debug::Verbose) << "Distant terrain shadows: objects over " << covered << " of " << mDepth->size()
+                                << " texels, the highest at " << top;
+            return objects;
+        }
+
+        // For each texel, the highest rays over it from the land and objects before it on the light's path (not its
+        // own: a wall is not shaded by its own roof), for a fall of `fall` a step: from the edge the light comes in
+        // at, a line of texels at a time along the light's major axis.
+        void sweepReceivers(const std::vector<float>& tops, float fall, std::vector<float>& receivers) const
+        {
+            receivers.assign(tops.size(), sNothing);
             osg::Vec3f towardsSun = mTowardsSun;
             towardsSun.normalize();
             const float horizontal = std::hypot(towardsSun.x(), towardsSun.y());
-            if (towardsSun.z() > 0.f && horizontal > 1e-4f)
+            if (towardsSun.z() <= 0.f || horizontal <= 1e-4f)
+                return;
+            const float travelX = -towardsSun.x() / horizontal;
+            const float travelY = -towardsSun.y() / horizontal;
+            const bool xMajor = std::abs(travelX) >= std::abs(travelY);
+            const float major = xMajor ? travelX : travelY;
+            const float minorStep = (xMajor ? travelY : travelX) / std::abs(major);
+            const int sign = major > 0.f ? 1 : -1;
+            const auto index = [xMajor](int majorIndex, int minorIndex) {
+                return xMajor ? minorIndex * sSize + majorIndex : majorIndex * sSize + minorIndex;
+            };
+            // the highest rays leaving each texel: its own top or the rays arriving
+            std::vector<float> rays = tops;
+            const int first = sign > 0 ? 0 : sSize - 1;
+            for (int step = 1; step < sSize; ++step)
             {
-                const float travelX = -towardsSun.x() / horizontal;
-                const float travelY = -towardsSun.y() / horizontal;
-                const bool xMajor = std::abs(travelX) >= std::abs(travelY);
-                const float major = xMajor ? travelX : travelY;
-                const float minorStep = (xMajor ? travelY : travelX) / std::abs(major);
-                const int sign = major > 0.f ? 1 : -1;
-                const float spacing = static_cast<float>(ESM::getCellSize(mWorldspace)) / sCellVertices;
-                const float stepLength = spacing * std::sqrt(1.f + minorStep * minorStep);
-                const float elevation = std::atan2(towardsSun.z(), horizontal);
-                const float upperFall = stepLength * std::tan(std::max(0.f, elevation - sPenumbra));
-                const float lowerFall = stepLength * std::tan(std::min(osg::PI_2f - 0.01f, elevation + sPenumbra));
-                const auto index = [xMajor](int majorIndex, int minorIndex) {
-                    return xMajor ? minorIndex * sSize + majorIndex : majorIndex * sSize + minorIndex;
-                };
-                const int first = sign > 0 ? 0 : sSize - 1;
-                for (int step = 1; step < sSize; ++step)
+                const int line = first + sign * step;
+                const int previous = line - sign;
+                for (int minor = 0; minor < sSize; ++minor)
                 {
-                    const int line = first + sign * step;
-                    const int previous = line - sign;
-                    for (int minor = 0; minor < sSize; ++minor)
-                    {
-                        const float from = minor - minorStep;
-                        const int from0 = static_cast<int>(std::floor(from));
-                        const float weight = from - from0;
-                        const int from1 = weight > 0.f ? from0 + 1 : from0;
-                        // light from beyond the grid: nothing there casts
-                        if (from0 < 0 || from1 >= sSize)
-                            continue;
-                        const int a = index(previous, from0);
-                        const int b = index(previous, from1);
-                        const int i = index(line, minor);
-                        upper[i] = std::max(upper[i], upper[a] + (upper[b] - upper[a]) * weight - upperFall);
-                        lower[i] = std::max(lower[i], lower[a] + (lower[b] - lower[a]) * weight - lowerFall);
-                    }
+                    const float from = minor - minorStep;
+                    const int from0 = static_cast<int>(std::floor(from));
+                    const float weight = from - from0;
+                    const int from1 = weight > 0.f ? from0 + 1 : from0;
+                    // light from beyond the grid: nothing there casts
+                    if (from0 < 0 || from1 >= sSize)
+                        continue;
+                    const int a = index(previous, from0);
+                    const int b = index(previous, from1);
+                    const int i = index(line, minor);
+                    const float arriving = rays[a] + (rays[b] - rays[a]) * weight - fall;
+                    receivers[i] = arriving;
+                    rays[i] = std::max(rays[i], arriving);
                 }
             }
+        }
 
-            const auto [lowest, highestLand] = std::minmax_element(heights.begin(), heights.end());
-            const float highest = std::max(*highestLand, *std::max_element(upper.begin(), upper.end()));
-            mZRange = osg::Vec2f(*lowest, std::max(highest, *lowest + 1.f));
-            const float scale = 65535.f / (mZRange.y() - mZRange.x());
+        // RGBA: the land's rays for the sun a degree lower and higher, then the land's and objects' rays.
+        void sweep()
+        {
+            const std::vector<float>& heights = *mHeights;
+            std::vector<float> all = heights;
+            if (mObjects)
+                for (std::size_t i = 0; i < all.size(); ++i)
+                    all[i] = std::max(all[i], (*mObjects)[i]);
 
-            mImage = new osg::Image;
-            mImage->allocateImage(sSize, sSize, 1, GL_RG, GL_UNSIGNED_SHORT);
-            mImage->setInternalTextureFormat(GL_RG16);
-            auto* data = reinterpret_cast<std::uint16_t*>(mImage->data());
-            for (std::size_t i = 0; i < heights.size(); ++i)
+            osg::Vec3f towardsSun = mTowardsSun;
+            towardsSun.normalize();
+            const float horizontal = std::hypot(towardsSun.x(), towardsSun.y());
+            const float elevation = std::atan2(towardsSun.z(), std::max(horizontal, 1e-4f));
+            const float minorStep = horizontal > 1e-4f
+                ? std::min(std::abs(towardsSun.x()), std::abs(towardsSun.y()))
+                    / std::max(std::abs(towardsSun.x()), std::abs(towardsSun.y()))
+                : 0.f;
+            const float stepLength = getSpacing(mWorldspace) * std::sqrt(1.f + minorStep * minorStep);
+            const float upperFall = stepLength * std::tan(std::max(0.f, elevation - sPenumbra));
+            const float lowerFall = stepLength * std::tan(std::min(osg::PI_2f - 0.01f, elevation + sPenumbra));
+
+            std::vector<float> channels[4];
+            sweepReceivers(heights, upperFall, channels[0]);
+            sweepReceivers(heights, lowerFall, channels[1]);
+            if (mObjects)
             {
-                data[2 * i] = static_cast<std::uint16_t>(std::lround((upper[i] - mZRange.x()) * scale));
-                data[2 * i + 1] = static_cast<std::uint16_t>(std::lround((lower[i] - mZRange.x()) * scale));
+                sweepReceivers(all, upperFall, channels[2]);
+                sweepReceivers(all, lowerFall, channels[3]);
             }
+            else
+            {
+                channels[2] = channels[0];
+                channels[3] = channels[1];
+            }
+
+            // The range depends on the grid only: a new sweep of it can reach the texture a slab at a time.
+            const auto [lowest, highest] = std::minmax_element(all.begin(), all.end());
+            mZRange = osg::Vec2f(*lowest, std::max(*highest, *lowest + 1.f));
+            const float scale = 65535.f / (mZRange.y() - mZRange.x());
+            auto packed = std::make_shared<Packed>(heights.size() * 4);
+            for (std::size_t i = 0; i < heights.size(); ++i)
+                for (int c = 0; c < 4; ++c)
+                    (*packed)[4 * i + c] = static_cast<std::uint16_t>(
+                        std::lround(std::clamp((channels[c][i] - mZRange.x()) * scale, 0.f, 65535.f)));
+            mPacked = std::move(packed);
         }
     };
 
     TerrainHeightShadows::TerrainHeightShadows(SceneUtil::SharedUniformStateUpdater* uniforms, int textureUnit,
-        SceneUtil::WorkQueue* workQueue, TerrainStorage* storage)
+        SceneUtil::WorkQueue* workQueue, TerrainStorage* storage, osg::Group* sceneRoot)
         : mUniforms(uniforms)
         , mWorkQueue(workQueue)
         , mStorage(storage)
     {
         mUniforms->enableHeightShadows(textureUnit);
+
+        // The objects seen from straight above over the grid, their surfaces' heights in a float colour buffer (a
+        // depth-only framebuffer is unsupported on macOS): a camera rendered once per grid.
+        mCaptureImage = new osg::Image;
+        mCaptureImage->allocateImage(sTile, sTile, 1, GL_RED, GL_FLOAT);
+        mCaptureImage->setInternalTextureFormat(GL_R32F);
+        mCapture = new osg::Camera;
+        mCapture->setName("DistantTerrainShadowsObjects");
+        mCapture->setRenderOrder(osg::Camera::PRE_RENDER);
+        mCapture->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
+        // the main view's level of detail and paged object chunks
+        mCapture->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
+        mCapture->setViewport(0, 0, sTile, sTile);
+        mCapture->setClearMask(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        mCapture->setClearColor(osg::Vec4f(sCaptureClear, 0.f, 0.f, 1.f));
+        mCapture->setClearDepth(1.0);
+        mCapture->setImplicitBufferAttachmentMask(
+            osg::Camera::IMPLICIT_DEPTH_BUFFER_ATTACHMENT, osg::Camera::IMPLICIT_DEPTH_BUFFER_ATTACHMENT);
+        mCapture->setComputeNearFarMode(osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR);
+        // objects under about 256 units across (two texels) do not shade a texel's worth of land
+        mCapture->setCullingMode(osg::CullSettings::VIEW_FRUSTUM_CULLING | osg::CullSettings::SMALL_FEATURE_CULLING);
+        mCapture->setSmallFeatureCullingPixelSize(2.f);
+        mCapture->setCullMask(Mask_Scene | Mask_Object | Mask_Static);
+        mCapture->attach(osg::Camera::COLOR_BUFFER, mCaptureImage.get());
+        mCapture->setFinalDrawCallback(new CaptureDone(mCaptureDone));
+
+        osg::StateSet* stateset = mCapture->getOrCreateStateSet();
+        osg::ref_ptr<osg::Program> program = new osg::Program;
+        // looking straight down from sCaptureTop: a vertex's height is the top plus its view-space z. Alpha tested
+        // on the diffuse map like the shadow maps: leaves cast, translucent walls and smoke do not.
+        program->addShader(new osg::Shader(osg::Shader::VERTEX,
+            "#version 120\nvarying float height;\nvoid main()\n{\n    vec4 viewPos = gl_ModelViewMatrix * gl_Vertex;\n"
+            "    height = "
+                + std::to_string(sCaptureTop)
+                + " + viewPos.z;\n    gl_TexCoord[0] = gl_MultiTexCoord0;\n"
+                  "    gl_Position = gl_ProjectionMatrix * viewPos;\n}\n"));
+        program->addShader(new osg::Shader(osg::Shader::FRAGMENT,
+            "#version 120\nvarying float height;\nuniform sampler2D diffuseMap;\nvoid main()\n{\n"
+            "    if (texture2D(diffuseMap, gl_TexCoord[0].xy).a < 0.5)\n        discard;\n"
+            "    gl_FragColor = vec4(height, 0.0, 0.0, 1.0);\n}\n"));
+        const auto forced = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED;
+        stateset->setAttributeAndModes(program, forced);
+        stateset->setAttributeAndModes(new osg::Depth(osg::Depth::LESS, 0.0, 1.0), forced);
+        stateset->setAttributeAndModes(new osg::ColorMask(true, true, true, true), forced);
+        stateset->setMode(GL_CULL_FACE, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED);
+        stateset->setMode(GL_BLEND, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED);
+
+        mCapture->addChild(sceneRoot);
+        mCapture->setNodeMask(0);
+        sceneRoot->getParent(0)->addChild(mCapture);
     }
 
     TerrainHeightShadows::~TerrainHeightShadows()
     {
         if (mWork)
             mWork->waitTillDone();
+        for (osg::Group* parent : mCapture->getParents())
+            parent->removeChild(mCapture);
     }
 
     void TerrainHeightShadows::update(
@@ -200,12 +399,14 @@ namespace MWRender
     {
         if (mWork && mWork->isDone())
             applyResult();
+        if (mCapturing)
+            stepCapture();
 
         // Shown only around the grid's centre: after a long jump the old grid would shade the wrong land.
         bool current = false;
         if (exterior && !ESM::isEsm4Ext(worldspace))
         {
-            const float spacing = static_cast<float>(ESM::getCellSize(worldspace)) / sCellVertices;
+            const float spacing = getSpacing(worldspace);
             const osg::Vec2i origin(static_cast<int>(std::floor(playerPos.x() / spacing)) - sSize / 2,
                 static_cast<int>(std::floor(playerPos.y() / spacing)) - sSize / 2);
             current = mHeights && worldspace == mWorldspace && std::abs(origin.x() - mOrigin.x()) <= sRecentre
@@ -215,44 +416,130 @@ namespace MWRender
             if (!mWork)
             {
                 if (!current)
-                    schedule(origin, worldspace, sun, true);
+                    schedule(origin, worldspace, sun, nullptr, nullptr, nullptr);
+                else if (mCaptureDepth)
+                {
+                    schedule(mOrigin, worldspace, sun, mHeights, nullptr, std::move(mCaptureDepth));
+                    mObjectsScheduled = true;
+                }
                 else if (sResweep || sun * mTowardsSun < sTurnCos)
-                    schedule(mOrigin, worldspace, sun, false);
+                    schedule(mOrigin, worldspace, sun, mHeights, mObjects, nullptr);
             }
+            if (current && !mObjects && !mObjectsScheduled && !mCaptureDepth && !mCapturing
+                && ++mFramesSinceGrid > sCaptureDelay)
+                startCapture();
         }
         mUniforms->setHeightShadows(mTexture, mTransform, current ? mZRange : osg::Vec2f());
     }
 
-    void TerrainHeightShadows::schedule(
-        osg::Vec2i origin, ESM::RefId worldspace, const osg::Vec3f& towardsSun, bool newHeights)
+    void TerrainHeightShadows::schedule(osg::Vec2i origin, ESM::RefId worldspace, const osg::Vec3f& towardsSun,
+        std::shared_ptr<const std::vector<float>> heights, std::shared_ptr<const std::vector<float>> objects,
+        std::shared_ptr<const std::vector<float>> depth)
     {
-        mWork = std::make_shared<HeightShadowWork>(
-            mStorage, worldspace, origin, newHeights ? nullptr : mHeights, towardsSun);
+        mWork = std::make_shared<HeightShadowWork>(mStorage, worldspace, origin, std::move(heights),
+            std::move(objects), std::move(depth), towardsSun);
         mWorkQueue->addWorkItem(mWork);
     }
 
     void TerrainHeightShadows::applyResult()
     {
         const std::shared_ptr<HeightShadowWork> work = std::move(mWork);
+        const bool newGrid = !mTexture || work->mOrigin != mOrigin || work->mWorldspace != mWorldspace;
+        if (newGrid)
+        {
+            mObjects = nullptr;
+            mCaptureDepth = nullptr;
+            mObjectsScheduled = false;
+            mFramesSinceGrid = 0;
+        }
         mHeights = work->mHeights;
+        if (work->mObjects)
+            mObjects = work->mObjects;
         mOrigin = work->mOrigin;
         mWorldspace = work->mWorldspace;
         mTowardsSun = work->mTowardsSun;
 
-        // A new texture each time: the stateset being drawn keeps the old one until its next update.
-        osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D(work->mImage);
-        texture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::LINEAR);
-        texture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::LINEAR);
-        texture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
-        texture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
-        texture->setResizeNonPowerOfTwoHint(false);
-        texture->setUnRefImageDataAfterApply(true);
+        // The same grid and range: the new sweep goes up a slab at a time. Otherwise a new texture, uploaded whole
+        // (the stateset being drawn keeps the old one until its next update).
+        if (!newGrid && work->mZRange == mZRange)
+        {
+            mUpload->update(work->mPacked);
+            return;
+        }
+        mUpload = new HeightShadowUpload(work->mPacked);
+        mTexture = new osg::Texture2D;
+        mTexture->setTextureSize(sSize, sSize);
+        mTexture->setInternalFormat(GL_RGBA16);
+        mTexture->setSourceFormat(GL_RGBA);
+        mTexture->setSourceType(GL_UNSIGNED_SHORT);
+        mTexture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::LINEAR);
+        mTexture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::LINEAR);
+        mTexture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
+        mTexture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
+        mTexture->setResizeNonPowerOfTwoHint(false);
+        mTexture->setSubloadCallback(mUpload);
 
         // world xy to uv: texel i is land vertex mOrigin + i
-        const float spacing = static_cast<float>(ESM::getCellSize(mWorldspace)) / sCellVertices;
+        const float spacing = getSpacing(mWorldspace);
         const float scale = 1.f / (spacing * sSize);
-        mTexture = texture;
         mTransform = osg::Vec4f(scale, scale, (0.5f - mOrigin.x()) / sSize, (0.5f - mOrigin.y()) / sSize);
         mZRange = work->mZRange;
+    }
+
+    void TerrainHeightShadows::startCapture()
+    {
+        mCaptureOrigin = mOrigin;
+        mCaptureTops = std::make_shared<std::vector<float>>(static_cast<std::size_t>(sSize) * sSize, sCaptureClear);
+        mCaptureTile = 0;
+        mCapturing = true;
+        renderTile();
+    }
+
+    void TerrainHeightShadows::renderTile()
+    {
+        // looking down on the grid's centre; texel i is at land vertex mOrigin + i
+        const float spacing = getSpacing(mWorldspace);
+        const float half = spacing * sSize / 2.f;
+        const float span = spacing * sTile;
+        const osg::Vec3d centre(
+            (mCaptureOrigin.x() - 0.5f) * spacing + half, (mCaptureOrigin.y() - 0.5f) * spacing + half, 0.0);
+        const float left = -half + (mCaptureTile % sTiles) * span;
+        const float bottom = -half + (mCaptureTile / sTiles) * span;
+        mCapture->setProjectionMatrixAsOrtho(left, left + span, bottom, bottom + span, 0.0, sCaptureDepth);
+        mCapture->setViewMatrixAsLookAt(
+            osg::Vec3d(centre.x(), centre.y(), sCaptureTop), centre, osg::Vec3d(0.0, 1.0, 0.0));
+        mCaptureDone = false;
+        mCapture->setNodeMask(Mask_RenderToTexture);
+    }
+
+    void TerrainHeightShadows::stepCapture()
+    {
+        // culled for one frame only, then drawn: the image is not written again while it is read
+        if (mCapture->getNodeMask() != 0)
+        {
+            mCapture->setNodeMask(0);
+            return;
+        }
+        if (!mCaptureDone)
+            return;
+        if (mCaptureOrigin != mOrigin)
+        {
+            mCapturing = false;
+            mCaptureTops = nullptr;
+            return;
+        }
+        const auto* tops = reinterpret_cast<const float*>(mCaptureImage->data());
+        const int x = (mCaptureTile % sTiles) * sTile;
+        const int y = (mCaptureTile / sTiles) * sTile;
+        for (int row = 0; row < sTile; ++row)
+            std::copy(tops + row * sTile, tops + (row + 1) * sTile,
+                mCaptureTops->begin() + static_cast<std::ptrdiff_t>(y + row) * sSize + x);
+        if (++mCaptureTile < sTiles * sTiles)
+        {
+            renderTile();
+            return;
+        }
+        mCapturing = false;
+        mCaptureDepth = std::move(mCaptureTops);
     }
 }

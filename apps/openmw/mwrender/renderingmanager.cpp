@@ -466,7 +466,7 @@ namespace MWRender
             mHeightShadows = std::make_unique<TerrainHeightShadows>(mSharedUniformStateUpdater.get(),
                 mResourceSystem->getSceneManager()->getShaderManager().reserveGlobalTextureUnits(
                     Shader::ShaderManager::Slot::HeightShadowMap),
-                mWorkQueue.get(), mTerrainStorage.get());
+                mWorkQueue.get(), mTerrainStorage.get(), sceneRoot);
 
         osg::Camera::CullingMode cullingMode = osg::Camera::DEFAULT_CULLING | osg::Camera::FAR_PLANE_CULLING;
 
