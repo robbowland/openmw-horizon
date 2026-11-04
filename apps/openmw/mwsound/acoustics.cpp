@@ -20,13 +20,21 @@ namespace MWSound
     {
         constexpr int sMask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap
             | MWPhysics::CollisionType_Door;
-        // ~50 m: beyond this a surface adds no reverb worth hearing
+        // ~50 m: a ray that reaches nothing within it has left the place
         constexpr float sRayLength = 3500.0f;
-        // rays per update (30 a second): a full sweep about every 0.13 s
-        constexpr std::size_t sRaysPerUpdate = 8;
+        // ray segments per update (30 a second), and after a jump
+        constexpr int sSegmentsPerUpdate = 32;
+        constexpr int sSegmentsAfterJump = 192;
+        // reflections a path may have before a new one leaves the listener
+        constexpr int sMaxOrder = 12;
+        // how long traced paths count: the statistics fade with this time constant (Schissler and Manocha smooth the
+        // late reverb over 1-3 s)
+        constexpr float sMemory = 1.0f;
+        constexpr float sEaseTime = 0.3f;
         constexpr float sJumpDistance = 300.0f;
-        constexpr float sEaseTime = 0.5f;
         constexpr float sSpeedOfSound = 343.0f;
+        // energy a surface absorbs per reflection: Morrowind's places are plaster, stone and wood, with furniture
+        constexpr float sAbsorption = 0.16f;
 
         bool logEnabled()
         {
@@ -45,20 +53,105 @@ namespace MWSound
         }
     }
 
+    void Acoustics::Statistics::fade(double factor)
+    {
+        mSegments *= factor;
+        mEscapes *= factor;
+        mLength *= factor;
+        mFirstRays *= factor;
+        mFirstEscapes *= factor;
+        mFirstLength *= factor;
+    }
+
+    bool Acoustics::logging()
+    {
+        return logEnabled();
+    }
+
     Acoustics::Acoustics()
     {
         // evenly spread over the sphere (Fibonacci lattice)
         const float golden = static_cast<float>(osg::PI) * (3.0f - std::sqrt(5.0f));
-        for (std::size_t i = 0; i < sRayCount; ++i)
+        for (std::size_t i = 0; i < sPrimaryCount; ++i)
         {
-            const float z = 1.0f - 2.0f * (static_cast<float>(i) + 0.5f) / sRayCount;
+            const float z = 1.0f - 2.0f * (static_cast<float>(i) + 0.5f) / sPrimaryCount;
             const float radius = std::sqrt(1.0f - z * z);
             const float angle = golden * static_cast<float>(i);
             mDirections[i] = osg::Vec3f(std::cos(angle) * radius, std::sin(angle) * radius, z);
         }
-        mHits.fill(-1.0f);
+        mFirstDistances.fill(0.0f);
         mReverb.mGain = 0.0f;
         mTarget.mGain = 0.0f;
+    }
+
+    float Acoustics::random()
+    {
+        // xorshift32: paths need spread, not quality
+        mRandom ^= mRandom << 13;
+        mRandom ^= mRandom >> 17;
+        mRandom ^= mRandom << 5;
+        return static_cast<float>(mRandom >> 8) / static_cast<float>(1u << 24);
+    }
+
+    void Acoustics::step(const osg::Vec3f& listener)
+    {
+        if (!mPathActive)
+        {
+            mPathOrigin = listener;
+            mPathDirection = mDirections[mNextPrimary];
+            mNextPrimary = (mNextPrimary + 1) % sPrimaryCount;
+            mPathOrder = 0;
+            mPathActive = true;
+        }
+
+        const MWPhysics::RayCastingInterface* rays = MWBase::Environment::get().getWorld()->getRayCasting();
+        const MWPhysics::RayCastingResult hit
+            = rays->castRay(mPathOrigin, mPathOrigin + mPathDirection * sRayLength, sMask);
+        const bool first = mPathOrder == 0;
+        if (first)
+            mStatistics.mFirstRays += 1.0;
+        else
+            mStatistics.mSegments += 1.0;
+
+        if (!hit.mHit)
+        {
+            if (first)
+                mStatistics.mFirstEscapes += 1.0;
+            else
+                mStatistics.mEscapes += 1.0;
+            mPathActive = false;
+            return;
+        }
+
+        const float distance = (hit.mHitPos - mPathOrigin).length() / Constants::UnitsPerMeter;
+        if (first)
+        {
+            mStatistics.mFirstLength += distance;
+            mFirstDistances[mFirstCount++ % mFirstDistances.size()] = distance;
+        }
+        else
+            mStatistics.mLength += distance;
+
+        if (++mPathOrder > sMaxOrder)
+        {
+            mPathActive = false;
+            return;
+        }
+
+        // a diffuse (Lambertian) reflection: cosine-weighted about the surface facing the path
+        osg::Vec3f normal = hit.mHitNormal;
+        if (normal * mPathDirection > 0.0f)
+            normal = -normal;
+        normal.normalize();
+        const osg::Vec3f helper = std::abs(normal.z()) < 0.9f ? osg::Vec3f(0, 0, 1) : osg::Vec3f(1, 0, 0);
+        osg::Vec3f tangent = helper ^ normal;
+        tangent.normalize();
+        const osg::Vec3f bitangent = normal ^ tangent;
+        const float u = random();
+        const float angle = 2.0f * static_cast<float>(osg::PI) * random();
+        const float r = std::sqrt(u);
+        mPathDirection = tangent * (r * std::cos(angle)) + bitangent * (r * std::sin(angle)) + normal * std::sqrt(1.0f - u);
+        mPathOrigin = hit.mHitPos + normal * 2.0f;
     }
 
     void Acoustics::update(const osg::Vec3f& listener, float duration)
@@ -67,29 +160,26 @@ namespace MWSound
         if (strength <= 0.0f)
         {
             mReverb.mGain = mTarget.mGain = 0.0f;
-            mHaveSweep = false;
+            mHaveListener = false;
             return;
         }
 
-        const MWPhysics::RayCastingInterface* rays = MWBase::Environment::get().getWorld()->getRayCasting();
-        const bool jumped = !mHaveSweep || (listener - mLastListener).length2() > sJumpDistance * sJumpDistance;
+        const bool jumped = !mHaveListener || (listener - mLastListener).length2() > sJumpDistance * sJumpDistance;
+        mHaveListener = true;
         mLastListener = listener;
         if (jumped)
-            mNextRay = 0;
-
-        for (std::size_t count = jumped ? sRayCount : sRaysPerUpdate; count > 0; --count)
         {
-            const osg::Vec3f& direction = mDirections[mNextRay];
-            const MWPhysics::RayCastingResult hit = rays->castRay(listener, listener + direction * sRayLength, sMask);
-            mHits[mNextRay] = hit.mHit ? (hit.mHitPos - listener).length() : -1.0f;
-            if (++mNextRay == sRayCount)
-            {
-                mNextRay = 0;
-                mTarget = fromSweep(strength);
-                mHaveSweep = true;
-            }
+            mStatistics = Statistics();
+            mFirstCount = 0;
+            mPathActive = false;
         }
+        else
+            mStatistics.fade(std::exp(-duration / sMemory));
+        // paths start where the listener is now; one that started elsewhere still says what the place is like
+        for (int count = jumped ? sSegmentsAfterJump : sSegmentsPerUpdate; count > 0; --count)
+            step(listener);
 
+        mTarget = fromStatistics(strength);
         if (jumped)
         {
             mReverb = mTarget;
@@ -112,9 +202,10 @@ namespace MWSound
         if (logEnabled() && (mLogTimer -= duration) <= 0.0f)
         {
             mLogTimer = 1.0f;
-            Log(Debug::Info) << "Acoustics: enclosure " << mEnclosure << " size " << mSize << " m decay "
-                             << mReverb.mDecayTime << " s late " << mReverb.mLateGain << " reflections "
-                             << mReverb.mReflectionsGain << " at " << mReverb.mReflectionsDelay << " s";
+            Log(Debug::Info) << "Acoustics: free path " << mFreePath << " m escape " << mEscape << " open "
+                             << mOpenness << " decay " << mReverb.mDecayTime << " s late " << mReverb.mLateGain
+                             << " reflections " << mReverb.mReflectionsGain << " at " << mReverb.mReflectionsDelay
+                             << " s";
         }
     }
 
@@ -133,58 +224,53 @@ namespace MWSound
         return mReverb;
     }
 
-    EnvironmentReverb Acoustics::fromSweep(float strength) const
+    EnvironmentReverb Acoustics::fromStatistics(float strength) const
     {
-        int walls = 0, wallHits = 0, roof = 0, roofHits = 0, hits = 0;
-        float sum = 0.0f;
-        float nearest = sRayLength;
-        for (std::size_t i = 0; i < sRayCount; ++i)
+        const Statistics& s = mStatistics;
+        const double hits = s.mSegments - s.mEscapes;
+        const double firstHits = s.mFirstRays - s.mFirstEscapes;
+        // share of reflections whose sound leaves the place, and of the listener's own view that is open
+        const float escape = s.mSegments > 1.0 ? static_cast<float>(s.mEscapes / s.mSegments) : 1.0f;
+        const float openness = s.mFirstRays > 0.0 ? static_cast<float>(s.mFirstEscapes / s.mFirstRays) : 1.0f;
+        // the mean free path (4V/S in a diffuse room) from wall-to-wall segments; in the open, where few paths bounce
+        // twice, from the listener's own rays
+        float freePath = 1.0f;
+        if (hits > 2.0)
+            freePath = static_cast<float>(s.mLength / hits);
+        else if (firstHits > 0.0)
+            freePath = static_cast<float>(s.mFirstLength / firstHits);
+
+        // Eyring: T60 = 0.161 V / (-S ln(1 - a)) = 0.04025 l / -ln(energy kept per reflection)
+        const float kept = std::max((1.0f - sAbsorption) * (1.0f - escape), 1e-3f);
+        const float decay = 0.04025f * freePath / -std::log(kept);
+
+        // first reflections: from a typical nearby surface, not the nearest
+        float early = freePath;
+        const std::size_t count = std::min(mFirstCount, mFirstDistances.size());
+        if (count > 0)
         {
-            const float z = mDirections[i].z();
-            const float distance = mHits[i];
-            if (distance >= 0.0f)
-            {
-                ++hits;
-                sum += distance;
-            }
-            // rays at or above the horizon: the ground under the listener alone makes no room
-            if (z > -0.25f)
-            {
-                ++walls;
-                if (distance >= 0.0f)
-                {
-                    ++wallHits;
-                    nearest = std::min(nearest, distance);
-                }
-            }
-            if (z > 0.5f)
-            {
-                ++roof;
-                if (distance >= 0.0f)
-                    ++roofHits;
-            }
+            std::array<float, 32> sorted = mFirstDistances;
+            std::sort(sorted.begin(), sorted.begin() + count);
+            early = sorted[count / 4];
         }
 
-        const float enclosure = 0.5f * static_cast<float>(wallHits) / std::max(walls, 1)
-            + 0.5f * static_cast<float>(roofHits) / std::max(roof, 1);
-        const float size = (hits > 0 ? sum / hits : sRayLength) / Constants::UnitsPerMeter;
-        // rays that escape are absorbed: an open place keeps little sound
-        const float absorption = 0.25f + 0.75f * (1.0f - enclosure);
-
+        const float closed = 1.0f - escape;
         EnvironmentReverb reverb;
-        reverb.mGain = std::min(1.0f, 0.3162f * strength);
-        // Sabine's decay for a sphere of the mean distance (V/S = r/3)
-        reverb.mDecayTime = std::clamp(0.0537f * std::max(size, 1.5f) / absorption, 0.25f, 7.0f);
-        reverb.mLateGain = 0.05f + 1.2f * enclosure * enclosure;
-        reverb.mReflectionsGain = 0.05f + 0.45f * enclosure;
-        reverb.mReflectionsDelay
-            = std::clamp(2.0f * nearest / Constants::UnitsPerMeter / sSpeedOfSound, 0.003f, 0.3f);
-        reverb.mLateDelay = std::clamp(size / sSpeedOfSound, 0.005f, 0.1f);
-        reverb.mGainHF = 0.4f + 0.5f * enclosure;
-        reverb.mDensity = std::clamp(size / 6.0f, 0.3f, 1.0f);
+        // at 1 a click two metres away in a room is about 5 dB clearer than its reverb (C50), as in real rooms
+        reverb.mGain = std::min(1.0f, 0.6f * strength);
+        reverb.mDecayTime = std::clamp(decay, 0.1f, 8.0f);
+        // the reverberant field holds what does not escape
+        reverb.mLateGain = 1.2f * closed * closed;
+        reverb.mReflectionsGain = 0.05f + 0.45f * (1.0f - openness) * (1.0f - openness);
+        reverb.mReflectionsDelay = std::clamp(2.0f * early / sSpeedOfSound, 0.003f, 0.3f);
+        reverb.mLateDelay = std::clamp(freePath / sSpeedOfSound, 0.005f, 0.1f);
+        reverb.mGainHF = 0.4f + 0.5f * closed;
+        reverb.mDensity = std::clamp(freePath / 6.0f, 0.3f, 1.0f);
 
-        const_cast<Acoustics*>(this)->mEnclosure = enclosure;
-        const_cast<Acoustics*>(this)->mSize = size;
+        auto* self = const_cast<Acoustics*>(this);
+        self->mFreePath = freePath;
+        self->mEscape = escape;
+        self->mOpenness = openness;
         return reverb;
     }
 
@@ -209,9 +295,11 @@ namespace MWSound
         if (!emitter.isEmpty())
             ignore.push_back(emitter);
 
-        // a ray to the sound and one past each side of it: a corner blocks some of the way
+        // Steam Audio's volumetric occlusion: rays to the sound and to points round it (a sphere of 48 across the path),
+        // so a corner blocks part of the way
         const MWPhysics::RayCastingInterface* rays = MWBase::Environment::get().getWorld()->getRayCasting();
-        const osg::Vec3f offsets[] = { osg::Vec3f(), side * 60.0f, side * -60.0f };
+        const osg::Vec3f up = side ^ path;
+        const osg::Vec3f offsets[] = { osg::Vec3f(), side * 48.0f, side * -48.0f, up * 48.0f, up * -48.0f };
         int blocked = 0;
         for (const osg::Vec3f& offset : offsets)
         {
@@ -222,6 +310,6 @@ namespace MWSound
             if (rays->castRay(listener, listener + to * end, ignore, {}, sMask).mHit)
                 ++blocked;
         }
-        return blocked / 3.0f;
+        return blocked / 5.0f;
     }
 }

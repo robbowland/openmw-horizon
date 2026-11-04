@@ -55,8 +55,8 @@ namespace MWSound
         constexpr float sSfxFadeInDuration = 1.0f;
         constexpr float sSfxFadeOutDuration = 1.0f;
         constexpr float sSoundCullDistance = 2000.f;
-        // occlusion tests (three rays each) per update, and how often a sound is tested again
-        constexpr int sOcclusionTestsPerUpdate = 8;
+        // occlusion tests (five rays each) per update, and how often a sound is tested again
+        constexpr int sOcclusionTestsPerUpdate = 6;
         constexpr float sOcclusionInterval = 0.2f;
 
         WaterSoundUpdaterSettings makeWaterSoundUpdaterSettings()
@@ -1082,6 +1082,12 @@ namespace MWSound
         if (!sound.getUseEnv() || Settings::sound().mSoundOcclusion <= 0.0f)
             return;
         sound.setOcclusion(mAcoustics.occlusion(mListenerPos, sound.getPosition(), emitter));
+        if (Acoustics::logging())
+        {
+            const osg::Vec3f& pos = sound.getPosition();
+            Log(Debug::Info) << "Acoustics: sound at " << pos.x() << "," << pos.y() << "," << pos.z() << " distance "
+                             << (pos - mListenerPos).length() << " occlusion " << sound.getOcclusion();
+        }
     }
 
     void SoundManager::updateOcclusion(
