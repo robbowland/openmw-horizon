@@ -1694,10 +1694,11 @@ namespace MWSound
         set(mOcclusionFilter, gain[0], gain[1], gain[2]);
         alSourcei(source, AL_DIRECT_FILTER, mOcclusionFilter);
         // A sound in another room reverberates there (by the second send) for the share of it that is elsewhere; the
-        // listener's room takes the rest, and of that share only what comes through.
+        // listener's room takes the rest, and of the blocked share only what comes through.
+        const float through = std::min(std::clamp(occlusion.mBlocked, 0.0f, 1.0f), elsewhere);
         std::array<float, 3> here;
         for (std::size_t band = 0; band < 3; ++band)
-            here[band] = (1.0f - elsewhere) * std::sqrt(gain[band]) + elsewhere * gain[band];
+            here[band] = (1.0f - elsewhere) * std::sqrt(gain[band]) + through * gain[band];
         if (mEffectSlot)
         {
             set(mOcclusionSendFilter, here[0], here[1], here[2]);

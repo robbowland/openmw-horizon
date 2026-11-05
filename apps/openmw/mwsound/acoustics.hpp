@@ -29,10 +29,13 @@ namespace MWSound
     /// the share blocked) and its transmission (what is blocked passes through the first surface by its material).
     /// What comes round by an opening follows Sound Physics Remastered: rays leave the sound, and each surface they
     /// reach that the listener sees brings some of it round (the diffuse rain of ray-traced room acoustics); the
-    /// sound is heard from the energy-weighted direction of those surfaces. A sound in another room reverberates in
+    /// sound is heard from the energy-weighted direction of those surfaces, and loses treble by how sharply it bends
+    /// round the edge (Steam Audio's deviation model, after the Uniform Theory of Diffraction). A sound in another room reverberates in
     /// that room, as EAX 4's multiple environments rendered the rooms next to the listener's: rays from about where it
     /// is (a probe, kept for other sounds nearby) give that room's reverb the same way, and the room's sound is panned
-    /// towards where its sounds are heard from (EAX's reverb panning).
+    /// towards where its sounds are heard from (EAX's reverb panning). A sound seen in another room (a hall through a
+    /// door) rings there too, by the share of the surfaces round it that the listener does not see (Sound Physics
+    /// Remastered's shared airspace).
     class Acoustics
     {
     public:
@@ -150,6 +153,12 @@ namespace MWSound
         static EnvironmentReverb fromPlace(const Place& place, float strength, Estimate* estimate = nullptr);
         // the room a sound there is in (an output room), -1 for the listener's (or none found)
         int roomFor(const osg::Vec3f& source, const std::vector<MWWorld::ConstPtr>& ignore);
+        // how far the way round (a unit vector from the listener) bends at its edge, radians
+        float bend(const osg::Vec3f& listener, const osg::Vec3f& source, const osg::Vec3f& way,
+            const std::vector<MWWorld::ConstPtr>& ignore);
+        // of the surfaces round a sound, the share the listener sees
+        float sharedShare(
+            const osg::Vec3f& listener, const osg::Vec3f& source, const std::vector<MWWorld::ConstPtr>& ignore);
         int roomOf(std::size_t probe);
         float random();
 

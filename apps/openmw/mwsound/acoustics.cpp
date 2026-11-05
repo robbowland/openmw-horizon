@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdlib>
 #include <initializer_list>
 #include <limits>
@@ -153,6 +154,82 @@ namespace MWSound
             return std::abs(std::log(a.mDecayTime / b.mDecayTime)) + std::abs(a.mLateGain - b.mLateGain);
         }
         constexpr float sAlike = 0.3f;
+
+        // A sound you see in another room (indoors, the listener's room having a tail, farther than this) rings there
+        // by the share of the surfaces round it that the listener does not see.
+        constexpr float sSeenRoomDistance = 400.0f;
+        constexpr float sSeenRoomLate = 0.5f;
+
+        // Steam Audio's deviation model (DeviationModel::utdDeviation, after Tsingos et al. 2001's use of the Uniform
+        // Theory of Diffraction): the level of a band of a sound that bends by angle round a wedge's edge. Its bands
+        // are ours (below 800 Hz, 800 Hz-8 kHz, above 8 kHz), each at its middle frequency.
+        float utdDeviation(float angle, float frequency)
+        {
+            using Complex = std::complex<float>;
+            const float pi = static_cast<float>(osg::PI);
+            const auto cot = [](float theta) { return 1.0f / std::tan(theta); };
+            const auto nPlus = [&](float n, float x) { return x <= pi * (n - 1.0f) ? 0.0f : 1.0f; };
+            const auto nMinus = [&](float n, float x) {
+                if (x < pi * (1.0f - n))
+                    return -1.0f;
+                if (x <= pi * (1.0f + n))
+                    return 0.0f;
+                return 1.0f;
+            };
+            const auto a = [&](float n, float beta, float N) {
+                const float cosine = std::cos(pi * n * N - 0.5f * beta);
+                return 2.0f * cosine * cosine;
+            };
+            const auto transition = [&](float x) {
+                const Complex e = std::polar(1.0f, 0.25f * pi * std::sqrt(x / (x + 1.4f)));
+                if (x < 0.8f)
+                    return std::sqrt(pi * x) * (1.0f - std::sqrt(x) / (0.7f * std::sqrt(x) + 1.2f)) * e;
+                return (1.0f - 0.8f / ((x + 1.25f) * (x + 1.25f))) * e;
+            };
+            const float n = 2.0f;
+            const float alphaI = 0.0f;
+            const float alphaD = alphaI + pi + angle;
+            const float L = 0.05f;
+            const float k = 2.0f * pi * frequency / sSpeedOfSound;
+            const Complex e = std::polar(1.0f, -0.25f * pi);
+            const Complex d0 = e / (2.0f * n * std::sqrt(2.0f * pi * k));
+            const std::array<float, 4> beta{ alphaD - alphaI, alphaD - alphaI, alphaD + alphaI, alphaD + alphaI };
+            const std::array<float, 4> t{ cot((pi + beta[0]) / (2.0f * n)), cot((pi - beta[1]) / (2.0f * n)),
+                cot((pi + beta[2]) / (2.0f * n)), cot((pi - beta[3]) / (2.0f * n)) };
+            const std::array<float, 4> N{ nPlus(n, beta[0]), nMinus(n, beta[1]), nPlus(n, beta[2]), nMinus(n, beta[3]) };
+            const std::array<float, 4> epsilon{ beta[0] - 2.0f * pi * n * N[0] + pi,
+                -(beta[1] - 2.0f * pi * n * N[1] - pi), beta[2] - 2.0f * pi * n * N[2] + pi,
+                -(beta[3] - 2.0f * pi * n * N[3] - pi) };
+            Complex sum;
+            for (std::size_t i = 0; i < 4; ++i)
+            {
+                if (std::isfinite(t[i]))
+                    sum += t[i] * transition(k * L * a(n, beta[i], N[i]));
+                else
+                    sum += n * e
+                        * (std::sqrt(2.0f * pi * k * L) * (epsilon[i] > 0.0f ? 1.0f : -1.0f)
+                            - 2.0f * k * L * epsilon[i] * e);
+            }
+            return std::abs(d0 * sum);
+        }
+
+        // Steam Audio's EQ for a path bent by angle: each band against no bend, the loudest band 1 (the paths round
+        // give the level already, so only the tilt is taken)
+        std::array<float, 3> bendEq(float angle)
+        {
+            static constexpr std::array<float, 3> frequencies{ 400.0f, 4400.0f, 15000.0f };
+            std::array<float, 3> eq;
+            float loudest = 0.0f;
+            for (std::size_t band = 0; band < 3; ++band)
+            {
+                eq[band] = utdDeviation(std::max(angle, 1e-4f), frequencies[band])
+                    / utdDeviation(1e-4f, frequencies[band]);
+                loudest = std::max(loudest, eq[band]);
+            }
+            for (float& gain : eq)
+                gain = std::max(gain / std::max(loudest, 1e-6f), 0.0625f);
+            return eq;
+        }
     }
 
     void Acoustics::Statistics::fade(double factor)
@@ -549,7 +626,16 @@ namespace MWSound
         }
         result.mBlocked = blocked / 5.0f;
         if (blocked == 0)
+        {
+            // seen, but maybe in another room (a hall seen through a door)
+            if (length >= sSeenRoomDistance && mReverb.mLateGain >= sSeenRoomLate)
+            {
+                result.mRoom = roomFor(target, ignore);
+                if (result.mRoom >= 0)
+                    result.mElsewhere = 1.0f - sharedShare(listener, target, ignore);
+            }
             return result;
+        }
 
         // Steam Audio's transmission with one ray: the first surface from the listener, by its material
         const Material& through = material(wall.mHitObject);
@@ -557,6 +643,15 @@ namespace MWSound
         std::array<float, 3> around{ 0.0f, 0.0f, 0.0f };
         osg::Vec3f direction;
         tracePaths(listener, target, length, ignore, first ? sPathStride / 2 : sPathStride, around, direction);
+        // what comes round bends round an edge and loses treble
+        if (direction.length2() > 0.0f)
+        {
+            osg::Vec3f way = direction;
+            way.normalize();
+            const std::array<float, 3> eq = bendEq(bend(listener, target, way, ignore));
+            for (std::size_t band = 0; band < 3; ++band)
+                around[band] *= eq[band] * eq[band];
+        }
 
         // Steam Audio's direct effect: the open share as it is, the blocked share by what passes (here through the
         // wall and round it, energies added)
@@ -571,11 +666,69 @@ namespace MWSound
         osg::Vec3f heard = path / length * open + direction;
         if (direction.length2() > 0.0f && heard.normalize() > 1e-6f)
             result.mDirection = heard;
-        // a sound in another room reverberates there: as much of its reverb as of its way is blocked
+        // a sound in another room reverberates there: as much of its reverb as of its way is blocked, or as of the
+        // surfaces round it are out of the listener's sight, whichever is more
         result.mRoom = roomFor(target, ignore);
         if (result.mRoom >= 0)
-            result.mElsewhere = result.mBlocked;
+            result.mElsewhere = result.mBlocked < 1.0f
+                ? std::max(result.mBlocked, 1.0f - sharedShare(listener, target, ignore))
+                : 1.0f;
         return result;
+    }
+
+    float Acoustics::bend(const osg::Vec3f& listener, const osg::Vec3f& source, const osg::Vec3f& way,
+        const std::vector<MWWorld::ConstPtr>& ignore)
+    {
+        // The edge is about where a walk from the listener along the way round first sees the sound: the bend is the
+        // angle there between coming from the listener and going on to the sound. Past the last point the walk can
+        // reach without seeing it (more than one edge), the bend from there is a lower bound.
+        const MWPhysics::RayCastingInterface* rays = MWBase::Environment::get().getWorld()->getRayCasting();
+        const float distance = (source - listener).length();
+        const MWPhysics::RayCastingResult hit = rays->castRay(listener, listener + way * distance, ignore, {}, sMask);
+        const float reach = std::max((hit.mHit ? (hit.mHitPos - listener).length() : distance) - 16.0f, 16.0f);
+        constexpr int steps = 6;
+        osg::Vec3f edge;
+        for (int step = 1; step <= steps; ++step)
+        {
+            edge = listener + way * (reach * static_cast<float>(step) / steps);
+            if (!rays->castRay(edge, source, ignore, {}, sMask).mHit)
+                break;
+        }
+        osg::Vec3f in = edge - listener;
+        osg::Vec3f out = source - edge;
+        if (in.normalize() < 1e-3f || out.normalize() < 1e-3f)
+            return 0.0f;
+        const float angle = std::acos(std::clamp(in * out, -1.0f, 1.0f));
+        if (logEnabled())
+            Log(Debug::Info) << "Acoustics: bend " << osg::RadiansToDegrees(angle) << " deg at " << edge.x() << ","
+                             << edge.y() << "," << edge.z();
+        return angle;
+    }
+
+    float Acoustics::sharedShare(
+        const osg::Vec3f& listener, const osg::Vec3f& source, const std::vector<MWWorld::ConstPtr>& ignore)
+    {
+        // Sound Physics Remastered's shared airspace: of the surfaces round the sound, the share the listener sees
+        const MWPhysics::RayCastingInterface* rays = MWBase::Environment::get().getWorld()->getRayCasting();
+        const std::size_t count = sPrimaryCount / sPathStride;
+        const std::size_t start = static_cast<std::size_t>(random() * sPathStride) % sPathStride;
+        int hits = 0;
+        int seen = 0;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const osg::Vec3f ray = mDirections[start + i * sPathStride];
+            const MWPhysics::RayCastingResult hit = rays->castRay(source, source + ray * sRayLength, ignore, {}, sMask);
+            if (!hit.mHit)
+                continue;
+            ++hits;
+            osg::Vec3f normal = hit.mHitNormal;
+            if (normal * ray > 0.0f)
+                normal = -normal;
+            normal.normalize();
+            if (!rays->castRay(hit.mHitPos + normal * 2.0f, listener, sMask).mHit)
+                ++seen;
+        }
+        return hits > 0 ? static_cast<float>(seen) / static_cast<float>(hits) : 1.0f;
     }
 
     int Acoustics::roomFor(const osg::Vec3f& source, const std::vector<MWWorld::ConstPtr>& ignore)
