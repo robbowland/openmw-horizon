@@ -448,7 +448,10 @@ namespace MWWorld
 
         // NPC surface archery must use the actual release speed and ArrowBone
         // origin, not the intended charge and torso origin from an earlier AI
-        // update. Correct elevation only; retain the actor's horizontal aim.
+        // update. Correct elevation, and only the horizontal residue the combat
+        // AI leaves when it stops turning (within half a degree of a ranged
+        // target, AiCombat::rotateActorOnAxis): at 2300 units that alone carried
+        // every arrow of a fight past a swimmer's head. A wider yaw error is kept.
         // No player assistance, submerged-target acquisition or in-flight homing.
         const ESM::RefId projectileType = projectile.get<ESM::Weapon>()->mBase->mData.mType;
         auto world = MWBase::Environment::get().getWorld();
@@ -464,9 +467,11 @@ namespace MWWorld
                 osg::Vec3f offset=target.getRefData().getPosition().asVec3()-pos;
                 offset.z()=0.f;
                 const float horizontal=offset.length();
-                if (horizontal > 1.f && forward.normalize() > 0.f
-                    && forward*offset/horizontal > 0.98f)
+                const float alignment = horizontal > 1.f && forward.normalize() > 0.f ? forward*offset/horizontal : 0.f;
+                if (alignment > 0.98f)
                 {
+                    if (alignment > Misc::WaterProjectile::YawSettleCos)
+                        forward=offset/horizontal;
                     const float half=world->getHalfExtents(target).z();
                     const float base=target.getRefData().getPosition().pos[2];
                     const float aimZ=std::min(base+2.f*half-4.f,
@@ -478,7 +483,7 @@ namespace MWWorld
                     state.mVelocity=direction*speed;
                     if (waterArrowQA) Log(Debug::Info) << "WATER_ARROW_AIM target=" << target.getCellRef().getRefId()
                         << " target_top=" << base+2.f*half << " water=" << target.getCell()->getWaterLevel()
-                        << " aim_z=" << aimZ << " speed=" << speed;
+                        << " aim_z=" << aimZ << " speed=" << speed << " alignment=" << alignment;
                 }
             }
         }

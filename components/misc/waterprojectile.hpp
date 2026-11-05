@@ -12,6 +12,9 @@ namespace Misc::WaterProjectile
     inline constexpr float EntrySpeed = 0.5f;
     inline constexpr float Drag = 3.f;
     inline constexpr float MaxTime = 1.5f;
+    // cos(1 degree): an NPC archer's facing within this of a surface swimmer is the combat AI's
+    // ranged turn deadband (0.5 degree) left over, and is settled onto the target at launch.
+    inline constexpr float YawSettleCos = 0.99985f;
 
     struct State
     {
