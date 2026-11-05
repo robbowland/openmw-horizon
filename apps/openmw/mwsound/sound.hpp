@@ -2,11 +2,25 @@
 #define GAME_SOUND_SOUND_H
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+
+#include <osg/Vec3f>
 
 #include "soundoutput.hpp"
 
 namespace MWSound
 {
+    /// What reaches the listener of a sound behind something: the gain of its direct sound in three bands (below
+    /// 800 Hz, 800 Hz-8 kHz, above 8 kHz; 1 in the open) and, when part of it comes round by an opening, the direction
+    /// (a unit vector from the listener) it is heard from.
+    struct Occlusion
+    {
+        float mBlocked = 0.0f; // share of the way that is blocked
+        std::array<float, 3> mGain{ 1.0f, 1.0f, 1.0f };
+        osg::Vec3f mDirection; // zero: from the sound itself
+    };
+
     // Extra play flags, not intended for caller use
     enum PlayModeEx
     {
@@ -42,9 +56,11 @@ namespace MWSound
         float mFadeVolume = 1.0f;
         float mFadeTarget = 0.0f;
         float mFadeStep = 0.0f;
-        float mOcclusion = 0.0f;
-        float mOcclusionTarget = 0.0f;
+        Occlusion mOcclusion;
+        Occlusion mOcclusionTarget;
         float mOcclusionAge = 0.0f;
+        // how far the sound is moved to where it comes round (0: its own place), eased
+        float mRedirect = 0.0f;
     };
 
     class SoundBase
@@ -57,8 +73,8 @@ namespace MWSound
 
     protected:
         Sound_Instance mHandle = nullptr;
-        // the occlusion last given to the output, negative for none yet
-        float mAppliedOcclusion = -1.0f;
+        // the direct gains last given to the output, negative for none yet
+        std::array<float, 3> mAppliedOcclusion{ -1.0f, -1.0f, -1.0f };
 
         friend class OpenALOutput;
 
@@ -69,25 +85,73 @@ namespace MWSound
         void setVolume(float volume) { mParams.mVolume = volume; }
         void setBaseVolume(float volume) { mParams.mBaseVolume = volume; }
 
-        /// Share of the way to the listener that is blocked (0 in the open, 1 behind a wall). A new sound takes it at
-        /// once; later tests set a target the sound eases to, so a sound passing a corner does not jump.
-        void setOcclusion(float occlusion)
+        /// What of the sound reaches the listener (see Occlusion). A new sound takes it at once; later tests set a
+        /// target the sound eases to, so a sound passing a corner does not jump. The paths round are a Monte Carlo
+        /// estimate, so a new test keeps half of the last one while the sound stays blocked.
+        void setOcclusion(const Occlusion& occlusion)
         {
             mParams.mOcclusion = mParams.mOcclusionTarget = occlusion;
+            mParams.mRedirect = occlusion.mDirection.length2() > 0.0f ? 1.0f : 0.0f;
             mParams.mOcclusionAge = 0.0f;
         }
-        void setOcclusionTarget(float occlusion)
+        void setOcclusionTarget(const Occlusion& occlusion)
         {
-            mParams.mOcclusionTarget = occlusion;
+            Occlusion& target = mParams.mOcclusionTarget;
+            const bool average = target.mBlocked > 0.0f && occlusion.mBlocked > 0.0f;
+            for (std::size_t band = 0; band < 3; ++band)
+                target.mGain[band] = average ? 0.5f * (target.mGain[band] + occlusion.mGain[band]) : occlusion.mGain[band];
+            if (average && target.mDirection.length2() > 0.0f && occlusion.mDirection.length2() > 0.0f)
+            {
+                target.mDirection += occlusion.mDirection;
+                target.mDirection.normalize();
+            }
+            else
+                target.mDirection = occlusion.mDirection;
+            target.mBlocked = occlusion.mBlocked;
             mParams.mOcclusionAge = 0.0f;
         }
         void updateOcclusion(float dt)
         {
             mParams.mOcclusionAge += dt;
-            mParams.mOcclusion += (mParams.mOcclusionTarget - mParams.mOcclusion) * std::min(1.0f, dt / 0.15f);
+            const float t = std::min(1.0f, dt / 0.15f);
+            Occlusion& current = mParams.mOcclusion;
+            const Occlusion& target = mParams.mOcclusionTarget;
+            current.mBlocked += (target.mBlocked - current.mBlocked) * t;
+            for (std::size_t band = 0; band < 3; ++band)
+                current.mGain[band] += (target.mGain[band] - current.mGain[band]) * t;
+            const bool redirected = target.mDirection.length2() > 0.0f;
+            if (redirected)
+            {
+                // a new way round is taken at once if the sound was not moved yet, else turned to
+                if (mParams.mRedirect < 0.01f || current.mDirection.length2() == 0.0f)
+                    current.mDirection = target.mDirection;
+                else
+                {
+                    current.mDirection += (target.mDirection - current.mDirection) * t;
+                    current.mDirection.normalize();
+                }
+            }
+            mParams.mRedirect += ((redirected ? 1.0f : 0.0f) - mParams.mRedirect) * t;
         }
-        float getOcclusion() const { return mParams.mOcclusion; }
+        const Occlusion& getOcclusion() const { return mParams.mOcclusion; }
+        const Occlusion& getOcclusionTarget() const { return mParams.mOcclusionTarget; }
         float getOcclusionAge() const { return mParams.mOcclusionAge; }
+        /// Where the listener hears the sound: its place, or turned towards the way it comes round, at the same
+        /// distance.
+        osg::Vec3f getHeardPosition(const osg::Vec3f& listener) const
+        {
+            const osg::Vec3f& direction = mParams.mOcclusion.mDirection;
+            if (mParams.mRedirect < 0.01f || direction.length2() == 0.0f)
+                return mParams.mPos;
+            osg::Vec3f own = mParams.mPos - listener;
+            const float distance = own.normalize();
+            if (distance < 1.0f)
+                return mParams.mPos;
+            osg::Vec3f heard = own + (direction - own) * mParams.mRedirect;
+            if (heard.normalize() < 1e-3f)
+                return mParams.mPos;
+            return listener + heard * distance;
+        }
         void setFadeout(float duration) { setFade(duration, 0.0, Play_StopAtFadeEnd); }
 
         /// Fade to the given linear gain within the specified amount of time.
@@ -197,7 +261,7 @@ namespace MWSound
         {
             mParams = params;
             mHandle = nullptr;
-            mAppliedOcclusion = -1.0f;
+            mAppliedOcclusion.fill(-1.0f);
         }
 
         SoundBase() = default;

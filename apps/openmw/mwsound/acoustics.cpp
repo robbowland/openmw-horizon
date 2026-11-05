@@ -39,17 +39,33 @@ namespace MWSound
         // surfaces, doubled in small rooms, which are the fullest.
         constexpr float sFurnishing = 0.12f;
 
-        // Steam Audio's material presets (absorption below 800 Hz, 800 Hz-8 kHz, above 8 kHz), from its Unity
-        // package's material assets; Generic as its C API's default.
-        constexpr Acoustics::Material sGeneric{ 0.10f, 0.20f, 0.30f, true };
-        constexpr Acoustics::Material sBrick{ 0.03f, 0.04f, 0.07f, true }; // dressed stone: Velothi, Vivec, temples
-        constexpr Acoustics::Material sPlaster{ 0.12f, 0.06f, 0.04f, true }; // Imperial, Hlaalu, Redoran walls
-        constexpr Acoustics::Material sWood{ 0.11f, 0.07f, 0.06f, true }; // Nord halls, shacks, furniture
-        constexpr Acoustics::Material sMetal{ 0.20f, 0.07f, 0.06f, true }; // Dwemer
-        constexpr Acoustics::Material sGlass{ 0.06f, 0.03f, 0.02f, true };
-        constexpr Acoustics::Material sCarpet{ 0.24f, 0.69f, 0.73f, true }; // beds, rugs, drapes, tents
-        constexpr Acoustics::Material sRock{ 0.13f, 0.20f, 0.24f, false }; // caves, cliffs, boulders
-        constexpr Acoustics::Material sGround{ 0.60f, 0.70f, 0.80f, false }; // terrain (Steam Audio's gravel)
+        // Steam Audio's material presets (absorption, then transmission, below 800 Hz, 800 Hz-8 kHz, above 8 kHz),
+        // from its Unity package's material assets; Generic is its Default.
+        constexpr Acoustics::Material sGeneric{ 0.10f, 0.20f, 0.30f, true, 0.100f, 0.050f, 0.030f };
+        // dressed stone: Velothi, Vivec, temples
+        constexpr Acoustics::Material sBrick{ 0.03f, 0.04f, 0.07f, true, 0.015f, 0.015f, 0.015f };
+        // Imperial, Hlaalu, Redoran walls
+        constexpr Acoustics::Material sPlaster{ 0.12f, 0.06f, 0.04f, true, 0.056f, 0.056f, 0.004f };
+        // Nord halls, shacks, furniture
+        constexpr Acoustics::Material sWood{ 0.11f, 0.07f, 0.06f, true, 0.070f, 0.014f, 0.005f };
+        constexpr Acoustics::Material sMetal{ 0.20f, 0.07f, 0.06f, true, 0.200f, 0.025f, 0.010f }; // Dwemer
+        constexpr Acoustics::Material sGlass{ 0.06f, 0.03f, 0.02f, true, 0.060f, 0.044f, 0.011f };
+        // beds, rugs, drapes, tents
+        constexpr Acoustics::Material sCarpet{ 0.24f, 0.69f, 0.73f, true, 0.020f, 0.005f, 0.003f };
+        // caves, cliffs, boulders
+        constexpr Acoustics::Material sRock{ 0.13f, 0.20f, 0.24f, false, 0.015f, 0.002f, 0.001f };
+        // terrain (Steam Audio's gravel)
+        constexpr Acoustics::Material sGround{ 0.60f, 0.70f, 0.80f, false, 0.031f, 0.012f, 0.008f };
+
+        // rays from a blocked sound, the Fibonacci directions taken with this stride from a random start, and the
+        // reflections each path may have
+        constexpr std::size_t sPathStride = 4;
+        constexpr int sPathOrders = 2;
+        // the diffuse rain's 1/d^2 is no estimate within the listener's own size; closer surfaces count as this far
+        constexpr float sNearest = 100.0f;
+        // a new sound within this distance of a recent test's sound and listener takes that test's result
+        constexpr float sReuseDistance = 48.0f;
+        constexpr float sReuseAge = 3.0f;
 
         // the material of a mesh, from words in its path (vanilla, Tamriel Data and OAAB naming)
         const Acoustics::Material* classify(std::string_view model)
@@ -72,7 +88,8 @@ namespace MWSound
                 return &sRock;
             if (has({ "nord", "wood", "furn_", "crate", "barrel", "shelf", "table", "bench", "chair", "plank",
                     "shack", "hut", "dock", "pier", "boat", "telvanni", "cupboard", "chest", "basket", "closet",
-                    "drawer", "desk", "wardrobe", "ladder" }))
+                    "drawer", "desk", "wardrobe", "ladder" })
+                || (has({ "door" }) && !has({ "doorway", "doorf", "doorjam" })))
                 return &sWood;
             if (has({ "velothi", "in_v_", "ex_v_", "vivec", "temple", "tomb", "daedric", "dae_", "stone", "brick",
                     "ruin", "stronghold", "strong_", "urn", "pillar", "column" }))
@@ -217,11 +234,17 @@ namespace MWSound
             return;
         }
 
-        // a diffuse (Lambertian) reflection: cosine-weighted about the surface facing the path
+        // a diffuse reflection off the surface facing the path
         osg::Vec3f normal = hit.mHitNormal;
         if (normal * mPathDirection > 0.0f)
             normal = -normal;
         normal.normalize();
+        mPathDirection = diffuse(normal);
+        mPathOrigin = hit.mHitPos + normal * 2.0f;
+    }
+
+    osg::Vec3f Acoustics::diffuse(const osg::Vec3f& normal)
+    {
         const osg::Vec3f helper = std::abs(normal.z()) < 0.9f ? osg::Vec3f(0, 0, 1) : osg::Vec3f(1, 0, 0);
         osg::Vec3f tangent = helper ^ normal;
         tangent.normalize();
@@ -229,12 +252,64 @@ namespace MWSound
         const float u = random();
         const float angle = 2.0f * static_cast<float>(osg::PI) * random();
         const float r = std::sqrt(u);
-        mPathDirection = tangent * (r * std::cos(angle)) + bitangent * (r * std::sin(angle)) + normal * std::sqrt(1.0f - u);
-        mPathOrigin = hit.mHitPos + normal * 2.0f;
+        return tangent * (r * std::cos(angle)) + bitangent * (r * std::sin(angle)) + normal * std::sqrt(1.0f - u);
+    }
+
+    void Acoustics::tracePaths(const osg::Vec3f& listener, const osg::Vec3f& source, float distance,
+        const std::vector<MWWorld::ConstPtr>& ignore, std::array<float, 3>& energy, osg::Vec3f& direction)
+    {
+        // Diffuse rain (Schroeder, Heinz): a ray carries 1/N of the sound's energy; a Lambertian surface it reaches
+        // sends cos(theta) r^2 / d^2 of what it reflects to a listener of radius r at distance d, against
+        // r^2 / (4 D^2) that the unblocked sound at distance D would give. Paths continue diffusely (cosine-weighted,
+        // so each reflection only scales by what the surface does not absorb). The direction is Sound Physics
+        // Remastered's: each surface's direction weighted by 1 / (length of its whole path)^2, in metres.
+        const MWPhysics::RayCastingInterface* rays = MWBase::Environment::get().getWorld()->getRayCasting();
+        const std::size_t count = sPrimaryCount / sPathStride;
+        const float scale = 4.0f * distance * distance / static_cast<float>(count);
+        const std::size_t start = static_cast<std::size_t>(random() * sPathStride) % sPathStride;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            osg::Vec3f origin = source;
+            osg::Vec3f ray = mDirections[start + i * sPathStride];
+            std::array<float, 3> carried{ 1.0f, 1.0f, 1.0f };
+            float travelled = 0.0f;
+            for (int order = 0; order < sPathOrders; ++order)
+            {
+                const MWPhysics::RayCastingResult hit = rays->castRay(origin, origin + ray * sRayLength, ignore, {}, sMask);
+                if (!hit.mHit)
+                    break;
+                const Material& surface = material(hit.mHitObject);
+                carried[0] *= 1.0f - surface.mLow;
+                carried[1] *= 1.0f - surface.mMid;
+                carried[2] *= 1.0f - surface.mHigh;
+                osg::Vec3f normal = hit.mHitNormal;
+                if (normal * ray > 0.0f)
+                    normal = -normal;
+                normal.normalize();
+                const osg::Vec3f point = hit.mHitPos + normal * 2.0f;
+                travelled += (hit.mHitPos - origin).length();
+                osg::Vec3f toListener = listener - point;
+                const float reach = toListener.normalize();
+                const float cosine = normal * toListener;
+                if (cosine > 0.0f && !rays->castRay(point, listener, sMask).mHit)
+                {
+                    const float near = std::max(reach, sNearest);
+                    const float weight = scale * cosine / (near * near);
+                    for (std::size_t band = 0; band < 3; ++band)
+                        energy[band] += carried[band] * weight;
+                    const float whole = (travelled + reach) / Constants::UnitsPerMeter;
+                    direction -= toListener / (whole * whole);
+                }
+                origin = point;
+                ray = diffuse(normal);
+            }
+        }
     }
 
     void Acoustics::update(const osg::Vec3f& listener, float duration)
     {
+        for (Recent& recent : mRecent)
+            recent.mAge += duration;
         const float strength = Settings::sound().mEnvironmentReverb;
         if (strength <= 0.0f)
         {
@@ -379,9 +454,10 @@ namespace MWSound
         return reverb;
     }
 
-    float Acoustics::occlusion(
-        const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter) const
+    Occlusion Acoustics::occlusion(
+        const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter)
     {
+        Occlusion result;
         osg::Vec3f target = source;
         if (!emitter.isEmpty() && emitter.getClass().isActor())
             target.z() += 64.0f;
@@ -390,7 +466,7 @@ namespace MWSound
         const float length = path.length();
         // someone across a table or a counter is not behind a wall; only rays round them would clip the furniture
         if (length < 180.0f)
-            return 0.0f;
+            return result;
         path /= length;
         osg::Vec3f side = path ^ osg::Vec3f(0.0f, 0.0f, 1.0f);
         if (side.length2() < 1e-4f)
@@ -407,15 +483,63 @@ namespace MWSound
         const osg::Vec3f up = side ^ path;
         const osg::Vec3f offsets[] = { osg::Vec3f(), side * 48.0f, side * -48.0f, up * 48.0f, up * -48.0f };
         int blocked = 0;
+        MWPhysics::RayCastingResult wall;
         for (const osg::Vec3f& offset : offsets)
         {
             osg::Vec3f to = target + offset - listener;
             const float distance = to.normalize();
             // stop short of the sound: the ground or wall it sits on is not in the way
             const float end = distance - std::min(64.0f, distance * 0.25f);
-            if (rays->castRay(listener, listener + to * end, ignore, {}, sMask).mHit)
-                ++blocked;
+            const MWPhysics::RayCastingResult hit = rays->castRay(listener, listener + to * end, ignore, {}, sMask);
+            if (hit.mHit)
+            {
+                if (blocked++ == 0)
+                    wall = hit;
+            }
         }
-        return blocked / 5.0f;
+        result.mBlocked = blocked / 5.0f;
+        if (blocked == 0)
+            return result;
+
+        // Steam Audio's transmission with one ray: the first surface from the listener, by its material
+        const Material& through = material(wall.mHitObject);
+        const std::array<float, 3> transmission{ through.mThroughLow, through.mThroughMid, through.mThroughHigh };
+        std::array<float, 3> around{ 0.0f, 0.0f, 0.0f };
+        osg::Vec3f direction;
+        tracePaths(listener, target, length, ignore, around, direction);
+
+        // Steam Audio's direct effect: the open share as it is, the blocked share by what passes (here through the
+        // wall and round it, energies added)
+        const float open = 1.0f - result.mBlocked;
+        for (std::size_t band = 0; band < 3; ++band)
+        {
+            const float passes = std::min(1.0f, std::sqrt(transmission[band] * transmission[band] + around[band]));
+            result.mGain[band] = open + result.mBlocked * passes;
+        }
+        // heard from the ways round (Sound Physics Remastered: the sound's own direction counts 1 where it is seen,
+        // here by the share seen)
+        osg::Vec3f heard = path / length * open + direction;
+        if (direction.length2() > 0.0f && heard.normalize() > 1e-6f)
+            result.mDirection = heard;
+        return result;
+    }
+
+    Occlusion Acoustics::startOcclusion(
+        const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter)
+    {
+        // footsteps, blows and voices come from the same places again and again: a recent result there is a better
+        // start than one new estimate of the ways round
+        for (const Recent& recent : mRecent)
+            if (recent.mAge < sReuseAge && (recent.mSource - source).length2() < sReuseDistance * sReuseDistance
+                && (recent.mListener - listener).length2() < sReuseDistance * sReuseDistance)
+                return recent.mOcclusion;
+        return occlusion(listener, source, emitter);
+    }
+
+    void Acoustics::remember(const osg::Vec3f& listener, const osg::Vec3f& source, const Occlusion& occlusion)
+    {
+        Recent& slot = *std::max_element(mRecent.begin(), mRecent.end(),
+            [](const Recent& a, const Recent& b) { return a.mAge < b.mAge; });
+        slot = Recent{ source, listener, occlusion, 0.0f };
     }
 }

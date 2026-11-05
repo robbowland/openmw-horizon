@@ -1,12 +1,14 @@
 #include "soundmanagerimp.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <numeric>
 #include <set>
 #include <sstream>
 #include <unordered_map>
 
+#include <osg/Math>
 #include <osg/Matrixf>
 
 #include <components/debug/debuglog.hpp>
@@ -55,8 +57,10 @@ namespace MWSound
         constexpr float sSfxFadeInDuration = 1.0f;
         constexpr float sSfxFadeOutDuration = 1.0f;
         constexpr float sSoundCullDistance = 2000.f;
-        // occlusion tests (five rays each) per update, and how often a sound is tested again
+        // occlusion tests (five rays each) per update, and how often a sound is tested again; a sound that was
+        // blocked also traces its ways round (about 65 rays), of which fewer fit in an update
         constexpr int sOcclusionTestsPerUpdate = 6;
+        constexpr int sBlockedTestsPerUpdate = 2;
         constexpr float sOcclusionInterval = 0.2f;
 
         WaterSoundUpdaterSettings makeWaterSoundUpdaterSettings()
@@ -1081,32 +1085,46 @@ namespace MWSound
     {
         if (!sound.getUseEnv() || Settings::sound().mSoundOcclusion <= 0.0f)
             return;
-        sound.setOcclusion(mAcoustics.occlusion(mListenerPos, sound.getPosition(), emitter));
+        sound.setOcclusion(mAcoustics.startOcclusion(mListenerPos, sound.getPosition(), emitter));
+        mAcoustics.remember(mListenerPos, sound.getPosition(), sound.getOcclusionTarget());
         if (Acoustics::logging())
         {
             const osg::Vec3f& pos = sound.getPosition();
+            const Occlusion& occlusion = sound.getOcclusion();
             Log(Debug::Info) << "Acoustics: sound at " << pos.x() << "," << pos.y() << "," << pos.z() << " distance "
-                             << (pos - mListenerPos).length() << " occlusion " << sound.getOcclusion();
+                             << (pos - mListenerPos).length() << " occlusion " << occlusion.mBlocked << " gain "
+                             << occlusion.mGain[0] << "/" << occlusion.mGain[1] << "/" << occlusion.mGain[2];
+            if (occlusion.mDirection.length2() > 0.0f)
+            {
+                osg::Vec3f own = pos - mListenerPos;
+                own.normalize();
+                const float turn = std::acos(std::clamp(own * occlusion.mDirection, -1.0f, 1.0f));
+                Log(Debug::Info) << "Acoustics: heard round, turned " << osg::RadiansToDegrees(turn) << " deg";
+            }
         }
     }
 
     void SoundManager::updateOcclusion(
-        SoundBase& sound, const MWWorld::ConstPtr& emitter, float duration, int& budget)
+        SoundBase& sound, const MWWorld::ConstPtr& emitter, float duration, int& budget, int& blockedBudget)
     {
         if (!sound.getUseEnv())
             return;
         if (Settings::sound().mSoundOcclusion <= 0.0f)
         {
-            sound.setOcclusion(0.0f);
+            sound.setOcclusion(Occlusion());
             return;
         }
         // sounds beyond their range are silent anyway
         const float range = sound.getMaxDistance();
-        if (budget > 0 && sound.getOcclusionAge() >= sOcclusionInterval
+        const bool blocked = sound.getOcclusionTarget().mBlocked > 0.0f;
+        if (budget > 0 && (!blocked || blockedBudget > 0) && sound.getOcclusionAge() >= sOcclusionInterval
             && (sound.getPosition() - mListenerPos).length2() < range * range)
         {
             --budget;
+            if (blocked)
+                --blockedBudget;
             sound.setOcclusionTarget(mAcoustics.occlusion(mListenerPos, sound.getPosition(), emitter));
+            mAcoustics.remember(mListenerPos, sound.getPosition(), sound.getOcclusionTarget());
         }
         sound.updateOcclusion(duration);
     }
@@ -1148,6 +1166,7 @@ namespace MWSound
         if (const auto reverb = mAcoustics.takeReverbUpdate())
             mOutput->updateReverb(*reverb);
         int occlusionBudget = sOcclusionTestsPerUpdate;
+        int blockedBudget = sBlockedTestsPerUpdate;
 
         updateMusic(duration);
 
@@ -1173,7 +1192,7 @@ namespace MWSound
                     }
 
                     cull3DSound(sound);
-                    updateOcclusion(*sound, ptr, duration, occlusionBudget);
+                    updateOcclusion(*sound, ptr, duration, occlusionBudget, blockedBudget);
                 }
 
                 if (!sound->updateFade(duration) || !mOutput->isSoundPlaying(sound))
@@ -1216,7 +1235,7 @@ namespace MWSound
 
                 cull3DSound(sound);
                 // aimed at the head already
-                updateOcclusion(*sound, MWWorld::ConstPtr(), duration, occlusionBudget);
+                updateOcclusion(*sound, MWWorld::ConstPtr(), duration, occlusionBudget, blockedBudget);
             }
 
             if (!sound->updateFade(duration) || !mOutput->isStreamPlaying(sound))

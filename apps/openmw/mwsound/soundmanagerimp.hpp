@@ -126,9 +126,10 @@ namespace MWSound
 
         SoundPtr getSoundRef();
 
-        // Occlusion of a sound when it starts, and its later tests (a few each update, the stalest first)
+        // Occlusion of a sound when it starts, and its later tests (a few each update, fewer of blocked sounds)
         void startOcclusion(SoundBase& sound, const MWWorld::ConstPtr& emitter);
-        void updateOcclusion(SoundBase& sound, const MWWorld::ConstPtr& emitter, float duration, int& budget);
+        void updateOcclusion(
+            SoundBase& sound, const MWWorld::ConstPtr& emitter, float duration, int& budget, int& blockedBudget);
         StreamPtr getStreamRef();
 
         StreamPtr playVoice(DecoderPtr decoder, const osg::Vec3f& pos, bool playlocal);

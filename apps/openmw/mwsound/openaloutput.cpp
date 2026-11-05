@@ -931,7 +931,7 @@ namespace MWSound
                 alGenFilters(1, filter);
                 if (alGetError() != AL_NO_ERROR)
                     continue;
-                alFilteri(*filter, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+                alFilteri(*filter, AL_FILTER_TYPE, AL_FILTER_BANDPASS);
                 if (alGetError() != AL_NO_ERROR)
                 {
                     alDeleteFilters(1, filter);
@@ -1271,7 +1271,7 @@ namespace MWSound
         }
         source = mFreeSources.front();
 
-        initCommon3D(source, sound->getPosition(), sound->getVelocity(), sound->getMinDistance(),
+        initCommon3D(source, heardPosition(sound), sound->getVelocity(), sound->getMinDistance(),
             sound->getMaxDistance(), sound->getRealVolume(), getTimeScaledPitch(sound), sound->getIsLooping(),
             sound->getUseEnv());
         applyOcclusion(source, sound);
@@ -1337,7 +1337,7 @@ namespace MWSound
             return;
         ALuint source = GET_PTRID(sound->mHandle);
 
-        updateCommon(source, sound->getPosition(), sound->getVelocity(), sound->getMaxDistance(),
+        updateCommon(source, heardPosition(sound), sound->getVelocity(), sound->getMaxDistance(),
             sound->getRealVolume(), getTimeScaledPitch(sound), sound->getUseEnv());
         if (sound->getIs3D())
             applyOcclusion(source, sound);
@@ -1387,7 +1387,7 @@ namespace MWSound
         if (sound->getIsLooping())
             Log(Debug::Warning) << "Warning: cannot loop stream \"" << decoder->getName() << "\"";
 
-        initCommon3D(source, sound->getPosition(), sound->getVelocity(), sound->getMinDistance(),
+        initCommon3D(source, heardPosition(sound), sound->getVelocity(), sound->getMinDistance(),
             sound->getMaxDistance(), sound->getRealVolume(), getTimeScaledPitch(sound), false, sound->getUseEnv());
         applyOcclusion(source, sound);
         if (getALError() != AL_NO_ERROR)
@@ -1471,7 +1471,7 @@ namespace MWSound
         OpenAL_SoundStream* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
         ALuint source = stream->mSource;
 
-        updateCommon(source, sound->getPosition(), sound->getVelocity(), sound->getMaxDistance(),
+        updateCommon(source, heardPosition(sound), sound->getVelocity(), sound->getMaxDistance(),
             sound->getRealVolume(), getTimeScaledPitch(sound), sound->getUseEnv());
         if (sound->getIs3D())
             applyOcclusion(source, sound);
@@ -1511,14 +1511,14 @@ namespace MWSound
                     {
                         if (sound->getUseEnv())
                             alSourcei(GET_PTRID(sound->mHandle), AL_DIRECT_FILTER, filter);
-                        sound->mAppliedOcclusion = -1.0f;
+                        sound->mAppliedOcclusion.fill(-1.0f);
                     }
                     for (Stream* sound : mActiveStreams)
                     {
                         if (sound->getUseEnv())
                             alSourcei(reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle)->mSource, AL_DIRECT_FILTER,
                                 filter);
-                        sound->mAppliedOcclusion = -1.0f;
+                        sound->mAppliedOcclusion.fill(-1.0f);
                     }
                 }
                 // Update the environment effect
@@ -1534,19 +1534,33 @@ namespace MWSound
         mListenerEnv = env;
     }
 
+    osg::Vec3f OpenALOutput::heardPosition(const SoundBase* sound) const
+    {
+        if (!sound->getIs3D() || !sound->getUseEnv() || mListenerEnv == Env_Underwater
+            || Settings::sound().mSoundOcclusion <= 0.0f)
+            return sound->getPosition();
+        return sound->getHeardPosition(mListenerPos);
+    }
+
     void OpenALOutput::applyOcclusion(ALuint source, SoundBase* sound)
     {
         if (!sound->getUseEnv() || !mOcclusionFilter || !mOcclusionSendFilter)
             return;
         // underwater the water filter is the direct filter
-        const float occlusion = (mListenerEnv == Env_Underwater)
-            ? 0.0f
-            : std::clamp(sound->getOcclusion() * Settings::sound().mSoundOcclusion, 0.0f, 1.0f);
-        if (sound->mAppliedOcclusion >= 0.0f && std::abs(occlusion - sound->mAppliedOcclusion) < 0.01f)
+        const float strength
+            = (mListenerEnv == Env_Underwater) ? 0.0f : std::clamp(Settings::sound().mSoundOcclusion.get(), 0.0f, 1.0f);
+        std::array<float, 3> gain;
+        for (std::size_t band = 0; band < 3; ++band)
+            gain[band] = 1.0f - strength * (1.0f - std::clamp(sound->getOcclusion().mGain[band], 0.0f, 1.0f));
+        bool changed = false;
+        for (std::size_t band = 0; band < 3; ++band)
+            changed = changed || sound->mAppliedOcclusion[band] < 0.0f
+                || std::abs(gain[band] - sound->mAppliedOcclusion[band]) > 0.01f * std::max(gain[band], 0.05f);
+        if (!changed)
             return;
-        sound->mAppliedOcclusion = occlusion;
+        sound->mAppliedOcclusion = gain;
 
-        if (occlusion < 0.005f)
+        if (std::min({ gain[0], gain[1], gain[2] }) > 0.995f)
         {
             if (mListenerEnv != Env_Underwater)
                 alSourcei(source, AL_DIRECT_FILTER, AL_FILTER_NULL);
@@ -1554,15 +1568,21 @@ namespace MWSound
                 alSource3i(source, AL_AUXILIARY_SEND_FILTER, mEffectSlot, 0, AL_FILTER_NULL);
             return;
         }
-        // through a wall: about -6 dB and most of the treble gone; the room sound it reaches us by keeps more
+        // three bands on a band-pass filter, which can only cut: a gain and shelves below 250 Hz and above 5 kHz.
+        // When the bass passes better than the middle (wood, metal) the gain sits halfway between them in dB.
+        // The room sound it reaches us by keeps about the square root of each band's cut, as horizon51's filters did.
         // (the filter's properties are copied into the source, so one filter serves every source)
-        alFilterf(mOcclusionFilter, AL_LOWPASS_GAIN, 1.0f - 0.5f * occlusion);
-        alFilterf(mOcclusionFilter, AL_LOWPASS_GAINHF, 1.0f - 0.88f * occlusion);
+        const auto set = [](ALuint filter, float low, float mid, float high) {
+            const float level = low > mid ? std::sqrt(low * mid) : mid;
+            alFilterf(filter, AL_BANDPASS_GAIN, level);
+            alFilterf(filter, AL_BANDPASS_GAINLF, std::min(1.0f, low / std::max(level, 1e-4f)));
+            alFilterf(filter, AL_BANDPASS_GAINHF, std::min(1.0f, high / std::max(level, 1e-4f)));
+        };
+        set(mOcclusionFilter, gain[0], gain[1], gain[2]);
         alSourcei(source, AL_DIRECT_FILTER, mOcclusionFilter);
         if (mEffectSlot)
         {
-            alFilterf(mOcclusionSendFilter, AL_LOWPASS_GAIN, 1.0f - 0.3f * occlusion);
-            alFilterf(mOcclusionSendFilter, AL_LOWPASS_GAINHF, 1.0f - 0.6f * occlusion);
+            set(mOcclusionSendFilter, std::sqrt(gain[0]), std::sqrt(gain[1]), std::sqrt(gain[2]));
             alSource3i(source, AL_AUXILIARY_SEND_FILTER, mEffectSlot, 0, mOcclusionSendFilter);
         }
     }

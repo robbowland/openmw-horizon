@@ -77,6 +77,8 @@ namespace MWSound
         float getTimeScaledPitch(SoundBase* sound);
 
         void applyOcclusion(ALuint source, SoundBase* sound);
+        // where the listener hears a sound: turned towards the way round when it is blocked
+        osg::Vec3f heardPosition(const SoundBase* sound) const;
 
         OpenALOutput& operator=(const OpenALOutput& rhs);
         OpenALOutput(const OpenALOutput& rhs);
