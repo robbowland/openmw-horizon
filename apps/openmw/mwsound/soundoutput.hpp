@@ -38,6 +38,7 @@ namespace MWSound
         float mGainHF = 0.89f;
         float mDecayTime = 1.0f;
         float mDecayHFRatio = 0.83f;
+        float mDecayLFRatio = 1.0f;
         float mReflectionsGain = 0.05f;
         float mReflectionsDelay = 0.007f;
         float mLateGain = 1.0f;

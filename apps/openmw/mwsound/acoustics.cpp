@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
+#include <string_view>
 #include <vector>
 
 #include <components/debug/debuglog.hpp>
@@ -33,8 +35,52 @@ namespace MWSound
         constexpr float sEaseTime = 0.3f;
         constexpr float sJumpDistance = 300.0f;
         constexpr float sSpeedOfSound = 343.0f;
-        // energy a surface absorbs per reflection: Morrowind's places are plaster, stone and wood, with furniture
-        constexpr float sAbsorption = 0.16f;
+        // What the collision does not show absorbs too: people, small clutter, cloth. Added to built (not natural)
+        // surfaces, doubled in small rooms, which are the fullest.
+        constexpr float sFurnishing = 0.12f;
+
+        // Steam Audio's material presets (absorption below 800 Hz, 800 Hz-8 kHz, above 8 kHz), from its Unity
+        // package's material assets; Generic as its C API's default.
+        constexpr Acoustics::Material sGeneric{ 0.10f, 0.20f, 0.30f, true };
+        constexpr Acoustics::Material sBrick{ 0.03f, 0.04f, 0.07f, true }; // dressed stone: Velothi, Vivec, temples
+        constexpr Acoustics::Material sPlaster{ 0.12f, 0.06f, 0.04f, true }; // Imperial, Hlaalu, Redoran walls
+        constexpr Acoustics::Material sWood{ 0.11f, 0.07f, 0.06f, true }; // Nord halls, shacks, furniture
+        constexpr Acoustics::Material sMetal{ 0.20f, 0.07f, 0.06f, true }; // Dwemer
+        constexpr Acoustics::Material sGlass{ 0.06f, 0.03f, 0.02f, true };
+        constexpr Acoustics::Material sCarpet{ 0.24f, 0.69f, 0.73f, true }; // beds, rugs, drapes, tents
+        constexpr Acoustics::Material sRock{ 0.13f, 0.20f, 0.24f, false }; // caves, cliffs, boulders
+        constexpr Acoustics::Material sGround{ 0.60f, 0.70f, 0.80f, false }; // terrain (Steam Audio's gravel)
+
+        // the material of a mesh, from words in its path (vanilla, Tamriel Data and OAAB naming)
+        const Acoustics::Material* classify(std::string_view model)
+        {
+            const auto has = [&](std::initializer_list<std::string_view> words) {
+                for (std::string_view word : words)
+                    if (model.find(word) != std::string_view::npos)
+                        return true;
+                return false;
+            };
+            if (has({ "bed", "rug", "carpet", "tapestry", "banner", "curtain", "drape", "pillow", "cushion", "sack",
+                    "bedroll", "yurt", "tent", "cloth", "hay", "straw", "fur_" }))
+                return &sCarpet;
+            if (has({ "glass", "window" }))
+                return &sGlass;
+            if (has({ "dwrv", "dwe_", "dwemer", "_dw_" }))
+                return &sMetal;
+            if (has({ "cave", "terrain_", "rock", "boulder", "cliff", "lava", "mud", "mold_", "grotto", "bm_ic",
+                    "stalag", "sewer" }))
+                return &sRock;
+            if (has({ "nord", "wood", "furn_", "crate", "barrel", "shelf", "table", "bench", "chair", "plank",
+                    "shack", "hut", "dock", "pier", "boat", "telvanni", "cupboard", "chest", "basket", "closet",
+                    "drawer", "desk", "wardrobe", "ladder" }))
+                return &sWood;
+            if (has({ "velothi", "in_v_", "ex_v_", "vivec", "temple", "tomb", "daedric", "dae_", "stone", "brick",
+                    "ruin", "stronghold", "strong_", "urn", "pillar", "column" }))
+                return &sBrick;
+            if (has({ "imp", "in_c_", "ex_c_", "hlaalu", "_h_", "redoran", "_r_", "plaster", "in_mh_", "ex_mh_" }))
+                return &sPlaster;
+            return &sGeneric;
+        }
 
         bool logEnabled()
         {
@@ -61,6 +107,33 @@ namespace MWSound
         mFirstRays *= factor;
         mFirstEscapes *= factor;
         mFirstLength *= factor;
+        mReflections *= factor;
+        mAbsorbedLow *= factor;
+        mAbsorbedMid *= factor;
+        mAbsorbedHigh *= factor;
+        mBuilt *= factor;
+    }
+
+    const Acoustics::Material& Acoustics::material(const MWWorld::Ptr& hit)
+    {
+        if (hit.isEmpty())
+            return sGround;
+        const ESM::RefId& id = hit.getCellRef().getRefId();
+        auto found = mMaterials.find(id);
+        if (found == mMaterials.end())
+        {
+            const std::string_view model = hit.getClass().getModel(hit).value();
+            found = mMaterials.emplace(id, classify(model)).first;
+            if (logEnabled())
+            {
+                const Material* m = found->second;
+                const char* name = m == &sBrick ? "stone" : m == &sPlaster ? "plaster" : m == &sWood ? "wood"
+                    : m == &sMetal ? "metal" : m == &sGlass ? "glass" : m == &sCarpet ? "cloth"
+                    : m == &sRock ? "rock" : "generic";
+                Log(Debug::Info) << "Acoustics: material " << name << " for " << model;
+            }
+        }
+        return *found->second;
     }
 
     bool Acoustics::logging()
@@ -124,6 +197,12 @@ namespace MWSound
         }
 
         const float distance = (hit.mHitPos - mPathOrigin).length() / Constants::UnitsPerMeter;
+        const Material& surface = material(hit.mHitObject);
+        mStatistics.mReflections += 1.0;
+        mStatistics.mAbsorbedLow += surface.mLow;
+        mStatistics.mAbsorbedMid += surface.mMid;
+        mStatistics.mAbsorbedHigh += surface.mHigh;
+        mStatistics.mBuilt += surface.mBuilt ? 1.0 : 0.0;
         if (first)
         {
             mStatistics.mFirstLength += distance;
@@ -193,6 +272,7 @@ namespace MWSound
             mReverb.mGainHF = lerp(mReverb.mGainHF, mTarget.mGainHF, t);
             mReverb.mDecayTime = lerp(mReverb.mDecayTime, mTarget.mDecayTime, t);
             mReverb.mDecayHFRatio = lerp(mReverb.mDecayHFRatio, mTarget.mDecayHFRatio, t);
+            mReverb.mDecayLFRatio = lerp(mReverb.mDecayLFRatio, mTarget.mDecayLFRatio, t);
             mReverb.mReflectionsGain = lerp(mReverb.mReflectionsGain, mTarget.mReflectionsGain, t);
             mReverb.mReflectionsDelay = lerp(mReverb.mReflectionsDelay, mTarget.mReflectionsDelay, t);
             mReverb.mLateGain = lerp(mReverb.mLateGain, mTarget.mLateGain, t);
@@ -203,7 +283,9 @@ namespace MWSound
         {
             mLogTimer = 1.0f;
             Log(Debug::Info) << "Acoustics: free path " << mFreePath << " m escape " << mEscape << " open "
-                             << mOpenness << " decay " << mReverb.mDecayTime << " s late " << mReverb.mLateGain
+                             << mOpenness << " absorption " << mAbsorption << " decay " << mReverb.mDecayTime
+                             << " s (HF x" << mReverb.mDecayHFRatio << ", LF x" << mReverb.mDecayLFRatio << ") late "
+                             << mReverb.mLateGain
                              << " reflections " << mReverb.mReflectionsGain << " at " << mReverb.mReflectionsDelay
                              << " s";
         }
@@ -240,12 +322,25 @@ namespace MWSound
         else if (firstHits > 0.0)
             freePath = static_cast<float>(s.mFirstLength / firstHits);
 
-        // small rooms are full: shelves, goods, beds and cloth absorb more of their sound (up to twice the surfaces' share
-        // below a 2 m mean free path)
-        const float absorption = sAbsorption * (1.0f + std::clamp((6.0f - freePath) / 4.0f, 0.0f, 1.0f));
-        // Eyring: T60 = 0.161 V / (-S ln(1 - a)) = 0.04025 l / -ln(energy kept per reflection)
-        const float kept = std::max((1.0f - absorption) * (1.0f - escape), 1e-3f);
-        const float decay = 0.04025f * freePath / -std::log(kept);
+        // the mean absorption of what the paths hit, per band, plus the furnishing of built places (more in small
+        // rooms, the fullest: up to twice below a 2 m mean free path)
+        const double reflections = std::max(s.mReflections, 1e-6);
+        const float built = static_cast<float>(s.mBuilt / reflections);
+        const float furnishing
+            = sFurnishing * built * (1.0f + std::clamp((6.0f - freePath) / 4.0f, 0.0f, 1.0f));
+        const auto absorbed = [&](double sum, float fallback) {
+            return s.mReflections > 1.0 ? std::min(static_cast<float>(sum / reflections) + furnishing, 0.95f)
+                                        : fallback;
+        };
+        const float absorptionMid = absorbed(s.mAbsorbedMid, sGeneric.mMid);
+        const float absorptionLow = absorbed(s.mAbsorbedLow, sGeneric.mLow);
+        const float absorptionHigh = absorbed(s.mAbsorbedHigh, sGeneric.mHigh);
+        // Eyring: T60 = 0.161 V / (-S ln(1 - a)) = 0.04025 l / -ln(energy kept per reflection), per band
+        const auto eyring = [&](float absorption) {
+            const float kept = std::max((1.0f - absorption) * (1.0f - escape), 1e-3f);
+            return 0.04025f * freePath / -std::log(kept);
+        };
+        const float decay = eyring(absorptionMid);
 
         // first reflections: from a typical nearby surface, not the nearest
         float early = freePath;
@@ -271,13 +366,16 @@ namespace MWSound
         reverb.mLateDelay = std::clamp(freePath / sSpeedOfSound, 0.005f, 0.1f);
         // furnished rooms swallow treble first: a warm, dense tail (a sparse one rings metallically in small rooms)
         reverb.mGainHF = 0.3f + 0.4f * closed;
-        reverb.mDecayHFRatio = 0.6f;
+        // treble and bass fade at their own rates (EFX ranges: 0.1-2.0)
+        reverb.mDecayHFRatio = std::clamp(eyring(absorptionHigh) / std::max(decay, 1e-3f), 0.1f, 2.0f);
+        reverb.mDecayLFRatio = std::clamp(eyring(absorptionLow) / std::max(decay, 1e-3f), 0.1f, 2.0f);
         reverb.mDensity = 1.0f;
 
         auto* self = const_cast<Acoustics*>(this);
         self->mFreePath = freePath;
         self->mEscape = escape;
         self->mOpenness = openness;
+        self->mAbsorption = absorptionMid;
         return reverb;
     }
 

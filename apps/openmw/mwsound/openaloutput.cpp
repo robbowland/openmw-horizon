@@ -1577,6 +1577,7 @@ namespace MWSound
         props.flGainHF = reverb.mGainHF;
         props.flDecayTime = reverb.mDecayTime;
         props.flDecayHFRatio = reverb.mDecayHFRatio;
+        props.flDecayLFRatio = reverb.mDecayLFRatio;
         props.flReflectionsGain = reverb.mReflectionsGain;
         props.flReflectionsDelay = reverb.mReflectionsDelay;
         props.flLateReverbGain = reverb.mLateGain;
