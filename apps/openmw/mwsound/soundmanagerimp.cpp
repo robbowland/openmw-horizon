@@ -1086,14 +1086,14 @@ namespace MWSound
         if (!sound.getUseEnv() || Settings::sound().mSoundOcclusion <= 0.0f)
             return;
         sound.setOcclusion(mAcoustics.startOcclusion(mListenerPos, sound.getPosition(), emitter));
-        mAcoustics.remember(mListenerPos, sound.getPosition(), sound.getOcclusionTarget());
         if (Acoustics::logging())
         {
             const osg::Vec3f& pos = sound.getPosition();
             const Occlusion& occlusion = sound.getOcclusion();
             Log(Debug::Info) << "Acoustics: sound at " << pos.x() << "," << pos.y() << "," << pos.z() << " distance "
                              << (pos - mListenerPos).length() << " occlusion " << occlusion.mBlocked << " gain "
-                             << occlusion.mGain[0] << "/" << occlusion.mGain[1] << "/" << occlusion.mGain[2];
+                             << occlusion.mGain[0] << "/" << occlusion.mGain[1] << "/" << occlusion.mGain[2] << " room "
+                             << occlusion.mRoom << " elsewhere " << occlusion.mElsewhere;
             if (occlusion.mDirection.length2() > 0.0f)
             {
                 osg::Vec3f own = pos - mListenerPos;
@@ -1127,6 +1127,14 @@ namespace MWSound
             mAcoustics.remember(mListenerPos, sound.getPosition(), sound.getOcclusionTarget());
         }
         sound.updateOcclusion(duration);
+        // the room it reverberates in is heard from where it is heard
+        const Occlusion& occlusion = sound.getOcclusion();
+        if (occlusion.mRoom >= 0 && occlusion.mElsewhere > 0.01f)
+        {
+            osg::Vec3f heard = sound.getHeardPosition(mListenerPos) - mListenerPos;
+            if (heard.normalize() > 1.0f)
+                mAcoustics.hearRoom(occlusion.mRoom, heard, occlusion.mElsewhere * sound.getRealVolume());
+        }
     }
 
     void SoundManager::updateSounds(float duration)
@@ -1275,6 +1283,9 @@ namespace MWSound
                 mUnderwaterSound
                     = playSound(ESM::RefId::stringRefId("Underwater"), 1.0f, 1.0f, Type::Sfx, PlayMode::LoopNoEnv);
         }
+        for (std::size_t room = 0; room < sRooms; ++room)
+            if (const auto update = mAcoustics.takeRoomUpdate(room))
+                mOutput->updateRoom(room, update->mReverb, update->mDirection);
         mOutput->finishUpdate();
     }
 

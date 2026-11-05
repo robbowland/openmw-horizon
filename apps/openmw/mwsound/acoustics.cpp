@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <initializer_list>
+#include <limits>
+#include <tuple>
 #include <string_view>
 #include <vector>
 
@@ -27,8 +29,6 @@ namespace MWSound
         // ray segments per update (30 a second), and after a jump
         constexpr int sSegmentsPerUpdate = 32;
         constexpr int sSegmentsAfterJump = 192;
-        // reflections a path may have before a new one leaves the listener
-        constexpr int sMaxOrder = 12;
         // how long traced paths count: the statistics fade with this time constant (Schissler and Manocha smooth the
         // late reverb over 1-3 s)
         constexpr float sMemory = 1.0f;
@@ -57,8 +57,9 @@ namespace MWSound
         // terrain (Steam Audio's gravel)
         constexpr Acoustics::Material sGround{ 0.60f, 0.70f, 0.80f, false, 0.031f, 0.012f, 0.008f };
 
-        // rays from a blocked sound, the Fibonacci directions taken with this stride from a random start, and the
-        // reflections each path may have
+        // rays from a blocked sound, the Fibonacci directions taken with this stride from a random start (half of it
+        // for the first test from a place: a new sound has no earlier tests to average with), and the reflections
+        // each path may have
         constexpr std::size_t sPathStride = 4;
         constexpr int sPathOrders = 2;
         // the diffuse rain's 1/d^2 is no estimate within the listener's own size; closer surfaces count as this far
@@ -66,6 +67,25 @@ namespace MWSound
         // a new sound within this distance of a recent test's sound and listener takes that test's result
         constexpr float sReuseDistance = 48.0f;
         constexpr float sReuseAge = 3.0f;
+        // A few random rays find the ways round: one that happens to reach a surface by the listener would bring all
+        // of the sound round. Each ray brings at most this share (path tracing's firefly clamp), and a new test from
+        // about the same place as one within sMergeAge takes their mean, of up to sMergeCount tests.
+        constexpr float sRayShare = 0.25f;
+        constexpr float sMergeAge = 10.0f;
+        constexpr float sMergeCount = 4.0f;
+        // A probe hears the room about a sound with a burst of segments when it is made (the sound's own object not
+        // counted); sounds within reach of it, with nothing between, are in its room. A room no sound was in for a
+        // while is given to the next.
+        constexpr int sProbeBurst = 256;
+        // short paths: more of them, from more directions
+        constexpr int sProbeOrder = 4;
+        constexpr float sProbeReach = 256.0f;
+        constexpr float sRoomRelease = 1.0f;
+        // A path that hits something at once (a sound on a surface) is dropped. A probe with fewer first rays than
+        // this, or with most of them hitting within sBuried (a sound inside something), says nothing.
+        constexpr float sInside = 8.0f;
+        constexpr double sProbeFirstRays = 8.0;
+        constexpr float sBuried = 32.0f;
 
         // the material of a mesh, from words in its path (vanilla, Tamriel Data and OAAB naming)
         const Acoustics::Material* classify(std::string_view model)
@@ -114,6 +134,25 @@ namespace MWSound
         {
             return std::abs(a - b) > tolerance * std::max(std::abs(a), std::abs(b));
         }
+
+        // enough to send again
+        bool changed(const EnvironmentReverb& sent, const EnvironmentReverb& reverb)
+        {
+            return differs(sent.mGain, reverb.mGain, 0.02f) || differs(sent.mDecayTime, reverb.mDecayTime, 0.02f)
+                || differs(sent.mLateGain, reverb.mLateGain, 0.03f)
+                || differs(sent.mReflectionsGain, reverb.mReflectionsGain, 0.03f)
+                || differs(sent.mReflectionsDelay, reverb.mReflectionsDelay, 0.05f)
+                || differs(sent.mGainHF, reverb.mGainHF, 0.03f);
+        }
+
+        // two rooms that sound the same: as long a decay, and as strong a tail (or both almost none)
+        float unlike(const EnvironmentReverb& a, const EnvironmentReverb& b)
+        {
+            if (a.mLateGain < 0.1f && b.mLateGain < 0.1f)
+                return 0.0f;
+            return std::abs(std::log(a.mDecayTime / b.mDecayTime)) + std::abs(a.mLateGain - b.mLateGain);
+        }
+        constexpr float sAlike = 0.3f;
     }
 
     void Acoustics::Statistics::fade(double factor)
@@ -169,9 +208,10 @@ namespace MWSound
             const float angle = golden * static_cast<float>(i);
             mDirections[i] = osg::Vec3f(std::cos(angle) * radius, std::sin(angle) * radius, z);
         }
-        mFirstDistances.fill(0.0f);
         mReverb.mGain = 0.0f;
         mTarget.mGain = 0.0f;
+        mRoomProbe.fill(-1);
+        mRoomQuiet.fill(1e9f);
     }
 
     float Acoustics::random()
@@ -183,64 +223,71 @@ namespace MWSound
         return static_cast<float>(mRandom >> 8) / static_cast<float>(1u << 24);
     }
 
-    void Acoustics::step(const osg::Vec3f& listener)
+    void Acoustics::step(Place& place, const osg::Vec3f& origin, const std::vector<MWWorld::ConstPtr>* ignore)
     {
-        if (!mPathActive)
+        if (!place.mPathActive)
         {
-            mPathOrigin = listener;
-            mPathDirection = mDirections[mNextPrimary];
-            mNextPrimary = (mNextPrimary + 1) % sPrimaryCount;
-            mPathOrder = 0;
-            mPathActive = true;
+            place.mPathOrigin = origin;
+            place.mPathDirection = mDirections[place.mNextPrimary];
+            place.mNextPrimary = (place.mNextPrimary + 1) % sPrimaryCount;
+            place.mPathOrder = 0;
+            place.mPathActive = true;
         }
 
         const MWPhysics::RayCastingInterface* rays = MWBase::Environment::get().getWorld()->getRayCasting();
-        const MWPhysics::RayCastingResult hit
-            = rays->castRay(mPathOrigin, mPathOrigin + mPathDirection * sRayLength, sMask);
-        const bool first = mPathOrder == 0;
+        const osg::Vec3f end = place.mPathOrigin + place.mPathDirection * sRayLength;
+        const MWPhysics::RayCastingResult hit = ignore ? rays->castRay(place.mPathOrigin, end, *ignore, {}, sMask)
+                                                       : rays->castRay(place.mPathOrigin, end, sMask);
+        const bool first = place.mPathOrder == 0;
+        if (first && ignore && hit.mHit && (hit.mHitPos - place.mPathOrigin).length2() < sInside * sInside)
+        {
+            place.mPathActive = false;
+            return;
+        }
+        Statistics& statistics = place.mStatistics;
         if (first)
-            mStatistics.mFirstRays += 1.0;
+            statistics.mFirstRays += 1.0;
         else
-            mStatistics.mSegments += 1.0;
+            statistics.mSegments += 1.0;
 
         if (!hit.mHit)
         {
             if (first)
-                mStatistics.mFirstEscapes += 1.0;
+                statistics.mFirstEscapes += 1.0;
             else
-                mStatistics.mEscapes += 1.0;
-            mPathActive = false;
+                statistics.mEscapes += 1.0;
+            place.mPathActive = false;
             return;
         }
 
-        const float distance = (hit.mHitPos - mPathOrigin).length() / Constants::UnitsPerMeter;
+        const float distance = (hit.mHitPos - place.mPathOrigin).length() / Constants::UnitsPerMeter;
         const Material& surface = material(hit.mHitObject);
-        mStatistics.mReflections += 1.0;
-        mStatistics.mAbsorbedLow += surface.mLow;
-        mStatistics.mAbsorbedMid += surface.mMid;
-        mStatistics.mAbsorbedHigh += surface.mHigh;
-        mStatistics.mBuilt += surface.mBuilt ? 1.0 : 0.0;
+        statistics.mReflections += 1.0;
+        statistics.mAbsorbedLow += surface.mLow;
+        statistics.mAbsorbedMid += surface.mMid;
+        statistics.mAbsorbedHigh += surface.mHigh;
+        statistics.mBuilt += surface.mBuilt ? 1.0 : 0.0;
         if (first)
         {
-            mStatistics.mFirstLength += distance;
-            mFirstDistances[mFirstCount++ % mFirstDistances.size()] = distance;
+            statistics.mFirstLength += distance;
+            place.mFirstDistances[place.mFirstCount++ % place.mFirstDistances.size()] = distance;
         }
         else
-            mStatistics.mLength += distance;
+            statistics.mLength += distance;
 
-        if (++mPathOrder > sMaxOrder)
+        if (++place.mPathOrder > place.mMaxOrder)
         {
-            mPathActive = false;
+            place.mPathActive = false;
             return;
         }
 
         // a diffuse reflection off the surface facing the path
         osg::Vec3f normal = hit.mHitNormal;
-        if (normal * mPathDirection > 0.0f)
+        if (normal * place.mPathDirection > 0.0f)
             normal = -normal;
         normal.normalize();
-        mPathDirection = diffuse(normal);
-        mPathOrigin = hit.mHitPos + normal * 2.0f;
+        place.mPathDirection = diffuse(normal);
+        place.mPathOrigin = hit.mHitPos + normal * 2.0f;
     }
 
     osg::Vec3f Acoustics::diffuse(const osg::Vec3f& normal)
@@ -256,7 +303,8 @@ namespace MWSound
     }
 
     void Acoustics::tracePaths(const osg::Vec3f& listener, const osg::Vec3f& source, float distance,
-        const std::vector<MWWorld::ConstPtr>& ignore, std::array<float, 3>& energy, osg::Vec3f& direction)
+        const std::vector<MWWorld::ConstPtr>& ignore, std::size_t stride, std::array<float, 3>& energy,
+        osg::Vec3f& direction)
     {
         // Diffuse rain (Schroeder, Heinz): a ray carries 1/N of the sound's energy; a Lambertian surface it reaches
         // sends cos(theta) r^2 / d^2 of what it reflects to a listener of radius r at distance d, against
@@ -264,13 +312,15 @@ namespace MWSound
         // so each reflection only scales by what the surface does not absorb). The direction is Sound Physics
         // Remastered's: each surface's direction weighted by 1 / (length of its whole path)^2, in metres.
         const MWPhysics::RayCastingInterface* rays = MWBase::Environment::get().getWorld()->getRayCasting();
-        const std::size_t count = sPrimaryCount / sPathStride;
+        const std::size_t count = sPrimaryCount / stride;
         const float scale = 4.0f * distance * distance / static_cast<float>(count);
-        const std::size_t start = static_cast<std::size_t>(random() * sPathStride) % sPathStride;
+        // more rays, each a smaller share
+        const float share = sRayShare * static_cast<float>(stride) / static_cast<float>(sPathStride);
+        const std::size_t start = static_cast<std::size_t>(random() * stride) % stride;
         for (std::size_t i = 0; i < count; ++i)
         {
             osg::Vec3f origin = source;
-            osg::Vec3f ray = mDirections[start + i * sPathStride];
+            osg::Vec3f ray = mDirections[start + i * stride];
             std::array<float, 3> carried{ 1.0f, 1.0f, 1.0f };
             float travelled = 0.0f;
             for (int order = 0; order < sPathOrders; ++order)
@@ -294,7 +344,7 @@ namespace MWSound
                 if (cosine > 0.0f && !rays->castRay(point, listener, sMask).mHit)
                 {
                     const float near = std::max(reach, sNearest);
-                    const float weight = scale * cosine / (near * near);
+                    const float weight = std::min(scale * cosine / (near * near), share);
                     for (std::size_t band = 0; band < 3; ++band)
                         energy[band] += carried[band] * weight;
                     const float whole = (travelled + reach) / Constants::UnitsPerMeter;
@@ -310,6 +360,10 @@ namespace MWSound
     {
         for (Recent& recent : mRecent)
             recent.mAge += duration;
+        for (Probe& probe : mProbes)
+            probe.mUnused += duration;
+        for (float& quiet : mRoomQuiet)
+            quiet += duration;
         const float strength = Settings::sound().mEnvironmentReverb;
         if (strength <= 0.0f)
         {
@@ -323,17 +377,22 @@ namespace MWSound
         mLastListener = listener;
         if (jumped)
         {
-            mStatistics = Statistics();
-            mFirstCount = 0;
-            mPathActive = false;
+            // another place (interiors share coordinates): forget its paths, probes, rooms and tests
+            mListener = Place();
+            for (Probe& probe : mProbes)
+                probe = Probe();
+            mRoomProbe.fill(-1);
+            for (Recent& recent : mRecent)
+                recent.mAge = 1e9f;
         }
         else
-            mStatistics.fade(std::exp(-duration / sMemory));
+            mListener.mStatistics.fade(std::exp(-duration / sMemory));
         // paths start where the listener is now; one that started elsewhere still says what the place is like
         for (int count = jumped ? sSegmentsAfterJump : sSegmentsPerUpdate; count > 0; --count)
-            step(listener);
+            step(mListener, listener);
 
-        mTarget = fromStatistics(strength);
+
+        mTarget = fromPlace(mListener, strength, &mEstimate);
         if (jumped)
         {
             mReverb = mTarget;
@@ -357,8 +416,8 @@ namespace MWSound
         if (logEnabled() && (mLogTimer -= duration) <= 0.0f)
         {
             mLogTimer = 1.0f;
-            Log(Debug::Info) << "Acoustics: free path " << mFreePath << " m escape " << mEscape << " open "
-                             << mOpenness << " absorption " << mAbsorption << " decay " << mReverb.mDecayTime
+            Log(Debug::Info) << "Acoustics: free path " << mEstimate.mFreePath << " m escape " << mEstimate.mEscape
+                             << " open " << mEstimate.mOpenness << " absorption " << mEstimate.mAbsorption << " decay " << mReverb.mDecayTime
                              << " s (HF x" << mReverb.mDecayHFRatio << ", LF x" << mReverb.mDecayLFRatio << ") late "
                              << mReverb.mLateGain
                              << " reflections " << mReverb.mReflectionsGain << " at " << mReverb.mReflectionsDelay
@@ -368,22 +427,16 @@ namespace MWSound
 
     std::optional<EnvironmentReverb> Acoustics::takeReverbUpdate()
     {
-        const bool changed = !mSent || mJumped || differs(mSent->mGain, mReverb.mGain, 0.02f)
-            || differs(mSent->mDecayTime, mReverb.mDecayTime, 0.02f)
-            || differs(mSent->mLateGain, mReverb.mLateGain, 0.03f)
-            || differs(mSent->mReflectionsGain, mReverb.mReflectionsGain, 0.03f)
-            || differs(mSent->mReflectionsDelay, mReverb.mReflectionsDelay, 0.05f)
-            || differs(mSent->mGainHF, mReverb.mGainHF, 0.03f);
-        if (!changed)
+        if (mSent && !mJumped && !changed(*mSent, mReverb))
             return std::nullopt;
         mJumped = false;
         mSent = mReverb;
         return mReverb;
     }
 
-    EnvironmentReverb Acoustics::fromStatistics(float strength) const
+    EnvironmentReverb Acoustics::fromPlace(const Place& place, float strength, Estimate* estimate)
     {
-        const Statistics& s = mStatistics;
+        const Statistics& s = place.mStatistics;
         const double hits = s.mSegments - s.mEscapes;
         const double firstHits = s.mFirstRays - s.mFirstEscapes;
         // share of reflections whose sound leaves the place, and of the listener's own view that is open
@@ -419,10 +472,10 @@ namespace MWSound
 
         // first reflections: from a typical nearby surface, not the nearest
         float early = freePath;
-        const std::size_t count = std::min(mFirstCount, mFirstDistances.size());
+        const std::size_t count = std::min(place.mFirstCount, place.mFirstDistances.size());
         if (count > 0)
         {
-            std::array<float, 32> sorted = mFirstDistances;
+            std::array<float, 32> sorted = place.mFirstDistances;
             std::sort(sorted.begin(), sorted.begin() + count);
             early = sorted[count / 4];
         }
@@ -446,16 +499,13 @@ namespace MWSound
         reverb.mDecayLFRatio = std::clamp(eyring(absorptionLow) / std::max(decay, 1e-3f), 0.1f, 2.0f);
         reverb.mDensity = 1.0f;
 
-        auto* self = const_cast<Acoustics*>(this);
-        self->mFreePath = freePath;
-        self->mEscape = escape;
-        self->mOpenness = openness;
-        self->mAbsorption = absorptionMid;
+        if (estimate)
+            *estimate = Estimate{ freePath, escape, openness, absorptionMid };
         return reverb;
     }
 
     Occlusion Acoustics::occlusion(
-        const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter)
+        const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter, bool first)
     {
         Occlusion result;
         osg::Vec3f target = source;
@@ -506,7 +556,7 @@ namespace MWSound
         const std::array<float, 3> transmission{ through.mThroughLow, through.mThroughMid, through.mThroughHigh };
         std::array<float, 3> around{ 0.0f, 0.0f, 0.0f };
         osg::Vec3f direction;
-        tracePaths(listener, target, length, ignore, around, direction);
+        tracePaths(listener, target, length, ignore, first ? sPathStride / 2 : sPathStride, around, direction);
 
         // Steam Audio's direct effect: the open share as it is, the blocked share by what passes (here through the
         // wall and round it, energies added)
@@ -521,7 +571,162 @@ namespace MWSound
         osg::Vec3f heard = path / length * open + direction;
         if (direction.length2() > 0.0f && heard.normalize() > 1e-6f)
             result.mDirection = heard;
+        // a sound in another room reverberates there: as much of its reverb as of its way is blocked
+        result.mRoom = roomFor(target, ignore);
+        if (result.mRoom >= 0)
+            result.mElsewhere = result.mBlocked;
         return result;
+    }
+
+    int Acoustics::roomFor(const osg::Vec3f& source, const std::vector<MWWorld::ConstPtr>& ignore)
+    {
+        const float strength = Settings::sound().mEnvironmentReverb;
+        if (strength <= 0.0f || !mHaveListener)
+            return -1;
+        // the nearest probe in the same place (within reach, nothing between)
+        std::array<std::pair<float, std::size_t>, std::tuple_size_v<decltype(mProbes)>> near;
+        std::size_t nearCount = 0;
+        for (std::size_t i = 0; i < mProbes.size(); ++i)
+        {
+            const float distance2 = (mProbes[i].mPosition - source).length2();
+            if (mProbes[i].mMade && distance2 < sProbeReach * sProbeReach)
+                near[nearCount++] = { distance2, i };
+        }
+        std::sort(near.begin(), near.begin() + nearCount);
+        const MWPhysics::RayCastingInterface* rays = MWBase::Environment::get().getWorld()->getRayCasting();
+        Probe* found = nullptr;
+        for (std::size_t i = 0; i < nearCount && !found; ++i)
+        {
+            Probe& probe = mProbes[near[i].second];
+            if (near[i].first < 1.0f || !rays->castRay(source, probe.mPosition, ignore, {}, sMask).mHit)
+                found = &probe;
+        }
+        if (!found)
+        {
+            // a new probe in place of the one unused longest that no room has
+            for (std::size_t i = 0; i < mProbes.size(); ++i)
+            {
+                if (std::find(mRoomProbe.begin(), mRoomProbe.end(), static_cast<int>(i)) != mRoomProbe.end())
+                    continue;
+                if (!found || (found->mMade && (!mProbes[i].mMade || mProbes[i].mUnused > found->mUnused)))
+                    found = &mProbes[i];
+            }
+            if (!found)
+                return -1;
+            *found = Probe();
+            found->mPosition = source;
+            found->mPlace.mNextPrimary = static_cast<std::size_t>(random() * sPrimaryCount) % sPrimaryCount;
+            found->mPlace.mMaxOrder = sProbeOrder;
+            for (int count = 0; count < sProbeBurst; ++count)
+                step(found->mPlace, source, &ignore);
+            found->mMade = true;
+            const Place& place = found->mPlace;
+            const std::size_t firsts = std::min(place.mFirstCount, place.mFirstDistances.size());
+            const std::size_t close = static_cast<std::size_t>(std::count_if(place.mFirstDistances.begin(),
+                place.mFirstDistances.begin() + firsts,
+                [](float distance) { return distance < sBuried / Constants::UnitsPerMeter; }));
+            found->mValid = place.mStatistics.mFirstRays >= sProbeFirstRays && close * 2 < firsts;
+            Estimate estimate;
+            found->mReverb = fromPlace(place, strength, &estimate);
+            if (logEnabled())
+                Log(Debug::Info) << "Acoustics: probe at " << source.x() << "," << source.y() << "," << source.z()
+                                 << (found->mValid ? "" : " (buried)") << " first rays " << place.mStatistics.mFirstRays
+                                 << " close " << close << "/" << firsts << " free path " << estimate.mFreePath
+                                 << " m escape " << estimate.mEscape << " decay " << found->mReverb.mDecayTime
+                                 << " s late " << found->mReverb.mLateGain;
+        }
+        found->mUnused = 0.0f;
+        // a sound inside something says nothing; one behind a pillar is in the listener's room
+        if (!found->mValid || unlike(found->mReverb, mReverb) < sAlike)
+            return -1;
+        return roomOf(static_cast<std::size_t>(found - mProbes.data()));
+    }
+
+    int Acoustics::roomOf(std::size_t probe)
+    {
+        for (std::size_t i = 0; i < sRooms; ++i)
+            if (mRoomProbe[i] == static_cast<int>(probe))
+                return static_cast<int>(i);
+        // a free room, else the one no sound was in longest, if that was a while ago
+        int free = -1;
+        for (std::size_t i = 0; i < sRooms; ++i)
+        {
+            if (mRoomProbe[i] < 0)
+            {
+                free = static_cast<int>(i);
+                break;
+            }
+            if (mRoomQuiet[i] > sRoomRelease && (free < 0 || mRoomQuiet[i] > mRoomQuiet[free]))
+                free = static_cast<int>(i);
+        }
+        if (free >= 0)
+        {
+            mRoomProbe[free] = static_cast<int>(probe);
+            mRoomQuiet[free] = 0.0f;
+            mRoomHeard[free] = osg::Vec3f();
+            mRoomDirection[free] = osg::Vec3f();
+            mRoomSent[free].reset();
+            for (Recent& recent : mRecent)
+                if (recent.mOcclusion.mRoom == free)
+                {
+                    recent.mOcclusion.mRoom = -1;
+                    recent.mOcclusion.mElsewhere = 0.0f;
+                }
+            if (logEnabled())
+            {
+                const Probe& p = mProbes[probe];
+                Log(Debug::Info) << "Acoustics: room " << free << " at " << p.mPosition.x() << "," << p.mPosition.y()
+                                 << "," << p.mPosition.z() << " decay " << p.mReverb.mDecayTime << " s late "
+                                 << p.mReverb.mLateGain << " (listener's " << mReverb.mDecayTime << " s late "
+                                 << mReverb.mLateGain << ")";
+            }
+            return free;
+        }
+        // every room has sounds: the one most like this
+        int nearest = 0;
+        float best = std::numeric_limits<float>::max();
+        for (std::size_t i = 0; i < sRooms; ++i)
+        {
+            const float difference = unlike(mProbes[mRoomProbe[i]].mReverb, mProbes[probe].mReverb);
+            if (difference < best)
+            {
+                best = difference;
+                nearest = static_cast<int>(i);
+            }
+        }
+        return nearest;
+    }
+
+    void Acoustics::hearRoom(int room, const osg::Vec3f& direction, float weight)
+    {
+        if (room < 0 || room >= static_cast<int>(sRooms) || mRoomProbe[room] < 0)
+            return;
+        mRoomQuiet[room] = 0.0f;
+        mRoomHeard[room] += direction * weight;
+    }
+
+    std::optional<Acoustics::RoomUpdate> Acoustics::takeRoomUpdate(std::size_t room)
+    {
+        if (room >= sRooms || mRoomProbe[room] < 0)
+            return std::nullopt;
+        if (mRoomHeard[room].length2() > 1e-8f)
+        {
+            mRoomDirection[room] = mRoomHeard[room];
+            mRoomDirection[room].normalize();
+        }
+        mRoomHeard[room] = osg::Vec3f();
+        RoomUpdate update{ mProbes[mRoomProbe[room]].mReverb, mRoomDirection[room] };
+        // its first reflections stay round the sound; mostly its tail comes through
+        update.mReverb.mReflectionsGain *= 0.5f;
+        const std::optional<RoomUpdate>& sent = mRoomSent[room];
+        // turned by more than about 8 degrees
+        const bool had = sent && sent->mDirection.length2() > 0.0f;
+        const bool has = update.mDirection.length2() > 0.0f;
+        const bool turned = sent && (had != has || (has && sent->mDirection * update.mDirection < 0.99f));
+        if (sent && !turned && !changed(sent->mReverb, update.mReverb))
+            return std::nullopt;
+        mRoomSent[room] = update;
+        return update;
     }
 
     Occlusion Acoustics::startOcclusion(
@@ -533,13 +738,41 @@ namespace MWSound
             if (recent.mAge < sReuseAge && (recent.mSource - source).length2() < sReuseDistance * sReuseDistance
                 && (recent.mListener - listener).length2() < sReuseDistance * sReuseDistance)
                 return recent.mOcclusion;
-        return occlusion(listener, source, emitter);
+        bool first = true;
+        for (const Recent& recent : mRecent)
+            if (recent.mAge < sMergeAge && (recent.mSource - source).length2() < sReuseDistance * sReuseDistance
+                && (recent.mListener - listener).length2() < sReuseDistance * sReuseDistance)
+                first = false;
+        return remember(listener, source, occlusion(listener, source, emitter, first));
     }
 
-    void Acoustics::remember(const osg::Vec3f& listener, const osg::Vec3f& source, const Occlusion& occlusion)
+    Occlusion Acoustics::remember(const osg::Vec3f& listener, const osg::Vec3f& source, const Occlusion& occlusion)
     {
+        for (Recent& recent : mRecent)
+            if (recent.mAge < sMergeAge && (recent.mSource - source).length2() < sReuseDistance * sReuseDistance
+                && (recent.mListener - listener).length2() < sReuseDistance * sReuseDistance)
+            {
+                const float count = std::min(recent.mCount, sMergeCount - 1.0f);
+                Occlusion& merged = recent.mOcclusion;
+                for (std::size_t band = 0; band < 3; ++band)
+                    merged.mGain[band] = (merged.mGain[band] * count + occlusion.mGain[band]) / (count + 1.0f);
+                if (merged.mDirection.length2() > 0.0f && occlusion.mDirection.length2() > 0.0f)
+                {
+                    merged.mDirection = merged.mDirection * count + occlusion.mDirection;
+                    merged.mDirection.normalize();
+                }
+                else if (occlusion.mDirection.length2() > 0.0f || occlusion.mBlocked == 0.0f)
+                    merged.mDirection = occlusion.mDirection;
+                merged.mBlocked = occlusion.mBlocked;
+                merged.mRoom = occlusion.mRoom;
+                merged.mElsewhere = occlusion.mElsewhere;
+                recent.mCount = count + 1.0f;
+                recent.mAge = 0.0f;
+                return merged;
+            }
         Recent& slot = *std::max_element(mRecent.begin(), mRecent.end(),
             [](const Recent& a, const Recent& b) { return a.mAge < b.mAge; });
-        slot = Recent{ source, listener, occlusion, 0.0f };
+        slot = Recent{ source, listener, occlusion, 0.0f, 1.0f };
+        return occlusion;
     }
 }

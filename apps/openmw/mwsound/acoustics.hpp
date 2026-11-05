@@ -29,7 +29,10 @@ namespace MWSound
     /// the share blocked) and its transmission (what is blocked passes through the first surface by its material).
     /// What comes round by an opening follows Sound Physics Remastered: rays leave the sound, and each surface they
     /// reach that the listener sees brings some of it round (the diffuse rain of ray-traced room acoustics); the
-    /// sound is heard from the energy-weighted direction of those surfaces.
+    /// sound is heard from the energy-weighted direction of those surfaces. A sound in another room reverberates in
+    /// that room, as EAX 4's multiple environments rendered the rooms next to the listener's: rays from about where it
+    /// is (a probe, kept for other sounds nearby) give that room's reverb the same way, and the room's sound is panned
+    /// towards where its sounds are heard from (EAX's reverb panning).
     class Acoustics
     {
     public:
@@ -57,12 +60,25 @@ namespace MWSound
 
         /// What of a sound reaches the listener (see Occlusion). The emitter's own collision does not count; sounds of
         /// actors are aimed at their middle, not their feet. A blocked sound traces its paths round, which costs about
-        /// 65 rays.
-        Occlusion occlusion(const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter);
-        /// The occlusion of a new sound: a recent test's from about the same place, else a new test.
+        /// 65 rays (twice that for the first test from a place).
+        Occlusion occlusion(const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter,
+            bool first = false);
+        /// The occlusion of a new sound: a recent test's from about the same place, else a new test (remembered).
         Occlusion startOcclusion(const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter);
-        /// Keeps a test's result (a sound's eased target) for new sounds from about the same place.
-        void remember(const osg::Vec3f& listener, const osg::Vec3f& source, const Occlusion& occlusion);
+        /// Keeps a test's result for new sounds from about the same place, merged with the recent tests there; returns
+        /// what is kept.
+        Occlusion remember(const osg::Vec3f& listener, const osg::Vec3f& source, const Occlusion& occlusion);
+
+        /// A playing sound reverberates in a room (an Occlusion's mRoom), heard from a direction (unit, from the
+        /// listener) with a weight; keeps the room and gives it its direction.
+        void hearRoom(int room, const osg::Vec3f& direction, float weight);
+        struct RoomUpdate
+        {
+            EnvironmentReverb mReverb;
+            osg::Vec3f mDirection;
+        };
+        /// The reverb and direction of a room to send to the output when they changed enough since the last sent.
+        std::optional<RoomUpdate> takeRoomUpdate(std::size_t room);
 
         /// OPENMW_ACOUSTICS_LOG: the room each second and each new sound's occlusion
         static bool logging();
@@ -87,23 +103,57 @@ namespace MWSound
             void fade(double factor);
         };
 
-        void step(const osg::Vec3f& listener);
+        // what paths from one place have found, and the path being traced
+        struct Place
+        {
+            Statistics mStatistics;
+            // distances of the latest first reflections, for the reflections' delay
+            std::array<float, 32> mFirstDistances{};
+            std::size_t mFirstCount = 0;
+            bool mPathActive = false;
+            osg::Vec3f mPathOrigin;
+            osg::Vec3f mPathDirection;
+            int mPathOrder = 0;
+            int mMaxOrder = 12; // reflections a path may have before a new one leaves
+            std::size_t mNextPrimary = 0;
+        };
+        // what an estimate was made of, for the log
+        struct Estimate
+        {
+            float mFreePath = 0.0f;
+            float mEscape = 0.0f;
+            float mOpenness = 0.0f;
+            float mAbsorption = 0.0f;
+        };
+        // a place sounds were heard from, and the room it is in
+        struct Probe
+        {
+            osg::Vec3f mPosition;
+            Place mPlace;
+            bool mMade = false;
+            bool mValid = false;
+            float mUnused = 0.0f; // seconds since a sound was in it
+            EnvironmentReverb mReverb;
+        };
+
+        // traces the next segment of a path from origin; with objects to ignore (a probe's: the sound's own), a path
+        // that hits something at once is dropped
+        void step(Place& place, const osg::Vec3f& origin, const std::vector<MWWorld::ConstPtr>* ignore = nullptr);
         // a direction leaving a surface diffusely (Lambertian: cosine-weighted about its normal)
         osg::Vec3f diffuse(const osg::Vec3f& normal);
         // the energy (relative to the sound unblocked) that comes round from the sound to the listener by surfaces
         // the listener sees, in three bands, and the sum of their directions weighted by it
         void tracePaths(const osg::Vec3f& listener, const osg::Vec3f& source, float distance,
-            const std::vector<MWWorld::ConstPtr>& ignore, std::array<float, 3>& energy, osg::Vec3f& direction);
+            const std::vector<MWWorld::ConstPtr>& ignore, std::size_t stride, std::array<float, 3>& energy,
+            osg::Vec3f& direction);
         const Material& material(const MWWorld::Ptr& hit);
-        EnvironmentReverb fromStatistics(float strength) const;
+        static EnvironmentReverb fromPlace(const Place& place, float strength, Estimate* estimate = nullptr);
+        // the room a sound there is in (an output room), -1 for the listener's (or none found)
+        int roomFor(const osg::Vec3f& source, const std::vector<MWWorld::ConstPtr>& ignore);
+        int roomOf(std::size_t probe);
         float random();
 
         std::array<osg::Vec3f, sPrimaryCount> mDirections;
-        std::size_t mNextPrimary = 0;
-        bool mPathActive = false;
-        osg::Vec3f mPathOrigin;
-        osg::Vec3f mPathDirection;
-        int mPathOrder = 0;
         std::uint32_t mRandom = 0x9e3779b9u;
         std::unordered_map<ESM::RefId, const Material*> mMaterials;
 
@@ -112,14 +162,21 @@ namespace MWSound
             osg::Vec3f mSource;
             osg::Vec3f mListener;
             Occlusion mOcclusion;
-            float mAge = 1e9f;
+            float mAge = 1e9f; // since the last test
+            float mCount = 0.0f; // tests merged
         };
         std::array<Recent, 32> mRecent;
 
-        Statistics mStatistics;
-        // distances of the latest first reflections, for the reflections' delay
-        std::array<float, 32> mFirstDistances;
-        std::size_t mFirstCount = 0;
+        Place mListener;
+
+        std::array<Probe, 48> mProbes;
+        // the probe in each output room, -1 for none; seconds since a sound was in it; its direction (summed), and
+        // what was last sent
+        std::array<int, sRooms> mRoomProbe;
+        std::array<float, sRooms> mRoomQuiet;
+        std::array<osg::Vec3f, sRooms> mRoomHeard;
+        std::array<osg::Vec3f, sRooms> mRoomDirection;
+        std::array<std::optional<RoomUpdate>, sRooms> mRoomSent;
 
         bool mHaveListener = false;
         osg::Vec3f mLastListener;
@@ -128,10 +185,7 @@ namespace MWSound
         std::optional<EnvironmentReverb> mSent;
         bool mJumped = false;
         float mLogTimer = 0.0f;
-        float mFreePath = 0.0f;
-        float mEscape = 0.0f;
-        float mOpenness = 0.0f;
-        float mAbsorption = 0.0f;
+        Estimate mEstimate;
     };
 }
 

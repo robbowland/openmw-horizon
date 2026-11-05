@@ -1,6 +1,7 @@
 #ifndef GAME_SOUND_OPENALOUTPUT_H
 #define GAME_SOUND_OPENALOUTPUT_H
 
+#include <array>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -47,6 +48,8 @@ namespace MWSound
 
         osg::Vec3f mListenerPos;
         osg::Vec3f mListenerVel;
+        osg::Vec3f mListenerDir;
+        osg::Vec3f mListenerUp;
         Environment mListenerEnv;
 
         ALuint mWaterFilter;
@@ -56,6 +59,20 @@ namespace MWSound
         ALuint mWaterEffect;
         ALuint mDefaultEffect;
         ALuint mEffectSlot;
+
+        // other rooms that sounds reverberate in, by a second send with its own filter: their effects and slots,
+        // reverbs, directions (world, from the listener) and the pans last loaded (listener space)
+        ALint mSends = 1;
+        ALuint mRoomSendFilter = 0;
+        std::array<ALuint, sRooms> mRoomEffects{};
+        std::array<ALuint, sRooms> mRoomSlots{};
+        std::array<EnvironmentReverb, sRooms> mRooms{};
+        std::array<osg::Vec3f, sRooms> mRoomDirections{};
+        std::array<osg::Vec3f, sRooms> mRoomPans{};
+        std::array<bool, sRooms> mRoomLoaded{};
+        void loadRoom(std::size_t index);
+        // a world direction from the listener as a reverb pan vector (EAX's left-handed listener space)
+        osg::Vec3f roomPan(const osg::Vec3f& direction) const;
 
         struct StreamThread;
         std::unique_ptr<StreamThread> mStreamThread;
@@ -120,6 +137,7 @@ namespace MWSound
             const osg::Vec3f& vel, Environment env) override;
 
         void updateReverb(const EnvironmentReverb& reverb) override;
+        void updateRoom(std::size_t index, const EnvironmentReverb& reverb, const osg::Vec3f& direction) override;
 
         void pauseSounds(int types) override;
         void resumeSounds(int types) override;

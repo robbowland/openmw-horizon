@@ -12,13 +12,16 @@
 namespace MWSound
 {
     /// What reaches the listener of a sound behind something: the gain of its direct sound in three bands (below
-    /// 800 Hz, 800 Hz-8 kHz, above 8 kHz; 1 in the open) and, when part of it comes round by an opening, the direction
-    /// (a unit vector from the listener) it is heard from.
+    /// 800 Hz, 800 Hz-8 kHz, above 8 kHz; 1 in the open), when part of it comes round by an opening the direction
+    /// (a unit vector from the listener) it is heard from, and when it is in another room than the listener's, that
+    /// room (one of the output's rooms, see Acoustics) and the share of its reverb that comes from there.
     struct Occlusion
     {
         float mBlocked = 0.0f; // share of the way that is blocked
         std::array<float, 3> mGain{ 1.0f, 1.0f, 1.0f };
         osg::Vec3f mDirection; // zero: from the sound itself
+        int mRoom = -1; // -1: the listener's room
+        float mElsewhere = 0.0f;
     };
 
     // Extra play flags, not intended for caller use
@@ -73,8 +76,10 @@ namespace MWSound
 
     protected:
         Sound_Instance mHandle = nullptr;
-        // the direct gains last given to the output, negative for none yet
+        // the direct gains last given to the output, negative for none yet, and the room
         std::array<float, 3> mAppliedOcclusion{ -1.0f, -1.0f, -1.0f };
+        int mAppliedRoom = -1;
+        float mAppliedElsewhere = 0.0f;
 
         friend class OpenALOutput;
 
@@ -108,6 +113,8 @@ namespace MWSound
             else
                 target.mDirection = occlusion.mDirection;
             target.mBlocked = occlusion.mBlocked;
+            target.mRoom = occlusion.mRoom;
+            target.mElsewhere = occlusion.mElsewhere;
             mParams.mOcclusionAge = 0.0f;
         }
         void updateOcclusion(float dt)
@@ -132,6 +139,11 @@ namespace MWSound
                 }
             }
             mParams.mRedirect += ((redirected ? 1.0f : 0.0f) - mParams.mRedirect) * t;
+            // a new room fades in once the old one has faded out
+            if (current.mRoom != target.mRoom && (current.mRoom < 0 || current.mElsewhere < 0.05f))
+                current.mRoom = target.mRoom;
+            const float elsewhere = current.mRoom == target.mRoom ? target.mElsewhere : 0.0f;
+            current.mElsewhere += (elsewhere - current.mElsewhere) * t;
         }
         const Occlusion& getOcclusion() const { return mParams.mOcclusion; }
         const Occlusion& getOcclusionTarget() const { return mParams.mOcclusionTarget; }
@@ -262,6 +274,8 @@ namespace MWSound
             mParams = params;
             mHandle = nullptr;
             mAppliedOcclusion.fill(-1.0f);
+            mAppliedRoom = -1;
+            mAppliedElsewhere = 0.0f;
         }
 
         SoundBase() = default;

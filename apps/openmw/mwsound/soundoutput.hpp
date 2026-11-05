@@ -31,6 +31,9 @@ namespace MWSound
     using HrtfMode = Settings::HrtfMode;
 
     /// Reverb of the space around the listener (EAX reverb terms)
+    // rooms besides the listener's that sounds reverberate in
+    constexpr std::size_t sRooms = 3;
+
     struct EnvironmentReverb
     {
         float mDensity = 1.0f;
@@ -81,6 +84,9 @@ namespace MWSound
             = 0;
 
         virtual void updateReverb(const EnvironmentReverb& reverb) = 0;
+        /// The reverb of another room that sounds in it are sent to (index below sRooms), heard from a direction
+        /// (a unit vector from the listener in world space; zero: all round).
+        virtual void updateRoom(std::size_t index, const EnvironmentReverb& reverb, const osg::Vec3f& direction) = 0;
 
         virtual void pauseSounds(int types) = 0;
         virtual void resumeSounds(int types) = 0;

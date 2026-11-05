@@ -168,6 +168,26 @@ namespace
         getALError();
     }
 
+    EFXEAXREVERBPROPERTIES reverbProperties(const MWSound::EnvironmentReverb& reverb)
+    {
+        EFXEAXREVERBPROPERTIES props = EFX_REVERB_PRESET_GENERIC;
+        props.flDensity = reverb.mDensity;
+        props.flGain = reverb.mGain;
+        props.flGainHF = reverb.mGainHF;
+        props.flDecayTime = reverb.mDecayTime;
+        props.flDecayHFRatio = reverb.mDecayHFRatio;
+        props.flDecayLFRatio = reverb.mDecayLFRatio;
+        props.flReflectionsGain = reverb.mReflectionsGain;
+        props.flReflectionsDelay = reverb.mReflectionsDelay;
+        props.flLateReverbGain = reverb.mLateGain;
+        props.flLateReverbDelay = reverb.mLateDelay;
+        return props;
+    }
+
+    // how much of another room's reverb comes from where its sounds are heard: the rest all round, as the
+    // listener's own room scatters it too
+    constexpr float sRoomFocus = 0.6f;
+
     std::basic_string_view<ALCchar> getDeviceName(ALCdevice* device)
     {
         const ALCchar* name = nullptr;
@@ -773,6 +793,12 @@ namespace MWSound
                 }
             }
         }
+        // a second send: the room a sound reverberates in when it is not the listener's
+        if (ALC.EXT_EFX)
+        {
+            mContextAttributes.push_back(ALC_MAX_AUXILIARY_SENDS);
+            mContextAttributes.push_back(2);
+        }
         mContextAttributes.push_back(0);
 
         mContext = alcCreateContext(mDevice, mContextAttributes.data());
@@ -972,6 +998,49 @@ namespace MWSound
                 LoadEffect(mWaterEffect, EFX_REVERB_PRESET_UNDERWATER);
             }
 
+            mSends = 1;
+            alcGetIntegerv(mDevice, ALC_MAX_AUXILIARY_SENDS, 1, &mSends);
+            if (mSends >= 2 && mEffectSlot && mOcclusionSendFilter)
+            {
+                alGenFilters(1, &mRoomSendFilter);
+                if (alGetError() == AL_NO_ERROR)
+                {
+                    alFilteri(mRoomSendFilter, AL_FILTER_TYPE, AL_FILTER_BANDPASS);
+                    if (alGetError() != AL_NO_ERROR)
+                    {
+                        alDeleteFilters(1, &mRoomSendFilter);
+                        mRoomSendFilter = 0;
+                    }
+                }
+                else
+                    mRoomSendFilter = 0;
+                for (std::size_t i = 0; i < sRooms && mRoomSendFilter; ++i)
+                {
+                    alGenAuxiliaryEffectSlots(1, &mRoomSlots[i]);
+                    if (alGetError() != AL_NO_ERROR)
+                    {
+                        mRoomSlots[i] = 0;
+                        break;
+                    }
+                    alGenEffects(1, &mRoomEffects[i]);
+                    if (alGetError() != AL_NO_ERROR)
+                    {
+                        mRoomEffects[i] = 0;
+                        break;
+                    }
+                    alEffecti(mRoomEffects[i], AL_EFFECT_TYPE, AL_EFFECT_EAXREVERB);
+                    if (alGetError() != AL_NO_ERROR)
+                    {
+                        alEffecti(mRoomEffects[i], AL_EFFECT_TYPE, AL_EFFECT_REVERB);
+                        alGetError();
+                    }
+                }
+                alGetError();
+            }
+            Log(Debug::Info) << "Auxiliary sends: " << mSends << ", rooms: "
+                             << std::count_if(mRoomEffects.begin(), mRoomEffects.end(),
+                                    [](ALuint effect) { return effect != 0; });
+
             alListenerf(AL_METERS_PER_UNIT, 1.0f / Constants::UnitsPerMeter);
         }
     skip_efx:
@@ -998,6 +1067,22 @@ namespace MWSound
         if (mEffectSlot)
             alDeleteAuxiliaryEffectSlots(1, &mEffectSlot);
         mEffectSlot = 0;
+        for (ALuint& slot : mRoomSlots)
+        {
+            if (slot)
+                alDeleteAuxiliaryEffectSlots(1, &slot);
+            slot = 0;
+        }
+        for (ALuint& effect : mRoomEffects)
+        {
+            if (effect)
+                alDeleteEffects(1, &effect);
+            effect = 0;
+        }
+        if (mRoomSendFilter)
+            alDeleteFilters(1, &mRoomSendFilter);
+        mRoomSendFilter = 0;
+        mRoomLoaded.fill(false);
         if (mDefaultEffect)
             alDeleteEffects(1, &mDefaultEffect);
         mDefaultEffect = 0;
@@ -1157,6 +1242,9 @@ namespace MWSound
             if (mEffectSlot)
                 alSource3i(source, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, AL_FILTER_NULL);
         }
+        // the source may have reverberated in another room for an earlier sound
+        if (mRoomSlots[0])
+            alSource3i(source, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 1, AL_FILTER_NULL);
 
         alSourcef(source, AL_GAIN, gain);
         alSourcef(source, AL_PITCH, pitch);
@@ -1197,6 +1285,9 @@ namespace MWSound
             if (mEffectSlot)
                 alSource3i(source, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, AL_FILTER_NULL);
         }
+        // the source may have reverberated in another room for an earlier sound
+        if (mRoomSlots[0])
+            alSource3i(source, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 1, AL_FILTER_NULL);
 
         alSourcef(source, AL_GAIN, gain);
         alSourcef(source, AL_PITCH, pitch);
@@ -1494,6 +1585,12 @@ namespace MWSound
         if (mContext)
         {
             ALfloat orient[6] = { atdir.x(), atdir.y(), atdir.z(), updir.x(), updir.y(), updir.z() };
+            mListenerDir = atdir;
+            mListenerUp = updir;
+            // the other rooms are heard from where their sounds are: pan them again as the listener turns
+            for (std::size_t i = 0; i < sRooms; ++i)
+                if (mRoomLoaded[i] && (roomPan(mRoomDirections[i]) - mRoomPans[i]).length2() > 0.01f)
+                    loadRoom(i);
             alListenerfv(AL_POSITION, pos.ptr());
             alListenerfv(AL_VELOCITY, vel.ptr());
             alListenerfv(AL_ORIENTATION, orient);
@@ -1549,18 +1646,34 @@ namespace MWSound
         // underwater the water filter is the direct filter
         const float strength
             = (mListenerEnv == Env_Underwater) ? 0.0f : std::clamp(Settings::sound().mSoundOcclusion.get(), 0.0f, 1.0f);
+        const Occlusion& occlusion = sound->getOcclusion();
         std::array<float, 3> gain;
         for (std::size_t band = 0; band < 3; ++band)
-            gain[band] = 1.0f - strength * (1.0f - std::clamp(sound->getOcclusion().mGain[band], 0.0f, 1.0f));
-        bool changed = false;
+            gain[band] = 1.0f - strength * (1.0f - std::clamp(occlusion.mGain[band], 0.0f, 1.0f));
+        // the room it reverberates in when that is not the listener's, and how much
+        int room = -1;
+        float elsewhere = 0.0f;
+        if (strength > 0.0f && occlusion.mRoom >= 0 && occlusion.mRoom < static_cast<int>(sRooms)
+            && mRoomSlots[occlusion.mRoom] && mRoomLoaded[occlusion.mRoom])
+        {
+            elsewhere = std::clamp(occlusion.mElsewhere, 0.0f, 1.0f) * strength;
+            room = elsewhere >= 0.01f ? occlusion.mRoom : -1;
+            if (room < 0)
+                elsewhere = 0.0f;
+        }
+        bool changed = room != sound->mAppliedRoom || std::abs(elsewhere - sound->mAppliedElsewhere) > 0.02f;
         for (std::size_t band = 0; band < 3; ++band)
             changed = changed || sound->mAppliedOcclusion[band] < 0.0f
                 || std::abs(gain[band] - sound->mAppliedOcclusion[band]) > 0.01f * std::max(gain[band], 0.05f);
         if (!changed)
             return;
         sound->mAppliedOcclusion = gain;
+        sound->mAppliedRoom = room;
+        sound->mAppliedElsewhere = elsewhere;
 
-        if (std::min({ gain[0], gain[1], gain[2] }) > 0.995f)
+        if (room < 0 && mRoomSlots[0])
+            alSource3i(source, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 1, AL_FILTER_NULL);
+        if (std::min({ gain[0], gain[1], gain[2] }) > 0.995f && room < 0)
         {
             if (mListenerEnv != Env_Underwater)
                 alSourcei(source, AL_DIRECT_FILTER, AL_FILTER_NULL);
@@ -1580,10 +1693,21 @@ namespace MWSound
         };
         set(mOcclusionFilter, gain[0], gain[1], gain[2]);
         alSourcei(source, AL_DIRECT_FILTER, mOcclusionFilter);
+        // A sound in another room reverberates there (by the second send) for the share of it that is elsewhere; the
+        // listener's room takes the rest, and of that share only what comes through.
+        std::array<float, 3> here;
+        for (std::size_t band = 0; band < 3; ++band)
+            here[band] = (1.0f - elsewhere) * std::sqrt(gain[band]) + elsewhere * gain[band];
         if (mEffectSlot)
         {
-            set(mOcclusionSendFilter, std::sqrt(gain[0]), std::sqrt(gain[1]), std::sqrt(gain[2]));
+            set(mOcclusionSendFilter, here[0], here[1], here[2]);
             alSource3i(source, AL_AUXILIARY_SEND_FILTER, mEffectSlot, 0, mOcclusionSendFilter);
+        }
+        if (room >= 0)
+        {
+            set(mRoomSendFilter, elsewhere * std::sqrt(gain[0]), elsewhere * std::sqrt(gain[1]),
+                elsewhere * std::sqrt(gain[2]));
+            alSource3i(source, AL_AUXILIARY_SEND_FILTER, mRoomSlots[room], 1, mRoomSendFilter);
         }
     }
 
@@ -1591,22 +1715,49 @@ namespace MWSound
     {
         if (!mContext || !mDefaultEffect)
             return;
-        EFXEAXREVERBPROPERTIES props = EFX_REVERB_PRESET_GENERIC;
-        props.flDensity = reverb.mDensity;
-        props.flGain = reverb.mGain;
-        props.flGainHF = reverb.mGainHF;
-        props.flDecayTime = reverb.mDecayTime;
-        props.flDecayHFRatio = reverb.mDecayHFRatio;
-        props.flDecayLFRatio = reverb.mDecayLFRatio;
-        props.flReflectionsGain = reverb.mReflectionsGain;
-        props.flReflectionsDelay = reverb.mReflectionsDelay;
-        props.flLateReverbGain = reverb.mLateGain;
-        props.flLateReverbDelay = reverb.mLateDelay;
-        LoadEffect(mDefaultEffect, props);
+        LoadEffect(mDefaultEffect, reverbProperties(reverb));
         // the slot takes a copy of the effect: give it the new one unless the water's is in use
         if (mEffectSlot && mListenerEnv != Env_Underwater)
             alAuxiliaryEffectSloti(mEffectSlot, AL_EFFECTSLOT_EFFECT, mDefaultEffect);
         getALError();
+    }
+
+    void OpenALOutput::updateRoom(std::size_t index, const EnvironmentReverb& reverb, const osg::Vec3f& direction)
+    {
+        if (!mContext || index >= sRooms)
+            return;
+        mRooms[index] = reverb;
+        mRoomDirections[index] = direction;
+        loadRoom(index);
+    }
+
+    void OpenALOutput::loadRoom(std::size_t index)
+    {
+        if (!mRoomSlots[index] || !mRoomEffects[index])
+            return;
+        EFXEAXREVERBPROPERTIES props = reverbProperties(mRooms[index]);
+        const osg::Vec3f pan = roomPan(mRoomDirections[index]);
+        for (int axis = 0; axis < 3; ++axis)
+            props.flReflectionsPan[axis] = props.flLateReverbPan[axis] = pan[axis];
+        LoadEffect(mRoomEffects[index], props);
+        alAuxiliaryEffectSloti(mRoomSlots[index], AL_EFFECTSLOT_EFFECT, mRoomEffects[index]);
+        mRoomPans[index] = pan;
+        mRoomLoaded[index] = true;
+        getALError();
+    }
+
+    osg::Vec3f OpenALOutput::roomPan(const osg::Vec3f& direction) const
+    {
+        if (direction.length2() == 0.0f)
+            return osg::Vec3f();
+        osg::Vec3f front = mListenerDir;
+        osg::Vec3f up = mListenerUp;
+        front.normalize();
+        up.normalize();
+        osg::Vec3f right = front ^ up;
+        right.normalize();
+        // EAX's pan vectors: x right, y up, z front
+        return osg::Vec3f(direction * right, direction * up, direction * front) * sRoomFocus;
     }
 
     void OpenALOutput::pauseSounds(int types)
