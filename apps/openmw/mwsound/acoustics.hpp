@@ -98,6 +98,7 @@ namespace MWSound
             double mFirstRays = 0.0; // rays from the listener
             double mFirstEscapes = 0.0;
             double mFirstLength = 0.0;
+            double mFirstWalls = 0.0; // of those, the ones that hit something not below the listener
             double mReflections = 0.0; // every hit, with the absorption of what it hit
             double mAbsorbedLow = 0.0;
             double mAbsorbedMid = 0.0;
@@ -113,6 +114,9 @@ namespace MWSound
             // distances of the latest first reflections, for the reflections' delay
             std::array<float, 32> mFirstDistances{};
             std::size_t mFirstCount = 0;
+            // and of the latest ones off walls and ceilings (not the ground below), for the reflections' delay
+            std::array<float, 32> mWallDistances{};
+            std::size_t mWallCount = 0;
             bool mPathActive = false;
             osg::Vec3f mPathOrigin;
             osg::Vec3f mPathDirection;
@@ -127,6 +131,7 @@ namespace MWSound
             float mEscape = 0.0f;
             float mOpenness = 0.0f;
             float mAbsorption = 0.0f;
+            float mWalled = 0.0f;
         };
         // a place sounds were heard from, and the room it is in
         struct Probe

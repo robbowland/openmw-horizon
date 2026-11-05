@@ -240,6 +240,7 @@ namespace MWSound
         mFirstRays *= factor;
         mFirstEscapes *= factor;
         mFirstLength *= factor;
+        mFirstWalls *= factor;
         mReflections *= factor;
         mAbsorbedLow *= factor;
         mAbsorbedMid *= factor;
@@ -348,6 +349,12 @@ namespace MWSound
         {
             statistics.mFirstLength += distance;
             place.mFirstDistances[place.mFirstCount++ % place.mFirstDistances.size()] = distance;
+            // a quarter of the rays point more than 60 degrees down, at the ground
+            if (place.mPathDirection.z() > -0.5f)
+            {
+                statistics.mFirstWalls += 1.0;
+                place.mWallDistances[place.mWallCount++ % place.mWallDistances.size()] = distance;
+            }
         }
         else
             statistics.mLength += distance;
@@ -494,7 +501,7 @@ namespace MWSound
         {
             mLogTimer = 1.0f;
             Log(Debug::Info) << "Acoustics: free path " << mEstimate.mFreePath << " m escape " << mEstimate.mEscape
-                             << " open " << mEstimate.mOpenness << " absorption " << mEstimate.mAbsorption << " decay " << mReverb.mDecayTime
+                             << " open " << mEstimate.mOpenness << " walls " << mEstimate.mWalled << " absorption " << mEstimate.mAbsorption << " decay " << mReverb.mDecayTime
                              << " s (HF x" << mReverb.mDecayHFRatio << ", LF x" << mReverb.mDecayLFRatio << ") late "
                              << mReverb.mLateGain
                              << " reflections " << mReverb.mReflectionsGain << " at " << mReverb.mReflectionsDelay
@@ -547,26 +554,34 @@ namespace MWSound
         };
         const float decay = eyring(absorptionMid);
 
-        // first reflections: from a typical nearby surface, not the nearest
+        // first reflections: from a typical nearby wall or ceiling, not the nearest, and not the ground below: its
+        // reflection reaches the listener with the sound, and timed as an echo off the ground at the listener's feet
+        // it comb-filtered every sound in the open (5.6 ms in Seyda Neen's square, a tinny sound)
         float early = freePath;
-        const std::size_t count = std::min(place.mFirstCount, place.mFirstDistances.size());
+        const std::size_t count = std::min(place.mWallCount, place.mWallDistances.size());
         if (count > 0)
         {
-            std::array<float, 32> sorted = place.mFirstDistances;
+            std::array<float, 32> sorted = place.mWallDistances;
             std::sort(sorted.begin(), sorted.begin() + count);
             early = sorted[count / 4];
         }
+        // how much of what the listener sees round and above it is walls and ceilings: all of it in a room
+        const float walled = s.mFirstRays > 0.0
+            ? std::min(1.0f, static_cast<float>(s.mFirstWalls / (0.75 * s.mFirstRays)))
+            : 0.0f;
 
         const float closed = 1.0f - escape;
         EnvironmentReverb reverb;
         // at 1 a click two metres away in a room is about 5 dB clearer than its reverb (C50), as in real rooms
         reverb.mGain = std::min(1.0f, 0.6f * strength);
         reverb.mDecayTime = std::clamp(decay, 0.1f, 8.0f);
-        // the reverberant field holds what does not escape
-        reverb.mLateGain = 1.2f * closed * closed;
+        // the reverberant field holds what stays three reflections (EFX's late reverb follows the early ones), and none
+        // of it comes from the sky the listener sees: outdoors the share that escapes alone kept a street's tail 4 dB
+        // under a room's (Balmora 0.76 against 1.2). Rooms (nothing escapes, nothing open) keep 1.2.
+        reverb.mLateGain = 1.2f * closed * closed * closed * (1.0f - openness);
         // early reflections only a little above the late field: strong ones a few ms after a nearby voice comb-filter it
-        // (a tinny, hollow sound across a shop counter)
-        reverb.mReflectionsGain = 0.05f + 0.25f * (1.0f - openness) * (1.0f - openness);
+        // (a tinny, hollow sound across a shop counter); as strong as the walls round the listener
+        reverb.mReflectionsGain = 0.05f + 0.25f * walled * walled;
         reverb.mReflectionsDelay = std::clamp(2.0f * early / sSpeedOfSound, 0.003f, 0.3f);
         reverb.mLateDelay = std::clamp(freePath / sSpeedOfSound, 0.005f, 0.1f);
         // furnished rooms swallow treble first: a warm, dense tail (a sparse one rings metallically in small rooms)
@@ -577,7 +592,7 @@ namespace MWSound
         reverb.mDensity = 1.0f;
 
         if (estimate)
-            *estimate = Estimate{ freePath, escape, openness, absorptionMid };
+            *estimate = Estimate{ freePath, escape, openness, absorptionMid, walled };
         return reverb;
     }
 
