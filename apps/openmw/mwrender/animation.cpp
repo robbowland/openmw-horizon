@@ -1612,10 +1612,11 @@ namespace MWRender
                 return;
             mGrimeUniform = new osg::Uniform("actorGrime", osg::Vec4f());
             mGrimeColorUniform = new osg::Uniform("actorGrimeColor", osg::Vec4f());
+            mFeetUniform = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorFeet", 2);
             mWoundUniform = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorWounds", sMaxWounds);
             mWoundColorUniform = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorWoundColors", sMaxWounds);
-            for (osg::Uniform* uniform :
-                { mGrimeUniform.get(), mGrimeColorUniform.get(), mWoundUniform.get(), mWoundColorUniform.get() })
+            for (osg::Uniform* uniform : { mGrimeUniform.get(), mGrimeColorUniform.get(), mFeetUniform.get(),
+                     mWoundUniform.get(), mWoundColorUniform.get() })
                 uniform->setDataVariance(osg::Object::DYNAMIC);
         }
         osg::StateSet* stateset = mObjectRoot->getOrCreateStateSet();
@@ -1623,11 +1624,28 @@ namespace MWRender
         {
             stateset->addUniform(mGrimeUniform);
             stateset->addUniform(mGrimeColorUniform);
+            stateset->addUniform(mFeetUniform);
             stateset->addUniform(mWoundUniform);
             stateset->addUniform(mWoundColorUniform);
         }
         mGrimeUniform->set(osg::Vec4f(mDirt < 0.005f ? 0.f : mDirt, mMud, origin.z() - 4.f, mDirtHeight));
         mGrimeColorUniform->set(osg::Vec4f(mDirtColor, 0.f));
+        // the ankles of a dirty biped (a lifted foot keeps its dirt; on a slope each leg has its own ground)
+        for (unsigned int i = 0; i < 2; ++i)
+        {
+            osg::Vec4f foot;
+            if (mDirt >= 0.005f)
+            {
+                const auto found = getNodeMap().find(i == 0 ? "bip01 l foot" : "bip01 r foot");
+                if (found != getNodeMap().end())
+                {
+                    const osg::NodePathList paths = found->second->getParentalNodePaths();
+                    if (!paths.empty())
+                        foot = osg::Vec4f(osg::computeLocalToWorld(paths[0]).getTrans(), 1.f);
+                }
+            }
+            mFeetUniform->setElement(i, foot);
+        }
         for (std::size_t i = 0; i < sMaxWounds; ++i)
         {
             osg::Vec4f where, color;

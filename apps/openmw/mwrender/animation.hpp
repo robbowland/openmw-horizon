@@ -258,6 +258,9 @@ namespace MWRender
         bool mGroundColored = false;
         osg::Vec3f mDirtColor{ 0.56f, 0.49f, 0.39f };
         osg::ref_ptr<osg::Uniform> mGrimeColorUniform;
+        // where the feet are (ankles, world): each leg's dirt climbs from its own foot (actorFeet; none for creatures,
+        // whose dirt is measured from where they stand)
+        osg::ref_ptr<osg::Uniform> mFeetUniform;
         osg::Vec3f mDirtPosition;
         bool mDirtPositionKnown = false;
         osg::ref_ptr<osg::Uniform> mGrimeUniform;
