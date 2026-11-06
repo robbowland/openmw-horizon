@@ -721,10 +721,7 @@ namespace MWRender
                 leg.mCalf = animatedBone(prefix + (front ? "forearm" : "calf"));
                 leg.mFoot = animatedBone(prefix + (front ? "hand" : "foot"));
                 if (!front)
-                {
-                    leg.mLink = animatedBone(prefix + "horselink");
                     leg.mToe = bone(prefix + "toe0");
-                }
                 leg.mFront = front;
                 leg.mBendHint = osg::Vec3f(0.f, front ? -1.f : 1.f, 0.f);
                 if (leg.mThigh && leg.mCalf && leg.mFoot && leg.mThigh->getNumParents() > 0)
@@ -738,6 +735,14 @@ namespace MWRender
         {
             Log line(Debug::Info);
             line << "FootIk setup " << mPtr.getCellRef().getRefId() << " legs " << legs.size();
+            // each leg's chain: the bones from the foot up to the thigh
+            for (const FootIkController::Leg& leg : legs)
+            {
+                line << " |";
+                for (const osg::Node* n = leg.mFoot; n != nullptr && n != leg.mThigh->getParent(0);
+                     n = n->getNumParents() > 0 ? n->getParent(0) : nullptr)
+                    line << " " << n->getName();
+            }
             if (legs.empty())
                 for (const char* name : { "bip01 l thigh", "bip01 l calf", "bip01 l foot", "bip01 l upperarm",
                          "bip01 l forearm", "bip01 l hand" })

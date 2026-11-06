@@ -23,6 +23,11 @@ namespace MWRender
         return matrix;
     }
 
+    osg::Matrix FootIkController::chainMatrix(const osg::Node* node, const osg::Node* ancestor)
+    {
+        return modelMatrix(node, ancestor);
+    }
+
     void FootIkController::operator()(osg::Node* node, osg::NodeVisitor* nv)
     {
         // The bones below take their animated pose first.
@@ -38,17 +43,20 @@ namespace MWRender
                 leg.mAnimatedValid = true;
                 continue;
             }
-            // A horselink rides with the calf: the foot's place in the calf's frame goes through it.
-            const osg::Matrix link = leg.mLink ? leg.mLink->getMatrix() : osg::Matrix();
-            FootIk::LegPose pose{ leg.mThigh->getMatrix(), leg.mCalf->getMatrix(), leg.mFoot->getMatrix() * link };
+            // Bones between the joints (a guar's horselink, twist bones) ride as animated: the calf is solved in the
+            // thigh's frame and the foot in the calf's, through them.
+            const osg::Matrix calfLinks = chainMatrix(leg.mCalf->getParent(0), leg.mThigh);
+            const osg::Matrix footLinks = chainMatrix(leg.mFoot->getParent(0), leg.mCalf);
+            FootIk::LegPose pose{ leg.mThigh->getMatrix(), leg.mCalf->getMatrix() * calfLinks,
+                leg.mFoot->getMatrix() * footLinks };
             const osg::Matrix parent = modelMatrix(leg.mThigh->getParent(0), mModelRoot);
             leg.mAnimatedAnkle
                 = FootIk::solveLeg(parent, pose, osg::Vec3f(0.f, 0.f, leg.mLift), leg.mTilt, leg.mBendHint);
             leg.mAnimatedValid = true;
             // Only the rotations change: each frame the keyframe controllers set them afresh from the animation.
             leg.mThigh->setMatrix(pose.mThigh);
-            leg.mCalf->setMatrix(pose.mCalf);
-            leg.mFoot->setMatrix(leg.mLink ? pose.mFoot * osg::Matrix::inverse(link) : pose.mFoot);
+            leg.mCalf->setMatrix(pose.mCalf * osg::Matrix::inverse(calfLinks));
+            leg.mFoot->setMatrix(pose.mFoot * osg::Matrix::inverse(footLinks));
         }
     }
 }

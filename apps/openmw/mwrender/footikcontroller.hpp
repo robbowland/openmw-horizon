@@ -23,7 +23,6 @@ namespace MWRender
             osg::ref_ptr<osg::MatrixTransform> mThigh;
             osg::ref_ptr<osg::MatrixTransform> mCalf;
             osg::ref_ptr<osg::MatrixTransform> mFoot;
-            osg::ref_ptr<osg::MatrixTransform> mLink; // between calf and foot (a guar's horselink), may be null
             osg::ref_ptr<osg::MatrixTransform> mToe; // may be null
             osg::Vec3f mBendHint{ 0.f, 1.f, 0.f }; // the way the knee bends when the leg is nearly straight
             bool mFront = false; // a front leg (upper arm, forearm, hand)
@@ -44,6 +43,10 @@ namespace MWRender
 
         /// Model-space matrix of a bone (the product of its and its parents' matrices up to the model root).
         static osg::Matrix modelMatrix(const osg::Node* node, const osg::Node* modelRoot);
+
+        /// A bone's matrix in an ancestor's frame (the product of its and its parents' matrices below the ancestor;
+        /// identity for the ancestor itself).
+        static osg::Matrix chainMatrix(const osg::Node* node, const osg::Node* ancestor);
 
     private:
         const osg::Node* mModelRoot;
