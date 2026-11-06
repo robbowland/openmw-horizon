@@ -716,7 +716,7 @@ namespace MWRender
         const MWWorld::Ptr player = MWMechanics::getPlayer();
         const bool wanted = mFootIk && mPtr.isInCell() && !stats.isDead() && !stats.getKnockedDown()
             && world->isOnGround(mPtr) && !world->isSwimming(mPtr) && !world->isFlying(mPtr)
-            && (origin - player.getRefData().getPosition().asVec3()).length2() < 3000.f * 3000.f;
+            && (origin - player.getRefData().getPosition().asVec3()).length2() < 2000.f * 2000.f;
         const bool moved = (origin - mFootIkPosition).length2() > 256.f * 256.f;
         mFootIkPosition = origin;
         mFootIkWeight += ((wanted ? 1.f : 0.f) - mFootIkWeight) * (1.f - std::exp(-duration / 0.15f));
@@ -727,41 +727,64 @@ namespace MWRender
                 mFootIk->setActive(false);
             if (!mFootIkTransform->getMatrix().isIdentity())
                 mFootIkTransform->setMatrix(osg::Matrix::identity());
+            mFootIkProbed = false;
             return;
         }
         if (!mFootIk)
             return;
 
-        const osg::NodePathList paths = mObjectRoot->getParentalNodePaths();
-        if (paths.empty())
-            return;
-        const osg::Matrix toWorld = osg::computeLocalToWorld(paths[0]);
-        const osg::Quat toModel = toWorld.getRotate().inverse();
-        const MWPhysics::RayCastingInterface* rays = world->getRayCasting();
-        constexpr int mask
-            = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
-        const float blend = moved ? 1.f : 1.f - std::exp(-duration / 0.06f);
+        // Under the middle of each foot (between the ankle and the ball of the foot), where it was last frame. Most
+        // of a town stands still: while the actor keeps its place and heading and its feet stay within two units, the
+        // ground found last stays (no rays).
         std::array<FootIkController::Leg, 2>& legs = mFootIk->getLegs();
+        std::array<osg::Vec3f, 2> probes;
         for (std::size_t i = 0; i < legs.size(); ++i)
         {
-            // Under the middle of the foot (between the ankle and the ball of the foot), where it was last frame.
-            osg::Vec3f probe = FootIkController::modelMatrix(legs[i].mFoot, mObjectRoot.get()).getTrans();
+            probes[i] = FootIkController::modelMatrix(legs[i].mFoot, mObjectRoot.get()).getTrans();
             if (legs[i].mToe)
-                probe = (probe + FootIkController::modelMatrix(legs[i].mToe, mObjectRoot.get()).getTrans()) * 0.5f;
-            const osg::Vec3f at = probe * toWorld;
-            float ground = 0.f;
-            osg::Vec3f normal(0.f, 0.f, 1.f);
-            const MWPhysics::RayCastingResult hit = rays->castRay(osg::Vec3f(at.x(), at.y(), origin.z() + 50.f),
-                osg::Vec3f(at.x(), at.y(), origin.z() - 80.f), { mPtr }, {}, mask);
-            if (hit.mHit)
+                probes[i]
+                    = (probes[i] + FootIkController::modelMatrix(legs[i].mToe, mObjectRoot.get()).getTrans()) * 0.5f;
+        }
+        const float yaw = mPtr.getRefData().getPosition().rot[2];
+        const bool still = mFootIkProbed && (origin - mFootIkProbeOrigin).length2() < 0.25f
+            && std::abs(yaw - mFootIkProbeYaw) < 0.01f && (probes[0] - mFootIkProbes[0]).length2() < 4.f
+            && (probes[1] - mFootIkProbes[1]).length2() < 4.f;
+        if (!still)
+        {
+            const osg::NodePathList paths = mObjectRoot->getParentalNodePaths();
+            if (paths.empty())
+                return;
+            const osg::Matrix toWorld = osg::computeLocalToWorld(paths[0]);
+            mFootIkToModel = toWorld.getRotate().inverse();
+            mFootIkProbes = probes;
+            mFootIkProbeOrigin = origin;
+            mFootIkProbeYaw = yaw;
+            mFootIkProbed = true;
+            const MWPhysics::RayCastingInterface* rays = world->getRayCasting();
+            constexpr int mask
+                = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
+            for (std::size_t i = 0; i < legs.size(); ++i)
             {
-                ground = std::clamp(hit.mHitPos.z() - origin.z(), -60.f, 50.f);
-                normal = hit.mHitNormal;
+                const osg::Vec3f at = probes[i] * toWorld;
+                mFootIkHit[i] = 0.f;
+                mFootIkHitNormal[i] = osg::Vec3f(0.f, 0.f, 1.f);
+                const MWPhysics::RayCastingResult hit = rays->castRay(osg::Vec3f(at.x(), at.y(), origin.z() + 50.f),
+                    osg::Vec3f(at.x(), at.y(), origin.z() - 80.f), { mPtr }, {}, mask);
+                if (hit.mHit)
+                {
+                    mFootIkHit[i] = std::clamp(hit.mHitPos.z() - origin.z(), -60.f, 50.f);
+                    mFootIkHitNormal[i] = hit.mHitNormal;
+                }
             }
-            mFootIkGround[i] += (ground - mFootIkGround[i]) * blend;
-            mFootIkNormal[i] += (normal - mFootIkNormal[i]) * blend;
+        }
+        const float blend = moved ? 1.f : 1.f - std::exp(-duration / 0.06f);
+        for (std::size_t i = 0; i < legs.size(); ++i)
+        {
+            mFootIkGround[i] += (mFootIkHit[i] - mFootIkGround[i]) * blend;
+            mFootIkNormal[i] += (mFootIkHitNormal[i] - mFootIkNormal[i]) * blend;
             mFootIkNormal[i].normalize();
         }
+        const osg::Quat& toModel = mFootIkToModel;
 
         const float drop = std::clamp(std::min({ 0.f, mFootIkGround[0], mFootIkGround[1] }), -40.f, 0.f);
         for (std::size_t i = 0; i < legs.size(); ++i)

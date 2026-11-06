@@ -110,6 +110,15 @@ namespace MWRender
         std::array<float, 2> mFootIkGround{ 0.f, 0.f }; // ground under each foot, relative to the actor's origin
         std::array<osg::Vec3f, 2> mFootIkNormal{ osg::Vec3f(0.f, 0.f, 1.f), osg::Vec3f(0.f, 0.f, 1.f) };
         osg::Vec3f mFootIkPosition;
+        // where the rays were last cast (the actor's origin and yaw, each probe in model space) and the rotation into
+        // model space then: an actor standing still keeps its ground without casting again
+        std::array<osg::Vec3f, 2> mFootIkProbes;
+        std::array<float, 2> mFootIkHit{ 0.f, 0.f }; // the rays' ground and normals, which the smoothed ones follow
+        std::array<osg::Vec3f, 2> mFootIkHitNormal{ osg::Vec3f(0.f, 0.f, 1.f), osg::Vec3f(0.f, 0.f, 1.f) };
+        osg::Vec3f mFootIkProbeOrigin;
+        float mFootIkProbeYaw = 0.f;
+        osg::Quat mFootIkToModel;
+        bool mFootIkProbed = false;
         float mFootIkWeight = 0.f;
         float mFootIkLogTimer = 0.f;
     };
