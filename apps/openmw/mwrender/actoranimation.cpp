@@ -733,6 +733,9 @@ namespace MWRender
             if (pair.size() == 2)
                 legs.insert(legs.end(), pair.begin(), pair.end());
         }
+        static const bool log = std::getenv("OPENMW_FOOT_IK_LOG") != nullptr;
+        if (log && mFootIkKind == FootIkKind::Unknown)
+            Log(Debug::Info) << "FootIk setup " << mPtr.getCellRef().getRefId() << " legs " << legs.size();
         if (legs.empty())
             return;
         // Controllers are rebuilt whenever the animation changes: the kind, bends and ground found so far stay.
@@ -839,6 +842,12 @@ namespace MWRender
             mFootIkHitNormal.resize(size, osg::Vec3f(0.f, 0.f, 1.f));
             mFootIkProbes.resize(size);
             mFootIkProbed = false;
+            static const bool log = std::getenv("OPENMW_FOOT_IK_LOG") != nullptr;
+            if (log)
+                Log(Debug::Info) << "FootIk class " << mPtr.getCellRef().getRefId() << " kind "
+                                 << static_cast<int>(mFootIkKind) << " legs " << legs.size() << " hip " << hip
+                                 << " hands/hip "
+                                 << (mFootIkHandSamples > 0 ? mFootIkHandRatio / mFootIkHandSamples : -1.f);
             if (mFootIkKind == FootIkKind::AllFours)
                 mSlopeTiltShare = 0.5f;
             else if (mPtr.getType() == ESM::Creature::sRecordId)
