@@ -868,6 +868,7 @@ namespace MWRender
     {
         osg::Vec3f ret = Animation::runAnimation(timepassed);
         updateSlopePose(timepassed);
+        updateFootIk(timepassed);
 
         mHeadAnimationTime->update(timepassed);
 
@@ -1102,6 +1103,7 @@ namespace MWRender
         else if (mViewMode == VM_Normal)
         {
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
+            addFootIkController();
         }
     }
 

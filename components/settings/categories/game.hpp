@@ -49,6 +49,7 @@ namespace Settings
         // Prototype is opt-in and restart-scoped. Keep a fallback for existing app resources.
         SettingValue<bool> mCreatureSlopeAlignment{ mIndex, "Game", "creature slope alignment", false };
         SettingValue<bool> mCreatureSlopeDebug{ mIndex, "Game", "creature slope debug", false };
+        SettingValue<bool> mFootIk{ mIndex, "Game", "foot ik", true };
         SettingValue<bool> mBarterDispositionChangeIsPermanent{ mIndex, "Game",
             "barter disposition change is permanent" };
         SettingValue<int> mStrengthInfluencesHandToHand{ mIndex, "Game", "strength influences hand to hand",

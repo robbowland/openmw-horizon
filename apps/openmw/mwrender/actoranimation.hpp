@@ -1,6 +1,7 @@
 #ifndef GAME_RENDER_ACTORANIMATION_H
 #define GAME_RENDER_ACTORANIMATION_H
 
+#include <array>
 #include <map>
 
 #include <osg/MatrixTransform>
@@ -13,6 +14,7 @@
 #include "../mwworld/containerstore.hpp"
 
 #include "animation.hpp"
+#include "footikcontroller.hpp"
 
 namespace osg
 {
@@ -56,6 +58,12 @@ namespace MWRender
         // frame after the animation has run; root motion is unaffected.
         void updateSlopePose(float duration);
 
+        // Feet on the ground they stand on (NPCs other than the player): rays under each foot every frame, the body
+        // lowered to the lower foot's ground and the other leg bent to its own (FootIkController). Call once per
+        // frame after the animation has run, and addFootIkController from addControllers.
+        void updateFootIk(float duration);
+        void addFootIkController();
+
         osg::Group* getBoneByName(std::string_view boneName) const;
         void updateHolsteredWeapon(bool showHolsteredWeapons);
         void updateHolsteredShield(bool showCarriedLeft);
@@ -95,6 +103,15 @@ namespace MWRender
         bool mSlopeAliveEligible = false; // walking, non-bipedal, non-flying creature
         bool mSlopeUpright = true; // transform currently identity
         bool mSlopeDebug = false;
+
+        osg::ref_ptr<osg::Group> mFootIkParent;
+        osg::ref_ptr<osg::MatrixTransform> mFootIkTransform; // lowers the body
+        osg::ref_ptr<FootIkController> mFootIk;
+        std::array<float, 2> mFootIkGround{ 0.f, 0.f }; // ground under each foot, relative to the actor's origin
+        std::array<osg::Vec3f, 2> mFootIkNormal{ osg::Vec3f(0.f, 0.f, 1.f), osg::Vec3f(0.f, 0.f, 1.f) };
+        osg::Vec3f mFootIkPosition;
+        float mFootIkWeight = 0.f;
+        float mFootIkLogTimer = 0.f;
     };
 
 }
