@@ -2546,6 +2546,13 @@ namespace MWWorld
         return 0.f;
     }
 
+    float World::getRainfall() const
+    {
+        if (isCellExterior() || isCellQuasiExterior())
+            return mWeatherManager->getRainfall();
+        return 0.f;
+    }
+
     bool World::isInStorm() const
     {
         if (isCellExterior() || isCellQuasiExterior())

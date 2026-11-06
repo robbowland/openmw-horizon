@@ -52,6 +52,8 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/luamanager.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwphysics/collisiontype.hpp"
+#include "../mwphysics/raycasting.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/containerstore.hpp"
@@ -1396,8 +1398,49 @@ namespace MWRender
             mObjectRoot->addCullCallback(mShadowFloorUpdater);
     }
 
+    void Animation::updateWetness(float duration)
+    {
+        // Rain wets an actor out in it and it dries under cover or indoors: the sky over its head every half second (a
+        // ray up), the rain falling now; wet in about a minute, dry over two game hours (four minutes at the usual time
+        // scale). Its object shaders look darker and glossier by it (actorWetness).
+        if (!mObjectRoot || !mPtr.getClass().isActor())
+            return;
+        const MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const float rainfall = world.getRainfall();
+        mWetnessCheck -= duration;
+        if (mWetnessCheck <= 0.f)
+        {
+            mWetnessCheck = 0.5f;
+            mUnderSky = false;
+            if (rainfall > 0.f)
+            {
+                const osg::Vec3f head = mPtr.getRefData().getPosition().asVec3() + osg::Vec3f(0.f, 0.f, 120.f);
+                constexpr int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap;
+                mUnderSky = !world.getRayCasting()->castRay(head, head + osg::Vec3f(0.f, 0.f, 1500.f), mask).mHit;
+            }
+        }
+        const float target = mUnderSky ? rainfall : 0.f;
+        const float tau = target > mWetness ? 20.f : 240.f;
+        mWetness = target + (mWetness - target) * std::exp(-duration / tau);
+        if (!mWetnessUniform)
+        {
+            if (mWetness < 0.005f)
+                return;
+            mWetnessUniform = new osg::Uniform("actorWetness", 0.f);
+            mWetnessUniform->setDataVariance(osg::Object::DYNAMIC);
+        }
+        osg::StateSet* stateset = mObjectRoot->getOrCreateStateSet();
+        if (stateset->getUniform("actorWetness") != mWetnessUniform.get())
+            stateset->addUniform(mWetnessUniform);
+        float applied = 0.f;
+        mWetnessUniform->get(applied);
+        if (std::abs(applied - mWetness) > 0.005f || (mWetness < 0.005f && applied != 0.f))
+            mWetnessUniform->set(mWetness < 0.005f ? 0.f : mWetness);
+    }
+
     osg::Vec3f Animation::runAnimation(float duration)
     {
+        updateWetness(duration);
         if (mShadowFloorUpdater && SceneUtil::ShadowManager::instance().isOcclusionActive())
         {
             const MWBase::World& world = *MWBase::Environment::get().getWorld();

@@ -443,6 +443,8 @@ namespace MWWorld
 
         // how wet the world out of doors is, 0 dry to 1 soaked: it wets in rain and dries after, by game time
         float getWetness() const;
+        // how much rain is falling now (0 to 1, a transition weighing the two weathers)
+        float getRainfall() const { return mRainfall; }
 
         bool useTorches(float hour) const;
 
@@ -493,6 +495,7 @@ namespace MWWorld
         float mWeatherUpdateTime;
         float mTransitionFactor;
         float mWetness = -1.f; // below 0: not yet known (a new game or a load), taken at once from the weather
+        float mRainfall = 0.f;
         double mWetnessHours = 0.0;
         NightDayMode mNightDayMode;
         ESM::RefId mCurrentWeather;

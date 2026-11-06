@@ -1224,6 +1224,7 @@ namespace MWWorld
         float target = raining(mCurrentWeather);
         if (mWeatherStore->search(mNextWeather) != nullptr)
             target = target * mTransitionFactor + raining(mNextWeather) * (1.f - mTransitionFactor);
+        mRainfall = target;
         const double hours = time.getDay() * 24.0 + time.getHour();
         if (mWetness < 0.f)
             mWetness = target;

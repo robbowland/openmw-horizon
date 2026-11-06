@@ -508,6 +508,9 @@ namespace MWLua
         api["getCurrentSunPercentage"] = overloadWeatherGetter(&MWBase::World::getSunPercentage);
         api["getCurrentWindSpeed"] = overloadWeatherGetter(&MWBase::World::getWindSpeed);
         api["getCurrentStormDirection"] = overloadWeatherGetter(&MWBase::World::getStormDirection);
+        // local (horizon63): how wet the world out of doors is (0 dry to 1 soaked; it wets in rain and dries over
+        // game hours); 0 indoors
+        api["getCurrentWetness"] = overloadWeatherGetter(&MWBase::World::getWetness);
         api["getCurrentMoons"] = overloadForActiveCell([lua]() {
             sol::table result(lua, sol::create);
             for (const MWWorld::Moon& moon : MWBase::Environment::get().getWorld()->getCurrentMoons())

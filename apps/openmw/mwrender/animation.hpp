@@ -221,6 +221,14 @@ namespace MWRender
 
         MWWorld::Ptr mPtr;
 
+        // how wet an actor is from the rain (0 dry to 1 soaked), its sky checked every half second; the object shaders
+        // read it as actorWetness
+        float mWetness = 0.f;
+        float mWetnessCheck = 0.f;
+        bool mUnderSky = false;
+        osg::ref_ptr<osg::Uniform> mWetnessUniform;
+        void updateWetness(float duration);
+
         Resource::ResourceSystem* mResourceSystem;
 
         osg::Vec3f mAccumulate;
