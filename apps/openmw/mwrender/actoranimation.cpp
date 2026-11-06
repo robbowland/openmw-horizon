@@ -735,7 +735,14 @@ namespace MWRender
         }
         static const bool log = std::getenv("OPENMW_FOOT_IK_LOG") != nullptr;
         if (log && mFootIkKind == FootIkKind::Unknown)
-            Log(Debug::Info) << "FootIk setup " << mPtr.getCellRef().getRefId() << " legs " << legs.size();
+        {
+            Log line(Debug::Info);
+            line << "FootIk setup " << mPtr.getCellRef().getRefId() << " legs " << legs.size();
+            if (legs.empty())
+                for (const char* name : { "bip01 l thigh", "bip01 l calf", "bip01 l foot", "bip01 l upperarm",
+                         "bip01 l forearm", "bip01 l hand" })
+                    line << " | " << name << (bone(name) ? (animatedBone(name) ? " animated" : " still") : " missing");
+        }
         if (legs.empty())
             return;
         // Controllers are rebuilt whenever the animation changes: the kind, bends and ground found so far stay.
