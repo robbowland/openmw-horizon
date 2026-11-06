@@ -703,14 +703,16 @@ namespace MWRender
         if (root == getNodeMap().end())
             return;
         // Hind legs (an NPC's legs): thigh, calf, foot, the guar's horselink riding with the calf; front legs of
-        // creatures on all fours: upper arm, forearm, hand. Whether a creature's front legs are legs is decided once
-        // it is animated (updateFootIk). Knees bend forward, elbows back.
+        // creatures: upper arm, forearm, hand. A chain counts only if its animation moves every bone of it (the alit
+        // walks on its "arms"; its thighs never move). With both, whether the front legs are legs is decided once the
+        // creature is animated (updateFootIk). Knees bend forward, elbows back.
         std::vector<FootIkController::Leg> legs;
         const bool creature = mPtr.getType() == ESM::Creature::sRecordId;
         for (const bool front : { false, true })
         {
             if (front && !creature)
                 break;
+            std::vector<FootIkController::Leg> pair;
             for (const char* side : { "l", "r" })
             {
                 const std::string prefix = std::string("bip01 ") + side + " ";
@@ -725,16 +727,14 @@ namespace MWRender
                 }
                 leg.mFront = front;
                 leg.mBendHint = osg::Vec3f(0.f, front ? -1.f : 1.f, 0.f);
-                if (!leg.mThigh || !leg.mCalf || !leg.mFoot || leg.mThigh->getNumParents() == 0)
-                {
-                    if (!front)
-                        return;
-                    legs.resize(2);
-                    break;
-                }
-                legs.push_back(leg);
+                if (leg.mThigh && leg.mCalf && leg.mFoot && leg.mThigh->getNumParents() > 0)
+                    pair.push_back(leg);
             }
+            if (pair.size() == 2)
+                legs.insert(legs.end(), pair.begin(), pair.end());
         }
+        if (legs.empty())
+            return;
         // Controllers are rebuilt whenever the animation changes: the kind, bends and ground found so far stay.
         if (mFootIkKind == FootIkKind::Upright && legs.size() > 2)
             legs.resize(2);
@@ -910,39 +910,39 @@ namespace MWRender
             mFootIkNormal[i] += (mFootIkHitNormal[i] - mFootIkNormal[i]) * blend;
             mFootIkNormal[i].normalize();
         }
-        // Which feet are planted: the animated ankle within 7 units of the lowest the animation puts it.
-        std::vector<float> planted(count);
+        // Which feet are planted: the animated ankle within 7 units of the lowest the animation has put it lately
+        // (learnt only from frames the bones were posed; forgotten at 8 units a second).
+        std::vector<float> planted(count, 1.f);
         for (std::size_t i = 0; i < count; ++i)
         {
             FootIkController::Leg& leg = legs[i];
-            leg.mRestHeight = std::min(leg.mRestHeight + duration * 2.f * scale, leg.mAnimatedAnkle.z());
+            if (!leg.mAnimatedValid)
+                continue;
+            leg.mRestHeight = std::min(leg.mRestHeight + duration * 8.f * scale, leg.mAnimatedAnkle.z());
             planted[i]
                 = 1.f - std::clamp((leg.mAnimatedAnkle.z() - leg.mRestHeight - 7.f * scale) / (12.f * scale), 0.f, 1.f);
         }
-        // The body goes down to the lowest planted foot's ground (on all fours the second lowest: one paw over an
-        // edge does not pull it down; a foot in the air does not count, so a stride does not bob it; with none
-        // planted it keeps its height), but no further than 30% of the hip height below the ground under its middle
-        // (on stairs that is a lower step too; on a rock's top a foot over the edge just hangs), at most 40 units for
-        // two legs (a stair's step under the lower foot) and a third of the hip height on all fours (they tilt too).
-        // It eases there over about a tenth of a second.
-        std::vector<float> sorted;
+        // The body goes down to the lowest foot's ground (on all fours the second lowest: one paw over an edge does
+        // not pull it down; a foot in the air counts less, so a stride does not bob it), but no further than 30% of
+        // the hip height below the ground under its middle (on stairs that is a lower step too; on a rock's top a foot
+        // over the edge just hangs), at most 40 units for two legs (a stair's step under the lower foot) and a third
+        // of the hip height on all fours (they tilt too). It eases there over about 0.15 s.
+        // A foot in the air counts as if its ground were up to 30 units higher (so support passes from foot to foot
+        // smoothly as they lift and land).
+        std::vector<float> sorted(count);
         for (std::size_t i = 0; i < count; ++i)
-            if (planted[i] >= 0.5f)
-                sorted.push_back(mFootIkGround[i]);
+            sorted[i] = mFootIkGround[i] + (1.f - planted[i]) * 30.f * scale;
         std::sort(sorted.begin(), sorted.end());
         const bool allFours = mFootIkKind == FootIkKind::AllFours;
-        if (!sorted.empty())
-        {
-            const float lowest = allFours && sorted.size() >= 2 ? sorted[1] : sorted[0];
-            const float support = std::max(lowest, std::min(mFootIkCentre, 0.f) - 15.f * scale);
-            mFootIkDropTarget = std::clamp(support, allFours ? -17.f * scale : -40.f * scale, 0.f);
-        }
+        const float lowest = allFours && count >= 2 ? sorted[1] : sorted[0];
+        const float support = std::max(lowest, std::min(mFootIkCentre, 0.f) - 15.f * scale);
+        mFootIkDropTarget = std::clamp(support, allFours ? -17.f * scale : -40.f * scale, 0.f);
         if (moved)
             mFootIkDropEased = mFootIkDropTarget;
         else
         {
-            const float step = (mFootIkDropTarget - mFootIkDropEased) * (1.f - std::exp(-duration / 0.12f));
-            const float limit = 150.f * scale * duration;
+            const float step = (mFootIkDropTarget - mFootIkDropEased) * (1.f - std::exp(-duration / 0.15f));
+            const float limit = 80.f * scale * duration;
             mFootIkDropEased += std::clamp(step, -limit, limit);
         }
         const float drop = mFootIkDropEased;

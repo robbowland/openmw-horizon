@@ -30,6 +30,7 @@ namespace MWRender
             float mLift = 0.f;
             osg::Quat mTilt;
             osg::Vec3f mAnimatedAnkle; // model space, before the last solve
+            bool mAnimatedValid = false; // mAnimatedAnkle comes from a frame the bones were posed
             float mRestHeight = 1e9f; // the lowest the animated ankle goes, slowly forgotten
         };
 

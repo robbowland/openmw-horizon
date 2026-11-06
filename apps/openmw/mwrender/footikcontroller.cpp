@@ -35,6 +35,7 @@ namespace MWRender
             if (leg.mLift < 0.01f && leg.mTilt.zeroRotation())
             {
                 leg.mAnimatedAnkle = modelMatrix(leg.mFoot, mModelRoot).getTrans();
+                leg.mAnimatedValid = true;
                 continue;
             }
             // A horselink rides with the calf: the foot's place in the calf's frame goes through it.
@@ -43,6 +44,7 @@ namespace MWRender
             const osg::Matrix parent = modelMatrix(leg.mThigh->getParent(0), mModelRoot);
             leg.mAnimatedAnkle
                 = FootIk::solveLeg(parent, pose, osg::Vec3f(0.f, 0.f, leg.mLift), leg.mTilt, leg.mBendHint);
+            leg.mAnimatedValid = true;
             // Only the rotations change: each frame the keyframe controllers set them afresh from the animation.
             leg.mThigh->setMatrix(pose.mThigh);
             leg.mCalf->setMatrix(pose.mCalf);
