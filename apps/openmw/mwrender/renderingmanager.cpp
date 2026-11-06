@@ -459,6 +459,8 @@ namespace MWRender
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("distortionStrength", 0.f));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("alpha", 1.f));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("actorFade", 1.f));
+        // local (horizon63): actors set their own (Animation::updateWetness); everything else is dry
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("actorWetness", 0.f));
         sceneRoot->getOrCreateStateSet()->addUniform(
             new osg::Uniform("lampBounce", Settings::shaders().mLampBounceLight.get()));
 
