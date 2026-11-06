@@ -1480,7 +1480,8 @@ namespace MWRender
 
     namespace
     {
-        // The colour of dust off a ground texture: its average (cached per texture), lighter and greyer as dry dust is.
+        // The colour of dust off a ground texture: its average (cached per texture), lighter and greyer as dry dust is
+        // (a texture's average is darkened by its own shading: dust is lifted most of the way to half brightness).
         std::optional<osg::Vec3f> groundDustColor(std::string_view texture, Resource::ResourceSystem& resources)
         {
             static std::map<std::string, std::optional<osg::Vec3f>, std::less<>> cache;
@@ -1508,10 +1509,10 @@ namespace MWRender
                             sum += osg::Vec3f(c.r(), c.g(), c.b());
                         }
                     osg::Vec3f average = sum / (n * n);
-                    const float grey = average * osg::Vec3f(0.299f, 0.587f, 0.114f);
+                    const float grey = std::max(average * osg::Vec3f(0.299f, 0.587f, 0.114f), 0.02f);
                     average = average * 0.65f + osg::Vec3f(grey, grey, grey) * 0.35f;
-                    result = osg::Vec3f(std::min(average.x() * 1.12f + 0.03f, 1.f),
-                        std::min(average.y() * 1.12f + 0.03f, 1.f), std::min(average.z() * 1.12f + 0.03f, 1.f));
+                    average *= std::max(grey, grey + (0.5f - grey) * 0.75f) / grey;
+                    result = osg::Vec3f(std::min(average.x(), 1.f), std::min(average.y(), 1.f), std::min(average.z(), 1.f));
                 }
             }
             cache.emplace(std::string(texture), result);
@@ -1552,7 +1553,7 @@ namespace MWRender
         const MWBase::World& world = *MWBase::Environment::get().getWorld();
         const osg::Vec3f origin = mPtr.getRefData().getPosition().asVec3();
         if (mDirtHeight < 0.f)
-            mDirtHeight = std::max(10.f, world.getHalfExtents(mPtr).z() * 2.f * 0.22f);
+            mDirtHeight = std::max(10.f, world.getHalfExtents(mPtr).z() * 2.f * 0.34f);
         const bool inWater = world.isSwimming(mPtr) || world.isWading(mPtr);
         const bool outdoors = mPtr.isInCell() && (mPtr.getCell()->isExterior() || mPtr.getCell()->isQuasiExterior());
         mGroundAge += duration;
