@@ -28,6 +28,7 @@ namespace MWRender
             bool mFront = false; // a front leg (upper arm, forearm, hand)
             float mLift = 0.f;
             float mLiftTarget = 0.f; // mLift eases towards it
+            osg::Vec2f mSlide; // model space: a locked foot held where it planted
             osg::Quat mTilt;
             osg::Vec3f mAnimatedAnkle; // model space, before the last solve
             bool mAnimatedValid = false; // mAnimatedAnkle comes from a frame the bones were posed

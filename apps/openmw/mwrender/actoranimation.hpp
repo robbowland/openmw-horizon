@@ -127,6 +127,12 @@ namespace MWRender
         osg::Vec3f mFootIkProbeOrigin;
         osg::Vec3f mFootIkPosition;
         osg::Quat mFootIkToModel;
+        osg::Matrix mFootIkToWorld; // model to world (without this transform's lowering), when last probed
+        // foot locking (two legs): a planted foot held where it planted until it lifts or drifts too far
+        std::vector<char> mFootIkLocked;
+        std::vector<osg::Vec3f> mFootIkLock; // world
+        std::vector<osg::Vec3f> mFootIkAnkleWorld; // the animated ankle last frame, world
+        std::vector<osg::Vec2f> mFootIkSlide; // model space, eased
         float mFootIkProbeYaw = 0.f;
         float mFootIkWeight = 0.f;
         float mFootIkDrop = 0.f; // the lowering now applied

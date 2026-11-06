@@ -892,6 +892,7 @@ namespace MWRender
             const osg::Matrix toWorld
                 = osg::Matrix::translate(0.f, 0.f, -mFootIkDrop) * osg::computeLocalToWorld(paths[0]);
             mFootIkToModel = toWorld.getRotate().inverse();
+            mFootIkToWorld = toWorld;
             mFootIkProbes = probes;
             mFootIkProbeOrigin = origin;
             mFootIkProbeYaw = yaw;
@@ -976,6 +977,52 @@ namespace MWRender
                 * (0.5f + 0.5f * planted[i]) * mFootIkWeight;
             leg.mLift = moved ? leg.mLiftTarget
                               : leg.mLift + (leg.mLiftTarget - leg.mLift) * (1.f - std::exp(-duration / 0.07f));
+            // Foot locking (after Unreal's foot placement): a foot planted (low, and its animated ankle moving under
+            // 60 units a second in the world, x size; fully lifted from 160) is held where it planted, so it does
+            // not slide when the walk and the animation disagree; it lets go when it lifts or would be pulled more
+            // than 12 units, easing back over about 0.08 s.
+            if (mFootIkKind == FootIkKind::Upright && leg.mAnimatedValid)
+            {
+                if (mFootIkLocked.size() != count)
+                {
+                    mFootIkLocked.assign(count, 0);
+                    mFootIkLock.assign(count, osg::Vec3f());
+                    mFootIkAnkleWorld.assign(count, osg::Vec3f());
+                    mFootIkSlide.assign(count, osg::Vec2f());
+                }
+                const osg::Vec3f ankle = leg.mAnimatedAnkle * mFootIkToWorld;
+                osg::Vec3f step = ankle - mFootIkAnkleWorld[i];
+                step.z() = 0.f;
+                const float speed = duration > 0.f && !moved ? step.length() / duration : 1e6f;
+                mFootIkAnkleWorld[i] = ankle;
+                const float still
+                    = 1.f - std::clamp((speed - 60.f * scale) / (100.f * scale), 0.f, 1.f);
+                const float plant = planted[i] * still;
+                if (moved)
+                    mFootIkLocked[i] = 0;
+                else if (!mFootIkLocked[i] && plant > 0.9f)
+                {
+                    mFootIkLocked[i] = 1;
+                    mFootIkLock[i] = ankle;
+                }
+                osg::Vec3f pull;
+                if (mFootIkLocked[i])
+                {
+                    pull = mFootIkLock[i] - ankle;
+                    pull.z() = 0.f;
+                    if (pull.length() > 12.f * scale || plant < 0.3f)
+                    {
+                        mFootIkLocked[i] = 0;
+                        pull = osg::Vec3f();
+                    }
+                }
+                const osg::Vec3f pullModel = toModel * pull;
+                const osg::Vec2f target(pullModel.x(), pullModel.y());
+                mFootIkSlide[i] += (target - mFootIkSlide[i]) * (1.f - std::exp(-duration / 0.08f));
+                leg.mSlide = mFootIkSlide[i] * mFootIkWeight;
+            }
+            else
+                leg.mSlide = osg::Vec2f();
             // A planted foot turns to the slope, at most 30 degrees.
             const osg::Vec3f normal = toModel * mFootIkNormal[i];
             const float angle = std::min(std::acos(std::clamp(normal.z(), -1.f, 1.f)), osg::DegreesToRadians(30.f));
@@ -997,8 +1044,18 @@ namespace MWRender
             Log log(Debug::Info);
             log << "FootIkTrace " << mFootIkAge << " z " << origin.z() << " drop " << mFootIkDrop;
             for (std::size_t i = 0; i < count; ++i)
+            {
                 log << " | " << mFootIkGround[i] << " " << legs[i].mLift << " "
                     << legs[i].mAnimatedAnkle.z() - legs[i].mRestHeight;
+                // foot locking: locked, the animated ankle and where the foot is held (world x y)
+                if (i < mFootIkLocked.size())
+                {
+                    const osg::Vec3f held = mFootIkAnkleWorld[i]
+                        + mFootIkToWorld.getRotate() * osg::Vec3f(legs[i].mSlide.x(), legs[i].mSlide.y(), 0.f);
+                    log << " " << static_cast<int>(mFootIkLocked[i]) << " " << mFootIkAnkleWorld[i].x() << " "
+                        << mFootIkAnkleWorld[i].y() << " " << held.x() << " " << held.y();
+                }
+            }
         }
         mFootIkAge += duration;
         static const bool log = std::getenv("OPENMW_FOOT_IK_LOG") != nullptr;

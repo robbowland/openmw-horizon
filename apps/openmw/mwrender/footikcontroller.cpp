@@ -37,7 +37,7 @@ namespace MWRender
 
         for (Leg& leg : mLegs)
         {
-            if (leg.mLift < 0.01f && leg.mTilt.zeroRotation())
+            if (leg.mLift < 0.01f && leg.mSlide.length2() < 1e-4f && leg.mTilt.zeroRotation())
             {
                 leg.mAnimatedAnkle = modelMatrix(leg.mFoot, mModelRoot).getTrans();
                 leg.mAnimatedValid = true;
@@ -51,7 +51,8 @@ namespace MWRender
                 leg.mFoot->getMatrix() * footLinks };
             const osg::Matrix parent = modelMatrix(leg.mThigh->getParent(0), mModelRoot);
             leg.mAnimatedAnkle
-                = FootIk::solveLeg(parent, pose, osg::Vec3f(0.f, 0.f, leg.mLift), leg.mTilt, leg.mBendHint);
+                = FootIk::solveLeg(parent, pose, osg::Vec3f(leg.mSlide.x(), leg.mSlide.y(), leg.mLift), leg.mTilt,
+                    leg.mBendHint);
             leg.mAnimatedValid = true;
             // Only the rotations change: each frame the keyframe controllers set them afresh from the animation.
             leg.mThigh->setMatrix(pose.mThigh);
