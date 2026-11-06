@@ -130,6 +130,8 @@ namespace MWRender
         float mFootIkProbeYaw = 0.f;
         float mFootIkWeight = 0.f;
         float mFootIkDrop = 0.f; // the lowering now applied
+        float mFootIkDropTarget = 0.f; // where the planted feet put the body
+        float mFootIkDropEased = 0.f; // the body's lowering, eased towards the target
         float mFootIkScale = 1.f; // hip height / 50
         float mFootIkAge = 0.f;
         float mFootIkHandRatio = 0.f; // hands' height over the hips', summed while a creature is classed

@@ -910,30 +910,53 @@ namespace MWRender
             mFootIkNormal[i] += (mFootIkHitNormal[i] - mFootIkNormal[i]) * blend;
             mFootIkNormal[i].normalize();
         }
-        // The body goes down to the lowest foot's ground (on all fours the second lowest: one paw over an edge does
-        // not pull it down), but no further than 30% of the hip height below the ground under its middle (on stairs
-        // that is a lower step too; on a rock's top a foot over the edge just hangs), at most 40 units for two legs (a
-        // stair's step under the lower foot) and a third of the hip height on all fours (they tilt too). A foot
-        // whose ground is lower still reaches down a little.
-        std::vector<float> sorted(mFootIkGround);
-        std::sort(sorted.begin(), sorted.end());
-        const bool allFours = mFootIkKind == FootIkKind::AllFours;
-        const float support
-            = std::max(allFours && count == 4 ? sorted[1] : sorted[0], std::min(mFootIkCentre, 0.f) - 15.f * scale);
-        const float drop = std::clamp(support, allFours ? -17.f * scale : -40.f * scale, 0.f);
+        // Which feet are planted: the animated ankle within 7 units of the lowest the animation puts it.
+        std::vector<float> planted(count);
         for (std::size_t i = 0; i < count; ++i)
         {
             FootIkController::Leg& leg = legs[i];
-            leg.mLift = std::clamp(mFootIkGround[i] - drop, -12.f * scale, 40.f * scale) * mFootIkWeight;
-            // A planted foot (its animated ankle within 7 units of the lowest it goes) turns to the slope, at most
-            // 30 degrees.
             leg.mRestHeight = std::min(leg.mRestHeight + duration * 2.f * scale, leg.mAnimatedAnkle.z());
-            const float planted
+            planted[i]
                 = 1.f - std::clamp((leg.mAnimatedAnkle.z() - leg.mRestHeight - 7.f * scale) / (12.f * scale), 0.f, 1.f);
+        }
+        // The body goes down to the lowest planted foot's ground (on all fours the second lowest: one paw over an
+        // edge does not pull it down; a foot in the air does not count, so a stride does not bob it; with none
+        // planted it keeps its height), but no further than 30% of the hip height below the ground under its middle
+        // (on stairs that is a lower step too; on a rock's top a foot over the edge just hangs), at most 40 units for
+        // two legs (a stair's step under the lower foot) and a third of the hip height on all fours (they tilt too).
+        // It eases there over about a tenth of a second.
+        std::vector<float> sorted;
+        for (std::size_t i = 0; i < count; ++i)
+            if (planted[i] >= 0.5f)
+                sorted.push_back(mFootIkGround[i]);
+        std::sort(sorted.begin(), sorted.end());
+        const bool allFours = mFootIkKind == FootIkKind::AllFours;
+        if (!sorted.empty())
+        {
+            const float lowest = allFours && sorted.size() >= 2 ? sorted[1] : sorted[0];
+            const float support = std::max(lowest, std::min(mFootIkCentre, 0.f) - 15.f * scale);
+            mFootIkDropTarget = std::clamp(support, allFours ? -17.f * scale : -40.f * scale, 0.f);
+        }
+        if (moved)
+            mFootIkDropEased = mFootIkDropTarget;
+        else
+        {
+            const float step = (mFootIkDropTarget - mFootIkDropEased) * (1.f - std::exp(-duration / 0.12f));
+            const float limit = 150.f * scale * duration;
+            mFootIkDropEased += std::clamp(step, -limit, limit);
+        }
+        const float drop = mFootIkDropEased;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            FootIkController::Leg& leg = legs[i];
+            // A foot in the air follows its ground half as much (it would chase every bump it passes over).
+            leg.mLift = std::clamp(mFootIkGround[i] - drop, -12.f * scale, 40.f * scale) * (0.5f + 0.5f * planted[i])
+                * mFootIkWeight;
+            // A planted foot turns to the slope, at most 30 degrees.
             const osg::Vec3f normal = toModel * mFootIkNormal[i];
             const float angle = std::min(std::acos(std::clamp(normal.z(), -1.f, 1.f)), osg::DegreesToRadians(30.f));
             osg::Vec3f axis = osg::Vec3f(0.f, 0.f, 1.f) ^ normal;
-            const float weight = planted * mFootIkWeight;
+            const float weight = planted[i] * mFootIkWeight;
             if (axis.normalize() > 1e-4f && angle * weight > 1e-3f)
                 leg.mTilt = osg::Quat(angle * weight, axis);
             else
