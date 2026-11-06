@@ -15,6 +15,8 @@
 #include <components/sceneutil/controller.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/sceneutil/textkeymap.hpp>
+
+#include <osg/observer_ptr>
 #include <components/sceneutil/util.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -228,6 +230,30 @@ namespace MWRender
         bool mUnderSky = false;
         osg::ref_ptr<osg::Uniform> mWetnessUniform;
         void updateWetness(float duration);
+
+        // Dirt and blood (local): how dirty the feet are from walking out of doors (mud where the ground is wet;
+        // water washes it off) and up to six blood stains, each riding the bone nearest where it landed. The object
+        // shaders read them as actorGrime (dirt, mud, feet height, dirt height), actorWounds (world position, radius)
+        // and actorWoundColors (colour, age in minutes).
+        struct Wound
+        {
+            osg::observer_ptr<osg::Node> mBone;
+            osg::Vec3f mOffset; // in the bone's frame
+            osg::Vec3f mColor;
+            float mRadius = 0.f;
+            float mAge = 0.f; // seconds
+        };
+        static constexpr std::size_t sMaxWounds = 6;
+        std::vector<Wound> mWounds;
+        float mDirt = 0.f;
+        float mMud = 0.f;
+        float mDirtHeight = -1.f;
+        osg::Vec3f mDirtPosition;
+        bool mDirtPositionKnown = false;
+        osg::ref_ptr<osg::Uniform> mGrimeUniform;
+        osg::ref_ptr<osg::Uniform> mWoundUniform;
+        osg::ref_ptr<osg::Uniform> mWoundColorUniform;
+        void updateGrime(float duration);
 
         Resource::ResourceSystem* mResourceSystem;
 
@@ -459,6 +485,9 @@ namespace MWRender
         float getVelocity(std::string_view groupname) const;
 
         virtual osg::Vec3f runAnimation(float duration);
+
+        /// A blood stain where a hit landed (world position), in the given colour, riding the nearest bone.
+        void addWound(const osg::Vec3f& position, const osg::Vec3f& color, float radius);
 
         void setLoopingEnabled(std::string_view groupname, bool enabled);
 

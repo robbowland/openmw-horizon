@@ -1,6 +1,7 @@
 #include "animation.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
 
 #include <osg/BlendFunc>
@@ -1438,9 +1439,126 @@ namespace MWRender
             mWetnessUniform->set(mWetness < 0.005f ? 0.f : mWetness);
     }
 
+    void Animation::addWound(const osg::Vec3f& position, const osg::Vec3f& color, float radius)
+    {
+        if (!mObjectRoot)
+            return;
+        // the nearest bone (the root and the accumulation node aside) carries it
+        osg::Node* nearest = nullptr;
+        osg::Matrix nearestToWorld;
+        float best = std::numeric_limits<float>::max();
+        for (const auto& [name, node] : getNodeMap())
+        {
+            if (name == "bip01" || name == "bip01 nonaccum" || node->getNumParents() == 0)
+                continue;
+            const osg::NodePathList paths = node->getParentalNodePaths();
+            if (paths.empty())
+                continue;
+            const osg::Matrix toWorld = osg::computeLocalToWorld(paths[0]);
+            const float distance = (toWorld.getTrans() - position).length2();
+            if (distance < best)
+            {
+                best = distance;
+                nearest = node.get();
+                nearestToWorld = toWorld;
+            }
+        }
+        if (nearest == nullptr)
+            return;
+        Wound wound;
+        wound.mBone = nearest;
+        wound.mOffset = position * osg::Matrix::inverse(nearestToWorld);
+        wound.mColor = color;
+        wound.mRadius = radius;
+        if (mWounds.size() >= sMaxWounds)
+            mWounds.erase(std::max_element(mWounds.begin(), mWounds.end(),
+                [](const Wound& a, const Wound& b) { return a.mAge < b.mAge; }));
+        mWounds.push_back(wound);
+    }
+
+    void Animation::updateGrime(float duration)
+    {
+        // Feet get dusty walking out of doors (full after about five minutes on foot), muddy where the ground is wet;
+        // wading or swimming washes them, and they clean slowly otherwise (half in about twenty minutes). Blood stays
+        // wet for minutes and fades over about forty, faster in water or rain. OPENMW_GRIME_QA=dirt,mud sets every
+        // actor's dirt for photographs.
+        if (!mObjectRoot || !mPtr.getClass().isActor())
+            return;
+        const MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const osg::Vec3f origin = mPtr.getRefData().getPosition().asVec3();
+        if (mDirtHeight < 0.f)
+            mDirtHeight = std::max(10.f, world.getHalfExtents(mPtr).z() * 2.f * 0.22f);
+        const bool inWater = world.isSwimming(mPtr) || world.isWading(mPtr);
+        const bool outdoors = mPtr.isInCell() && (mPtr.getCell()->isExterior() || mPtr.getCell()->isQuasiExterior());
+        if (mDirtPositionKnown && outdoors && !inWater && world.isOnGround(mPtr))
+        {
+            osg::Vec3f step = origin - mDirtPosition;
+            step.z() = 0.f;
+            mDirt = std::min(1.f, mDirt + std::min(step.length(), 50.f) / 60000.f);
+            mMud += (world.getWetness() - mMud) * (1.f - std::exp(-duration / 60.f));
+        }
+        mDirtPosition = origin;
+        mDirtPositionKnown = true;
+        mDirt *= std::exp(-duration / (inWater ? 3.f : 1800.f));
+        static const char* qa = std::getenv("OPENMW_GRIME_QA");
+        if (qa != nullptr)
+        {
+            float dirt = 0.f, mud = 0.f;
+            if (std::sscanf(qa, "%f,%f", &dirt, &mud) >= 1)
+            {
+                mDirt = dirt;
+                mMud = mud;
+            }
+        }
+
+        const float rain = world.getRainfall();
+        for (Wound& wound : mWounds)
+            wound.mAge += duration * (inWater ? 60.f : 1.f + 3.f * rain);
+        mWounds.erase(std::remove_if(mWounds.begin(), mWounds.end(),
+                          [](const Wound& w) { return w.mAge > 2400.f || w.mBone == nullptr; }),
+            mWounds.end());
+
+        if (!mGrimeUniform)
+        {
+            if (mDirt < 0.005f && mWounds.empty())
+                return;
+            mGrimeUniform = new osg::Uniform("actorGrime", osg::Vec4f());
+            mWoundUniform = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorWounds", sMaxWounds);
+            mWoundColorUniform = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorWoundColors", sMaxWounds);
+            for (osg::Uniform* uniform : { mGrimeUniform.get(), mWoundUniform.get(), mWoundColorUniform.get() })
+                uniform->setDataVariance(osg::Object::DYNAMIC);
+        }
+        osg::StateSet* stateset = mObjectRoot->getOrCreateStateSet();
+        if (stateset->getUniform("actorGrime") != mGrimeUniform.get())
+        {
+            stateset->addUniform(mGrimeUniform);
+            stateset->addUniform(mWoundUniform);
+            stateset->addUniform(mWoundColorUniform);
+        }
+        mGrimeUniform->set(osg::Vec4f(mDirt < 0.005f ? 0.f : mDirt, mMud, origin.z() - 4.f, mDirtHeight));
+        for (std::size_t i = 0; i < sMaxWounds; ++i)
+        {
+            osg::Vec4f where, color;
+            if (i < mWounds.size())
+            {
+                osg::ref_ptr<osg::Node> bone;
+                const osg::NodePathList paths
+                    = mWounds[i].mBone.lock(bone) ? bone->getParentalNodePaths() : osg::NodePathList();
+                if (!paths.empty())
+                {
+                    where = osg::Vec4f(mWounds[i].mOffset * osg::computeLocalToWorld(paths[0]), mWounds[i].mRadius);
+                    color = osg::Vec4f(mWounds[i].mColor, mWounds[i].mAge / 60.f);
+                }
+            }
+            mWoundUniform->setElement(i, where);
+            mWoundColorUniform->setElement(i, color);
+        }
+    }
+
     osg::Vec3f Animation::runAnimation(float duration)
     {
         updateWetness(duration);
+        updateGrime(duration);
         if (mShadowFloorUpdater && SceneUtil::ShadowManager::instance().isOcclusionActive())
         {
             const MWBase::World& world = *MWBase::Environment::get().getWorld();

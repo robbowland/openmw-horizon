@@ -461,6 +461,19 @@ namespace MWRender
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("actorFade", 1.f));
         // local (horizon63): actors set their own (Animation::updateWetness); everything else is dry
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("actorWetness", 0.f));
+        // local: dirt and blood, likewise (Animation::updateGrime)
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("actorGrime", osg::Vec4f()));
+        {
+            osg::ref_ptr<osg::Uniform> wounds = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorWounds", 6);
+            osg::ref_ptr<osg::Uniform> colors = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorWoundColors", 6);
+            for (unsigned int i = 0; i < 6; ++i)
+            {
+                wounds->setElement(i, osg::Vec4f());
+                colors->setElement(i, osg::Vec4f());
+            }
+            sceneRoot->getOrCreateStateSet()->addUniform(wounds);
+            sceneRoot->getOrCreateStateSet()->addUniform(colors);
+        }
         sceneRoot->getOrCreateStateSet()->addUniform(
             new osg::Uniform("lampBounce", Settings::shaders().mLampBounceLight.get()));
 
