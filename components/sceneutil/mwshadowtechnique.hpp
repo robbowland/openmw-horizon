@@ -212,6 +212,7 @@ namespace SceneUtil {
             osg::Matrixd                       _validRegionViewProjection;
             // Staggered updates: when this map's texture was last rendered (-1 = never).
             double                             _lastRenderTime = -1.0;
+            unsigned int                       _lastRenderFrame = 0;
 
             // Indoor shadow occlusion: the casters' floor heights (the casting pass's colour) and, from the
             // occlusion pass, per texel the depth of the first world surface behind the casters and the floor
@@ -310,6 +311,7 @@ namespace SceneUtil {
         void setShadowSmallFeatureCullingPixelSize(float pixels) { _shadowSmallFeatureCullingPixelSize = pixels; }
         float getShadowSmallFeatureCullingPixelSize() const { return _shadowSmallFeatureCullingPixelSize; }
         void setStaggerShadowUpdates(bool stagger) { _staggerShadowUpdates = stagger; }
+        void setNearMapEveryFrame(bool everyFrame) { _nearMapEveryFrame = everyFrame; }
         void setFrustumExpansion(double base, double perSkip)
         {
             _frustumExpansionBase = base;
@@ -445,6 +447,7 @@ namespace SceneUtil {
         double                                  _shadowReuseMaxAge = 0.040;
         float                                   _shadowSmallFeatureCullingPixelSize = 0.f;
         bool                                    _staggerShadowUpdates = false;
+        bool                                    _nearMapEveryFrame = false;
         unsigned int                            _shadowRevision = 1;
         double                                  _frustumExpansionBase = 0.0;
         double                                  _frustumExpansionPerSkip = 0.0;

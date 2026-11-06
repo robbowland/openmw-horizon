@@ -61,6 +61,7 @@ namespace Settings
         SettingValue<float> mShadowSmallFeatureCullingPixelSize{ mIndex, "Shadows",
             "shadow small feature culling pixel size", makeClampSanitizerFloat(0.0, 16.0) };
         SettingValue<bool> mStaggeredShadowUpdates{ mIndex, "Shadows", "staggered shadow updates" };
+        SettingValue<bool> mNearShadowMapEveryFrame{ mIndex, "Shadows", "near shadow map every frame" };
         SettingValue<float> mShadowReuseMaxAge{ mIndex, "Shadows", "shadow reuse max age",
             makeClampSanitizerFloat(0.0, 0.25) };
         SettingValue<float> mShadowFrustumExpansionBase{ mIndex, "Shadows", "shadow frustum expansion base",

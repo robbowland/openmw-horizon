@@ -88,6 +88,7 @@ namespace SceneUtil
         mShadowTechnique->setShadowReuseMaxAge(settings.mShadowReuseMaxAge);
         mShadowTechnique->setShadowSmallFeatureCullingPixelSize(settings.mShadowSmallFeatureCullingPixelSize);
         mShadowTechnique->setStaggerShadowUpdates(settings.mStaggeredShadowUpdates);
+        mShadowTechnique->setNearMapEveryFrame(settings.mNearShadowMapEveryFrame);
         mShadowTechnique->setFrustumExpansion(
             settings.mShadowFrustumExpansionBase, settings.mShadowFrustumExpansionPerSkip);
         mShadowTechnique->invalidateShadowMaps();

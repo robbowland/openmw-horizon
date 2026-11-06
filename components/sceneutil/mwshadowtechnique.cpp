@@ -1033,6 +1033,7 @@ MWShadowTechnique::MWShadowTechnique(const MWShadowTechnique& vdsm, const osg::C
     _shadowReuseMaxAge = vdsm._shadowReuseMaxAge;
     _shadowSmallFeatureCullingPixelSize = vdsm._shadowSmallFeatureCullingPixelSize;
     _staggerShadowUpdates = vdsm._staggerShadowUpdates;
+    _nearMapEveryFrame = vdsm._nearMapEveryFrame;
     _frustumExpansionBase = vdsm._frustumExpansionBase;
     _frustumExpansionPerSkip = vdsm._frustumExpansionPerSkip;
     _occlusionEnabled = vdsm._occlusionEnabled;
@@ -1438,9 +1439,15 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         return forward * previousForward >= maxTurnCosine * forward.length() * previousForward.length()
             && (eye - previousEye).length2() <= maxMove * maxMove;
     };
-    const bool canReuseMaps = stagger && vdd->numValidShadows() > 0 && vdd->_shadowRevision == _shadowRevision
-        && vdd->_reuseProjection == viewProjectionMatrix && viewStillCovered();
-    if (!stagger && !_customFrustumCallback && !_debugHud && frameStamp && vdd->numValidShadows() > 0
+    // Near map every frame (local): with an update interval the nearest map is drawn every frame and only the others
+    // are reused. Casters near the camera move (people walking), and a reused map shows their shadows standing still
+    // for a few frames, then jumping (the user: "rapid shadow flickering on npcs in balmora", while standing still).
+    const bool nearEveryFrame = _nearMapEveryFrame && !stagger && _shadowUpdateInterval > 1 && !_customFrustumCallback
+        && !_debugHud && frameStamp;
+    const bool canReuseMaps = (stagger || nearEveryFrame) && vdd->numValidShadows() > 0
+        && vdd->_shadowRevision == _shadowRevision && vdd->_reuseProjection == viewProjectionMatrix
+        && viewStillCovered();
+    if (!stagger && !nearEveryFrame && !_customFrustumCallback && !_debugHud && frameStamp && vdd->numValidShadows() > 0
         && vdd->_shadowRevision == _shadowRevision && vdd->_reuseProjection == viewProjectionMatrix
         && viewStillCovered() && vdd->_shadowReuse.reuse(_shadowUpdateInterval, currentTime, _shadowReuseMaxAge))
     {
@@ -1714,9 +1721,12 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                     sd->updateTextureSize();
             }
 
-            if (canReuseMaps && sd->_lastRenderTime >= 0.0
-                && sm_i != frameStamp->getFrameNumber() % numShadowMapsPerLight
-                && currentTime - sd->_lastRenderTime <= _shadowReuseMaxAge)
+            const bool reuseThisMap = canReuseMaps && sd->_lastRenderTime >= 0.0
+                && currentTime - sd->_lastRenderTime <= _shadowReuseMaxAge
+                && (stagger ? sm_i != frameStamp->getFrameNumber() % numShadowMapsPerLight
+                            : sm_i != 0
+                            && frameStamp->getFrameNumber() - sd->_lastRenderFrame < _shadowUpdateInterval);
+            if (reuseThisMap)
             {
                 // Keep this map's previous texture and matrices for this frame.
                 assignValidRegionMatrix(cv, sd->_validRegionViewProjection, sm_i, vddUniforms);
@@ -1730,6 +1740,8 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                 continue;
             }
             sd->_lastRenderTime = currentTime;
+            if (frameStamp)
+                sd->_lastRenderFrame = frameStamp->getFrameNumber();
 
             osg::ref_ptr<osg::Camera> camera = sd->_camera;
 
