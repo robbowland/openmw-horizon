@@ -1,7 +1,7 @@
 #ifndef OPENMW_MWRENDER_FOOTIKCONTROLLER_H
 #define OPENMW_MWRENDER_FOOTIKCONTROLLER_H
 
-#include <array>
+#include <vector>
 
 #include <osg/MatrixTransform>
 #include <osg/Quat>
@@ -13,7 +13,8 @@ namespace MWRender
 {
     /// Feet on the ground they stand on (slopes, stairs). Runs on the root bone: it lets the animation pose the
     /// skeleton first (traversing the bones), then bends each leg so its ankle moves up by its lift and turns the foot
-    /// by its tilt, before any skinned part reads the bones. ActorAnimation::updateFootIk sets lifts and tilts.
+    /// by its tilt, before any skinned part reads the bones (NPCs; a creature whose mesh comes first shows it a frame
+    /// later, like its animation). ActorAnimation::updateFootIk sets lifts and tilts.
     class FootIkController : public SceneUtil::NodeCallback<FootIkController>
     {
     public:
@@ -22,17 +23,21 @@ namespace MWRender
             osg::ref_ptr<osg::MatrixTransform> mThigh;
             osg::ref_ptr<osg::MatrixTransform> mCalf;
             osg::ref_ptr<osg::MatrixTransform> mFoot;
+            osg::ref_ptr<osg::MatrixTransform> mLink; // between calf and foot (a guar's horselink), may be null
             osg::ref_ptr<osg::MatrixTransform> mToe; // may be null
+            osg::Vec3f mBendHint{ 0.f, 1.f, 0.f }; // the way the knee bends when the leg is nearly straight
+            bool mFront = false; // a front leg (upper arm, forearm, hand)
             float mLift = 0.f;
             osg::Quat mTilt;
             osg::Vec3f mAnimatedAnkle; // model space, before the last solve
+            float mRestHeight = 1e9f; // the lowest the animated ankle goes, slowly forgotten
         };
 
-        FootIkController(const osg::Node* modelRoot, const std::array<Leg, 2>& legs);
+        FootIkController(const osg::Node* modelRoot, const std::vector<Leg>& legs);
 
         void operator()(osg::Node* node, osg::NodeVisitor* nv);
 
-        std::array<Leg, 2>& getLegs() { return mLegs; }
+        std::vector<Leg>& getLegs() { return mLegs; }
         void setActive(bool active) { mActive = active; }
 
         /// Model-space matrix of a bone (the product of its and its parents' matrices up to the model root).
@@ -40,7 +45,7 @@ namespace MWRender
 
     private:
         const osg::Node* mModelRoot;
-        std::array<Leg, 2> mLegs;
+        std::vector<Leg> mLegs;
         bool mActive = false;
     };
 }

@@ -20,6 +20,7 @@ namespace MWRender
             const MWWorld::Ptr& ptr, const std::string& model, Resource::ResourceSystem* resourceSystem, bool animated);
         ~CreatureAnimation() override;
         osg::Vec3f runAnimation(float duration) override;
+        void addControllers() override;
     };
 
     // For creatures with weapons and shields

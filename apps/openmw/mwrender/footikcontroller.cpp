@@ -4,7 +4,7 @@
 
 namespace MWRender
 {
-    FootIkController::FootIkController(const osg::Node* modelRoot, const std::array<Leg, 2>& legs)
+    FootIkController::FootIkController(const osg::Node* modelRoot, const std::vector<Leg>& legs)
         : mModelRoot(modelRoot)
         , mLegs(legs)
     {
@@ -30,8 +30,6 @@ namespace MWRender
         if (!mActive)
             return;
 
-        // Morrowind models face +Y; a straight leg bends its knee forward.
-        const osg::Vec3f forward(0.f, 1.f, 0.f);
         for (Leg& leg : mLegs)
         {
             if (leg.mLift < 0.01f && leg.mTilt.zeroRotation())
@@ -39,13 +37,16 @@ namespace MWRender
                 leg.mAnimatedAnkle = modelMatrix(leg.mFoot, mModelRoot).getTrans();
                 continue;
             }
-            FootIk::LegPose pose{ leg.mThigh->getMatrix(), leg.mCalf->getMatrix(), leg.mFoot->getMatrix() };
+            // A horselink rides with the calf: the foot's place in the calf's frame goes through it.
+            const osg::Matrix link = leg.mLink ? leg.mLink->getMatrix() : osg::Matrix();
+            FootIk::LegPose pose{ leg.mThigh->getMatrix(), leg.mCalf->getMatrix(), leg.mFoot->getMatrix() * link };
             const osg::Matrix parent = modelMatrix(leg.mThigh->getParent(0), mModelRoot);
-            leg.mAnimatedAnkle = FootIk::solveLeg(parent, pose, osg::Vec3f(0.f, 0.f, leg.mLift), leg.mTilt, forward);
+            leg.mAnimatedAnkle
+                = FootIk::solveLeg(parent, pose, osg::Vec3f(0.f, 0.f, leg.mLift), leg.mTilt, leg.mBendHint);
             // Only the rotations change: each frame the keyframe controllers set them afresh from the animation.
             leg.mThigh->setMatrix(pose.mThigh);
             leg.mCalf->setMatrix(pose.mCalf);
-            leg.mFoot->setMatrix(pose.mFoot);
+            leg.mFoot->setMatrix(leg.mLink ? pose.mFoot * osg::Matrix::inverse(link) : pose.mFoot);
         }
     }
 }

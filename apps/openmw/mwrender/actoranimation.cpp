@@ -92,7 +92,22 @@ namespace MWRender
         }
 
         // Foot IK lowers the body on its own transform (the player is left upright, like the slope pose).
-        if (Settings::game().mFootIk && mPtr.getType() == ESM::NPC::sRecordId && mPtr != MWMechanics::getPlayer())
+        bool footIk = false;
+        if (Settings::game().mFootIk && mPtr != MWMechanics::getPlayer())
+        {
+            if (mPtr.getType() == ESM::NPC::sRecordId)
+            {
+                footIk = true;
+                mFootIkKind = FootIkKind::Upright;
+            }
+            else if (mPtr.getType() == ESM::Creature::sRecordId)
+            {
+                const int flags = mPtr.get<ESM::Creature>()->mBase->mFlags;
+                footIk = (flags & ESM::Creature::Walks) && !(flags & ESM::Creature::Flies);
+                mFootIkKind = (flags & ESM::Creature::Bipedal) ? FootIkKind::Upright : FootIkKind::Unknown;
+            }
+        }
+        if (footIk)
         {
             mFootIkParent = mInsert;
             mFootIkTransform = new osg::MatrixTransform;
@@ -670,7 +685,7 @@ namespace MWRender
         if (!mFootIkTransform)
             return;
         // Each leg bone must be posed afresh every frame by the animation, or the turns would pile up.
-        auto animatedBone = [&](std::string_view name) -> osg::MatrixTransform* {
+        auto animatedBone = [&](const std::string& name) -> osg::MatrixTransform* {
             auto found = getNodeMap().find(name);
             if (found == getNodeMap().end())
                 return nullptr;
@@ -680,42 +695,82 @@ namespace MWRender
                     return found->second.get();
             return nullptr;
         };
+        auto bone = [&](const std::string& name) -> osg::MatrixTransform* {
+            auto found = getNodeMap().find(name);
+            return found == getNodeMap().end() ? nullptr : found->second.get();
+        };
         auto root = getNodeMap().find("bip01");
         if (root == getNodeMap().end())
             return;
-        std::array<FootIkController::Leg, 2> legs;
-        constexpr std::array<std::string_view, 2> sides{ "l", "r" };
-        for (std::size_t i = 0; i < legs.size(); ++i)
+        // Hind legs (an NPC's legs): thigh, calf, foot, the guar's horselink riding with the calf; front legs of
+        // creatures on all fours: upper arm, forearm, hand. Whether a creature's front legs are legs is decided once
+        // it is animated (updateFootIk). Knees bend forward, elbows back.
+        std::vector<FootIkController::Leg> legs;
+        const bool creature = mPtr.getType() == ESM::Creature::sRecordId;
+        for (const bool front : { false, true })
         {
-            const std::string side(sides[i]);
-            legs[i].mThigh = animatedBone("bip01 " + side + " thigh");
-            legs[i].mCalf = animatedBone("bip01 " + side + " calf");
-            legs[i].mFoot = animatedBone("bip01 " + side + " foot");
-            auto toe = getNodeMap().find("bip01 " + side + " toe0");
-            if (toe != getNodeMap().end())
-                legs[i].mToe = toe->second;
-            if (!legs[i].mThigh || !legs[i].mCalf || !legs[i].mFoot || legs[i].mThigh->getNumParents() == 0)
-                return;
+            if (front && !creature)
+                break;
+            for (const char* side : { "l", "r" })
+            {
+                const std::string prefix = std::string("bip01 ") + side + " ";
+                FootIkController::Leg leg;
+                leg.mThigh = animatedBone(prefix + (front ? "upperarm" : "thigh"));
+                leg.mCalf = animatedBone(prefix + (front ? "forearm" : "calf"));
+                leg.mFoot = animatedBone(prefix + (front ? "hand" : "foot"));
+                if (!front)
+                {
+                    leg.mLink = animatedBone(prefix + "horselink");
+                    leg.mToe = bone(prefix + "toe0");
+                }
+                leg.mFront = front;
+                leg.mBendHint = osg::Vec3f(0.f, front ? -1.f : 1.f, 0.f);
+                if (!leg.mThigh || !leg.mCalf || !leg.mFoot || leg.mThigh->getNumParents() == 0)
+                {
+                    if (!front)
+                        return;
+                    legs.resize(2);
+                    break;
+                }
+                legs.push_back(leg);
+            }
         }
+        // Controllers are rebuilt whenever the animation changes: the kind, bends and ground found so far stay.
+        if (mFootIkKind == FootIkKind::Upright && legs.size() > 2)
+            legs.resize(2);
+        if (mFootIkHints.size() == legs.size())
+            for (std::size_t i = 0; i < legs.size(); ++i)
+                legs[i].mBendHint = mFootIkHints[i];
         mFootIk = new FootIkController(mObjectRoot.get(), legs);
         root->second->addUpdateCallback(mFootIk);
         mActiveControllers.emplace_back(root->second, mFootIk);
+        if (mFootIkGround.size() != legs.size())
+        {
+            mFootIkGround.assign(legs.size(), 0.f);
+            mFootIkNormal.assign(legs.size(), osg::Vec3f(0.f, 0.f, 1.f));
+            mFootIkHit.assign(legs.size(), 0.f);
+            mFootIkHitNormal.assign(legs.size(), osg::Vec3f(0.f, 0.f, 1.f));
+            mFootIkProbes.assign(legs.size(), osg::Vec3f());
+            mFootIkProbed = false;
+        }
     }
 
     void ActorAnimation::updateFootIk(float duration)
     {
         if (!mFootIkTransform)
             return;
-        // Rays under each foot every frame, for NPCs on the ground near the player: the body lowered to the lower
-        // foot's ground (it stands on its collision box, which rests on the highest ground under it), the other leg
-        // bent to its own ground, both feet turned to their slopes while planted. Eased in and out over a few frames;
-        // taken at once after a teleport.
+        // Rays under each foot, for actors on the ground near the player: the body lowered to the lowest foot's
+        // ground (it stands on its collision box, which rests on the highest ground under it), the other legs bent to
+        // their own ground, feet turned to their slopes while planted. Ground is measured from the body's own ground
+        // plane (tilted on a slope for creatures on all fours). Eased in and out over a few frames; taken at once
+        // after a teleport.
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const osg::Vec3f origin = mPtr.getRefData().getPosition().asVec3();
         const MWMechanics::CreatureStats& stats = mPtr.getClass().getCreatureStats(mPtr);
         const MWWorld::Ptr player = MWMechanics::getPlayer();
-        const bool wanted = mFootIk && mPtr.isInCell() && !stats.isDead() && !stats.getKnockedDown()
-            && world->isOnGround(mPtr) && !world->isSwimming(mPtr) && !world->isFlying(mPtr)
+        const bool wanted = mFootIk && mFootIkKind != FootIkKind::None && mPtr.isInCell() && !stats.isDead()
+            && !stats.getKnockedDown() && world->isOnGround(mPtr) && !world->isSwimming(mPtr)
+            && !world->isFlying(mPtr)
             && (origin - player.getRefData().getPosition().asVec3()).length2() < 2000.f * 2000.f;
         const bool moved = (origin - mFootIkPosition).length2() > 256.f * 256.f;
         mFootIkPosition = origin;
@@ -733,28 +788,81 @@ namespace MWRender
         if (!mFootIk)
             return;
 
+        std::vector<FootIkController::Leg>& legs = mFootIk->getLegs();
+        const std::size_t count = legs.size();
+        const osg::Node* modelRoot = mObjectRoot.get();
+
+        // A creature's kind, once it has been animated for half a second: on all fours when its hands are below 40%
+        // of its hip height (its front legs then are legs and it keeps half its slope tilt), else upright like an NPC.
+        if (mFootIkKind == FootIkKind::Unknown)
+        {
+            mFootIkAge += duration;
+            if (mFootIkAge < 0.5f)
+                return;
+            const float hip = FootIkController::modelMatrix(legs[0].mThigh, modelRoot).getTrans().z();
+            mFootIkScale = std::clamp(hip / 50.f, 0.4f, 4.f);
+            mFootIkKind = FootIkKind::Upright;
+            if (count == 4)
+            {
+                const float hand = FootIkController::modelMatrix(legs[2].mFoot, modelRoot).getTrans().z();
+                if (hip > 1.f && hand < 0.4f * hip)
+                    mFootIkKind = FootIkKind::AllFours;
+                else
+                    legs.resize(2);
+            }
+            // Bend each leg the way its animation bends it.
+            for (FootIkController::Leg& leg : legs)
+            {
+                const osg::Vec3f a = FootIkController::modelMatrix(leg.mThigh, modelRoot).getTrans();
+                const osg::Vec3f b = FootIkController::modelMatrix(leg.mCalf, modelRoot).getTrans();
+                const osg::Vec3f c = FootIkController::modelMatrix(leg.mFoot, modelRoot).getTrans();
+                osg::Vec3f line = c - a;
+                line.normalize();
+                const osg::Vec3f offset = (b - a) - line * ((b - a) * line);
+                if (std::abs(offset.y()) > 0.05f * (b - a).length())
+                    leg.mBendHint = osg::Vec3f(0.f, offset.y() > 0.f ? 1.f : -1.f, 0.f);
+            }
+            mFootIkHints.clear();
+            for (const FootIkController::Leg& leg : legs)
+                mFootIkHints.push_back(leg.mBendHint);
+            const std::size_t size = legs.size();
+            mFootIkGround.resize(size, 0.f);
+            mFootIkNormal.resize(size, osg::Vec3f(0.f, 0.f, 1.f));
+            mFootIkHit.resize(size, 0.f);
+            mFootIkHitNormal.resize(size, osg::Vec3f(0.f, 0.f, 1.f));
+            mFootIkProbes.resize(size);
+            mFootIkProbed = false;
+            if (mFootIkKind == FootIkKind::AllFours)
+                mSlopeTiltShare = 0.5f;
+            else if (mPtr.getType() == ESM::Creature::sRecordId)
+                mSlopeTiltShare = 0.f;
+            return;
+        }
+
         // Under the middle of each foot (between the ankle and the ball of the foot), where it was last frame. Most
         // of a town stands still: while the actor keeps its place and heading and its feet stay within two units, the
         // ground found last stays (no rays).
-        std::array<FootIkController::Leg, 2>& legs = mFootIk->getLegs();
-        std::array<osg::Vec3f, 2> probes;
-        for (std::size_t i = 0; i < legs.size(); ++i)
+        const float scale = mFootIkScale;
+        std::vector<osg::Vec3f> probes(count);
+        for (std::size_t i = 0; i < count; ++i)
         {
-            probes[i] = FootIkController::modelMatrix(legs[i].mFoot, mObjectRoot.get()).getTrans();
+            probes[i] = FootIkController::modelMatrix(legs[i].mFoot, modelRoot).getTrans();
             if (legs[i].mToe)
-                probes[i]
-                    = (probes[i] + FootIkController::modelMatrix(legs[i].mToe, mObjectRoot.get()).getTrans()) * 0.5f;
+                probes[i] = (probes[i] + FootIkController::modelMatrix(legs[i].mToe, modelRoot).getTrans()) * 0.5f;
         }
         const float yaw = mPtr.getRefData().getPosition().rot[2];
-        const bool still = mFootIkProbed && (origin - mFootIkProbeOrigin).length2() < 0.25f
-            && std::abs(yaw - mFootIkProbeYaw) < 0.01f && (probes[0] - mFootIkProbes[0]).length2() < 4.f
-            && (probes[1] - mFootIkProbes[1]).length2() < 4.f;
+        bool still = mFootIkProbed && (origin - mFootIkProbeOrigin).length2() < 0.25f
+            && std::abs(yaw - mFootIkProbeYaw) < 0.01f && mSlopeUpright;
+        for (std::size_t i = 0; still && i < count; ++i)
+            still = (probes[i] - mFootIkProbes[i]).length2() < 4.f * scale * scale;
         if (!still)
         {
             const osg::NodePathList paths = mObjectRoot->getParentalNodePaths();
             if (paths.empty())
                 return;
-            const osg::Matrix toWorld = osg::computeLocalToWorld(paths[0]);
+            // Model to world without this transform's own lowering: the body's ground plane is model z = 0.
+            const osg::Matrix toWorld
+                = osg::Matrix::translate(0.f, 0.f, -mFootIkDrop) * osg::computeLocalToWorld(paths[0]);
             mFootIkToModel = toWorld.getRotate().inverse();
             mFootIkProbes = probes;
             mFootIkProbeOrigin = origin;
@@ -763,55 +871,68 @@ namespace MWRender
             const MWPhysics::RayCastingInterface* rays = world->getRayCasting();
             constexpr int mask
                 = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
-            for (std::size_t i = 0; i < legs.size(); ++i)
+            for (std::size_t i = 0; i < count; ++i)
             {
                 const osg::Vec3f at = probes[i] * toWorld;
+                const float plane = osg::Vec3f(probes[i].x(), probes[i].y(), 0.f) * toWorld * osg::Vec3f(0, 0, 1);
                 mFootIkHit[i] = 0.f;
                 mFootIkHitNormal[i] = osg::Vec3f(0.f, 0.f, 1.f);
-                const MWPhysics::RayCastingResult hit = rays->castRay(osg::Vec3f(at.x(), at.y(), origin.z() + 50.f),
-                    osg::Vec3f(at.x(), at.y(), origin.z() - 80.f), { mPtr }, {}, mask);
+                const MWPhysics::RayCastingResult hit
+                    = rays->castRay(osg::Vec3f(at.x(), at.y(), plane + 50.f * scale),
+                        osg::Vec3f(at.x(), at.y(), plane - 80.f * scale), { mPtr }, {}, mask);
                 if (hit.mHit)
                 {
-                    mFootIkHit[i] = std::clamp(hit.mHitPos.z() - origin.z(), -60.f, 50.f);
+                    mFootIkHit[i] = std::clamp(hit.mHitPos.z() - plane, -60.f * scale, 50.f * scale);
                     mFootIkHitNormal[i] = hit.mHitNormal;
                 }
             }
         }
+        const osg::Quat& toModel = mFootIkToModel;
         const float blend = moved ? 1.f : 1.f - std::exp(-duration / 0.06f);
-        for (std::size_t i = 0; i < legs.size(); ++i)
+        float drop = 0.f;
+        for (std::size_t i = 0; i < count; ++i)
         {
             mFootIkGround[i] += (mFootIkHit[i] - mFootIkGround[i]) * blend;
             mFootIkNormal[i] += (mFootIkHitNormal[i] - mFootIkNormal[i]) * blend;
             mFootIkNormal[i].normalize();
+            drop = std::min(drop, mFootIkGround[i]);
         }
-        const osg::Quat& toModel = mFootIkToModel;
-
-        const float drop = std::clamp(std::min({ 0.f, mFootIkGround[0], mFootIkGround[1] }), -40.f, 0.f);
-        for (std::size_t i = 0; i < legs.size(); ++i)
+        drop = std::max(drop, -40.f * scale);
+        for (std::size_t i = 0; i < count; ++i)
         {
-            legs[i].mLift = std::clamp(mFootIkGround[i] - drop, 0.f, 40.f) * mFootIkWeight;
-            // A planted foot (its animated ankle low) turns to the slope, at most 30 degrees.
-            const float planted = 1.f - std::clamp((legs[i].mAnimatedAnkle.z() - 14.f) / 12.f, 0.f, 1.f);
+            FootIkController::Leg& leg = legs[i];
+            leg.mLift = std::clamp(mFootIkGround[i] - drop, 0.f, 40.f * scale) * mFootIkWeight;
+            // A planted foot (its animated ankle within 7 units of the lowest it goes) turns to the slope, at most
+            // 30 degrees.
+            leg.mRestHeight = std::min(leg.mRestHeight + duration * 2.f * scale, leg.mAnimatedAnkle.z());
+            const float planted
+                = 1.f - std::clamp((leg.mAnimatedAnkle.z() - leg.mRestHeight - 7.f * scale) / (12.f * scale), 0.f, 1.f);
             const osg::Vec3f normal = toModel * mFootIkNormal[i];
             const float angle = std::min(std::acos(std::clamp(normal.z(), -1.f, 1.f)), osg::DegreesToRadians(30.f));
             osg::Vec3f axis = osg::Vec3f(0.f, 0.f, 1.f) ^ normal;
             const float weight = planted * mFootIkWeight;
             if (axis.normalize() > 1e-4f && angle * weight > 1e-3f)
-                legs[i].mTilt = osg::Quat(angle * weight, axis);
+                leg.mTilt = osg::Quat(angle * weight, axis);
             else
-                legs[i].mTilt = osg::Quat();
+                leg.mTilt = osg::Quat();
         }
-        mFootIkTransform->setMatrix(osg::Matrix::translate(0.f, 0.f, drop * mFootIkWeight));
+        mFootIkDrop = drop * mFootIkWeight;
+        mFootIkTransform->setMatrix(osg::Matrix::translate(0.f, 0.f, mFootIkDrop));
         mFootIk->setActive(true);
 
         static const bool log = std::getenv("OPENMW_FOOT_IK_LOG") != nullptr;
         if (log && (mFootIkLogTimer -= duration) <= 0.f)
         {
             mFootIkLogTimer = 1.f;
-            Log(Debug::Info) << "FootIk " << mPtr.getCellRef().getRefId() << " ground " << mFootIkGround[0] << " "
-                             << mFootIkGround[1] << " drop " << drop << " lift " << legs[0].mLift << " "
-                             << legs[1].mLift << " ankle " << legs[0].mAnimatedAnkle.z() << " "
-                             << legs[1].mAnimatedAnkle.z() << " weight " << mFootIkWeight;
+            Log(Debug::Info) << "FootIk " << mPtr.getCellRef().getRefId() << " kind "
+                             << static_cast<int>(mFootIkKind) << " legs " << count << " scale " << scale << " ground "
+                             << mFootIkGround[0] << " " << mFootIkGround[1]
+                             << (count == 4 ? " " + std::to_string(mFootIkGround[2]) + " "
+                                         + std::to_string(mFootIkGround[3])
+                                            : std::string())
+                             << " drop " << drop << " lift " << legs[0].mLift << " " << legs[1].mLift << " ankle "
+                             << legs[0].mAnimatedAnkle.z() << " " << legs[1].mAnimatedAnkle.z() << " weight "
+                             << mFootIkWeight;
         }
     }
 
@@ -889,6 +1010,13 @@ namespace MWRender
             }
             if (!onTerrain && contact)
                 normal = *contact;
+        }
+        // Creatures on all fours with foot IK tilt half the slope (their legs take the rest); upright ones not at all.
+        if (!dead && mFootIkWeight > 0.f && mSlopeTiltShare < 1.f)
+        {
+            const float share = 1.f - mFootIkWeight * (1.f - mSlopeTiltShare);
+            normal = osg::Vec3f(0.f, 0.f, 1.f) * (1.f - share) + normal * share;
+            normal.normalize();
         }
         const osg::Quat tilt = mSlope.update(normal, yaw, duration, params);
         mSlopeNormal = normal;

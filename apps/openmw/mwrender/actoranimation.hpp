@@ -3,6 +3,7 @@
 
 #include <array>
 #include <map>
+#include <vector>
 
 #include <osg/MatrixTransform>
 #include <osg/ref_ptr>
@@ -104,23 +105,36 @@ namespace MWRender
         bool mSlopeUpright = true; // transform currently identity
         bool mSlopeDebug = false;
 
+        enum class FootIkKind
+        {
+            None,
+            Unknown, // a creature not yet seen animated
+            Upright, // two legs: NPCs, bipeds, creatures standing up
+            AllFours, // four legs, half the slope tilt
+        };
         osg::ref_ptr<osg::Group> mFootIkParent;
         osg::ref_ptr<osg::MatrixTransform> mFootIkTransform; // lowers the body
         osg::ref_ptr<FootIkController> mFootIk;
-        std::array<float, 2> mFootIkGround{ 0.f, 0.f }; // ground under each foot, relative to the actor's origin
-        std::array<osg::Vec3f, 2> mFootIkNormal{ osg::Vec3f(0.f, 0.f, 1.f), osg::Vec3f(0.f, 0.f, 1.f) };
-        osg::Vec3f mFootIkPosition;
-        // where the rays were last cast (the actor's origin and yaw, each probe in model space) and the rotation into
-        // model space then: an actor standing still keeps its ground without casting again
-        std::array<osg::Vec3f, 2> mFootIkProbes;
-        std::array<float, 2> mFootIkHit{ 0.f, 0.f }; // the rays' ground and normals, which the smoothed ones follow
-        std::array<osg::Vec3f, 2> mFootIkHitNormal{ osg::Vec3f(0.f, 0.f, 1.f), osg::Vec3f(0.f, 0.f, 1.f) };
+        FootIkKind mFootIkKind = FootIkKind::None;
+        std::vector<osg::Vec3f> mFootIkHints; // each leg's bend, from its animation
+        std::vector<float> mFootIkGround; // ground under each foot, from the body's ground plane, smoothed
+        std::vector<osg::Vec3f> mFootIkNormal;
+        // where the rays were last cast (the actor's origin and yaw, each probe in model space), what they found and
+        // the rotation into model space then: an actor standing still keeps its ground without casting again
+        std::vector<osg::Vec3f> mFootIkProbes;
+        std::vector<float> mFootIkHit;
+        std::vector<osg::Vec3f> mFootIkHitNormal;
         osg::Vec3f mFootIkProbeOrigin;
-        float mFootIkProbeYaw = 0.f;
+        osg::Vec3f mFootIkPosition;
         osg::Quat mFootIkToModel;
-        bool mFootIkProbed = false;
+        float mFootIkProbeYaw = 0.f;
         float mFootIkWeight = 0.f;
+        float mFootIkDrop = 0.f; // the lowering now applied
+        float mFootIkScale = 1.f; // hip height / 50
+        float mFootIkAge = 0.f;
         float mFootIkLogTimer = 0.f;
+        float mSlopeTiltShare = 1.f;
+        bool mFootIkProbed = false;
     };
 
 }

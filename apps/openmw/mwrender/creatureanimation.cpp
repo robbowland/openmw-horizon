@@ -44,11 +44,18 @@ namespace MWRender
     }
 
 
+    void CreatureAnimation::addControllers()
+    {
+        Animation::addControllers();
+        addFootIkController();
+    }
+
     osg::Vec3f CreatureAnimation::runAnimation(float duration)
     {
         // Root motion remains in model coordinates, independent of visual tilt.
         const osg::Vec3f movement = ActorAnimation::runAnimation(duration);
         updateSlopePose(duration);
+        updateFootIk(duration);
         return movement;
     }
 
@@ -278,12 +285,14 @@ namespace MWRender
         Animation::addControllers();
         if (mObjectRoot)
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
+        addFootIkController();
     }
 
     osg::Vec3f CreatureWeaponAnimation::runAnimation(float duration)
     {
         osg::Vec3f ret = Animation::runAnimation(duration);
         updateSlopePose(duration);
+        updateFootIk(duration);
 
         WeaponAnimation::configureControllers(mPtr.getRefData().getPosition().rot[0] + getBodyPitchRadians());
 
