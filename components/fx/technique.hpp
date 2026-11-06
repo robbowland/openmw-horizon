@@ -152,6 +152,9 @@ namespace Fx
 
         bool getLights() const { return mLights; }
 
+        // omw_SamplerRainOcclusion: the top-down depth of what covers the ground round the camera
+        bool getRainOcclusion() const { return mRainOcclusion; }
+
         const PassList& getPasses() { return mPasses; }
 
         const TexList& getTextures() const { return mTextures; }
@@ -290,6 +293,7 @@ namespace Fx
         bool mHDR;
         bool mNormals;
         bool mLights;
+        bool mRainOcclusion;
         int mWidth;
         int mHeight;
 

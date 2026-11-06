@@ -280,7 +280,7 @@ namespace MWRender
 
         mUnderwaterSwitch = new UnderwaterSwitchCallback(mSkyRootNode);
 
-        mPrecipitationOcclusion = Settings::shaders().mWeatherParticleOcclusion;
+        mPrecipitationOcclusion = Settings::shaders().mWeatherParticleOcclusion || Settings::shaders().mRainCover;
         mPrecipitationOccluder = std::make_unique<PrecipitationOccluder>(mSkyRootNode, parentNode, rootNode, camera);
     }
 
@@ -461,7 +461,8 @@ namespace MWRender
         mCounter = nullptr;
         mRainParticleSystem = nullptr;
         mRainShooter = nullptr;
-        mPrecipitationOccluder->disable();
+        if (!mKeepCover)
+            mPrecipitationOccluder->disable();
     }
 
     SkyManager::~SkyManager()
@@ -546,6 +547,27 @@ namespace MWRender
             mAtmosphereNightNode->setAttitude(osg::Quat(rollAngle, osg::Vec3f(0, 0, 1)));
         }
         mPrecipitationOccluder->update();
+
+        // Rain falls along the wind, leaning by its speed as it gusts: the way the grass leans and the water's waves
+        // run (TURBOGRASS, Rafael's water: towards -0.53, 0.848). A drop's horizontal speed is the wind's, so it leans
+        // atan(1.4 x Weather_*_Wind_Speed) from vertical (rain 0.3: 23 degrees, thunderstorm 0.5: 35), at most 45. Gusts
+        // are the engine's wind (8 x that speed, wandering between half and twice it every frame), smoothed over
+        // 1.5 s and softened to between 0.7 and 1.4 times the lean's wind.
+        if (mRainShooter)
+        {
+            static const osg::Vec2f windDirection = osg::Vec2f(-0.53f, 0.848f) / osg::Vec2f(-0.53f, 0.848f).length();
+            const float gust
+                = mBaseWindSpeed > 0.f ? std::clamp(mWindSpeed / (8.f * mBaseWindSpeed), 0.5f, 2.f) : 1.f;
+            mGust += (gust - mGust) * std::min(1.f, duration / 1.5f);
+            const float lean
+                = std::min(std::atan(1.4f * mBaseWindSpeed * std::sqrt(mGust)), static_cast<float>(osg::PI_4));
+            const float slope = std::tan(lean);
+            mRainShooter->setVelocity(osg::Vec3f(
+                windDirection.x() * mRainSpeed * slope, windDirection.y() * mRainSpeed * slope, -mRainSpeed));
+            // a streak hangs along -z; turning it about x moves its lower end towards -y, about y towards +x
+            mRainShooter->setAngles(
+                osg::Vec3f(-std::atan(windDirection.y() * slope), std::atan(windDirection.x() * slope), 0.f));
+        }
     }
 
     void SkyManager::setEnabled(bool enabled)
@@ -659,7 +681,7 @@ namespace MWRender
                     mSkyNode->removeChild(mParticleNode);
                     mParticleNode = nullptr;
                 }
-                if (mRainEffect.empty())
+                if (mRainEffect.empty() && !mKeepCover)
                 {
                     mPrecipitationOccluder->disable();
                 }
@@ -816,6 +838,22 @@ namespace MWRender
             quat.makeRotate(weather.getStormParticleRotation(), mStormParticleDirection);
             mParticleNode->setAttitude(quat);
         }
+    }
+
+    void SkyManager::setWetness(float wetness)
+    {
+        const bool wet = mPrecipitationOcclusion && wetness > 0.01f;
+        if (wet == mKeepCover)
+            return;
+        mKeepCover = wet;
+        if (wet)
+        {
+            mPrecipitationOccluder->enable();
+            if (!mPrecipitationOccluder->isActive())
+                mPrecipitationOccluder->updateRange(osg::Vec3f(1024, 1024, 800));
+        }
+        else if (!mRainNode && !mParticleNode)
+            mPrecipitationOccluder->disable();
     }
 
     float SkyManager::getBaseWindSpeed() const

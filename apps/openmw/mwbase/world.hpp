@@ -428,6 +428,9 @@ namespace MWBase
 
         virtual float getWindSpeed() const = 0;
 
+        /// How wet the world out of doors is (0 dry, 1 soaked); 0 indoors.
+        virtual float getWetness() const = 0;
+
         virtual void getContainersOwnedBy(const MWWorld::ConstPtr& npc, std::vector<MWWorld::Ptr>& out) = 0;
         ///< get all containers in active cells owned by this Npc
         virtual void getItemsOwnedBy(const MWWorld::ConstPtr& npc, std::vector<MWWorld::Ptr>& out) = 0;

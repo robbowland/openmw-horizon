@@ -468,6 +468,7 @@ namespace MWRender
 
         mSky = std::make_unique<SkyManager>(
             sceneRoot, mRootNode, mViewer->getCamera(), resourceSystem->getSceneManager(), mSkyBlending);
+        mPostProcessor->setRainOcclusionTexture(mSky->getPrecipitationOccluder().getDepthTexture());
         if (mSkyBlending)
         {
             int skyTextureUnit = mResourceSystem->getSceneManager()->getShaderManager().reserveGlobalTextureUnits(
@@ -1010,6 +1011,27 @@ namespace MWRender
         stateUpdater->setNextWeatherId(world->getNextWeatherScriptId());
         stateUpdater->setWeatherTransition(world->getWeatherTransition());
         stateUpdater->setWindSpeed(world->getWindSpeed());
+        const float wetness = world->getWetness();
+        mSky->setWetness(wetness);
+        stateUpdater->setWetness(wetness);
+        const PrecipitationOccluder& cover = mSky->getPrecipitationOccluder();
+        stateUpdater->setRainOcclusion(cover.isActive(), cover.getDepthSpaceMatrix());
+        static const bool coverQA = std::getenv("OPENMW_RAIN_COVER_QA") != nullptr; // logs the cover map's placement
+        if (coverQA)
+        {
+            static int frames = 0;
+            if (++frames % 120 == 0)
+            {
+                const osg::Matrixf m = cover.getDepthSpaceMatrix();
+                const osg::Vec3f eye = mCamera->getPosition();
+                const osg::Vec3f ground = eye - osg::Vec3f(0, 0, 170);
+                const osg::Vec3f a = ground * m;
+                const osg::Vec3f b = (ground + osg::Vec3f(0, 0, 1)) * m;
+                Log(Debug::Info) << "RAIN_COVER active=" << cover.isActive() << " wetness=" << wetness << " eye=" << eye.x()
+                                 << "," << eye.y() << "," << eye.z() << " groundNdc=" << a.x() << "," << a.y() << ","
+                                 << a.z() << " perUnitNdc=" << (a.z() - b.z());
+            }
+        }
         stateUpdater->setSkyColor(mSky->getSkyColor());
         mPostProcessor->setUnderwaterFlag(isUnderwater);
     }

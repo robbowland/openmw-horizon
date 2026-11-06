@@ -99,6 +99,11 @@ namespace MWRender
 
         float getBaseWindSpeed() const;
 
+        // keeps the cover's depth drawn while the ground is wet (it dries where the rain reached)
+        void setWetness(float wetness);
+
+        const PrecipitationOccluder& getPrecipitationOccluder() const { return *mPrecipitationOccluder; }
+
         void setSunglare(bool enabled);
 
         SceneUtil::RTTNode* getSkyRTT() { return mSkyRTT.get(); }
@@ -178,6 +183,7 @@ namespace MWRender
         float mRainEntranceSpeed;
         int mRainMaxRaindrops;
         float mWindSpeed;
+        float mGust = 1.f; // the engine wind's ratio to its target, smoothed: gusts for the rain's lean
         float mBaseWindSpeed;
 
         float mPrecipitationAlpha;
@@ -187,6 +193,7 @@ namespace MWRender
         osg::ref_ptr<SceneUtil::RTTNode> mSkyRTT;
 
         bool mPrecipitationOcclusion = false;
+        bool mKeepCover = false;
         bool mParticleOcclusion = false;
         bool mCreated = false;
         bool mIsStorm = false;

@@ -21,6 +21,13 @@ namespace MWRender
 
         void updateRange(const osg::Vec3f range);
 
+        // the top-down depth of what covers the ground round the camera, for the post-process (wet only what is open
+        // to the sky): world to its clip space, and whether it is being drawn
+        osg::Texture2D* getDepthTexture() const { return mDepthTexture.get(); }
+        osg::Matrixf getDepthSpaceMatrix() const;
+        bool isActive() const { return mEnabled && mRange.has_value(); }
+        bool isEnabled() const { return mEnabled; }
+
     private:
         osg::Group* mSkyNode;
         osg::Group* mSceneNode;
@@ -30,6 +37,7 @@ namespace MWRender
         osg::ref_ptr<osg::Camera> mSceneCamera;
         osg::ref_ptr<osg::Texture2D> mDepthTexture;
         std::optional<osg::Vec3f> mRange;
+        bool mEnabled = false;
     };
 }
 

@@ -131,6 +131,13 @@ namespace MWRender
 
         osg::ref_ptr<Fx::StateUpdater> getStateUpdater() { return mStateUpdater; }
 
+        // the sky's top-down cover depth, for techniques with pass_rain_occlusion
+        void setRainOcclusionTexture(osg::Texture2D* texture)
+        {
+            mRainOcclusionTexture = texture;
+            dirtyTechniques();
+        }
+
         const TechniqueList& getTechniques() { return mTechniques; }
 
         const TechniqueList& getTemplates() const { return mTemplates; }
@@ -272,6 +279,7 @@ namespace MWRender
         int mSamples;
 
         osg::ref_ptr<Fx::StateUpdater> mStateUpdater;
+        osg::ref_ptr<osg::Texture2D> mRainOcclusionTexture;
         osg::ref_ptr<PingPongCull> mPingPongCull;
         std::array<osg::ref_ptr<PingPongCanvas>, 2> mCanvases;
         osg::ref_ptr<TransparentDepthBinCallback> mTransparentDepthPostPass;

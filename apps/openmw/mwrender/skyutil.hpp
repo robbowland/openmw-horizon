@@ -341,10 +341,12 @@ namespace MWRender
 
         void setVelocity(const osg::Vec3f& velocity);
         void setAngle(float angle);
+        // the drops' rotation about x and y: streaks along a wind from any direction
+        void setAngles(const osg::Vec3f& angles) { mAngles = angles; }
 
     private:
         osg::Vec3f mVelocity;
-        float mAngle;
+        osg::Vec3f mAngles;
     };
 
     class ModVertexAlphaVisitor : public osg::NodeVisitor

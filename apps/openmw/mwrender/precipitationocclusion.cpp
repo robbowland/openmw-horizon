@@ -1,5 +1,6 @@
 #include "precipitationocclusion.hpp"
 
+#include <algorithm>
 #include <cassert>
 
 #include <osgUtil/CullVisitor>
@@ -91,7 +92,9 @@ namespace MWRender
         , mRootNode(rootNode)
         , mSceneCamera(camera)
     {
-        constexpr int rttSize = 256;
+        // the post-process wets only what is open to the sky (pass_rain_occlusion), so the map reaches past the
+        // particles' few metres: 3000 units round the camera, 3 units a texel
+        constexpr int rttSize = 1024;
 
         mDepthTexture = new osg::Texture2D;
         mDepthTexture->setTextureSize(rttSize, rttSize);
@@ -152,8 +155,16 @@ namespace MWRender
             osg::Vec3(pos.x(), pos.y(), zmax), osg::Vec3(pos.x(), pos.y(), zmin), osg::Vec3(0, 1, 0));
     }
 
+    osg::Matrixf PrecipitationOccluder::getDepthSpaceMatrix() const
+    {
+        return mCamera->getViewMatrix() * mCamera->getProjectionMatrix();
+    }
+
     void PrecipitationOccluder::enable()
     {
+        if (mEnabled)
+            return;
+        mEnabled = true;
         mSkyCullCallback = new PrecipitationOcclusionUpdater(mDepthTexture);
         mSkyNode->addCullCallback(mSkyCullCallback);
         mCamera->setCullCallback(new DepthCameraUpdater);
@@ -164,6 +175,7 @@ namespace MWRender
 
     void PrecipitationOccluder::disable()
     {
+        mEnabled = false;
         mSkyNode->removeCullCallback(mSkyCullCallback);
         mCamera->setCullCallback(nullptr);
         mSkyCullCallback = nullptr;
@@ -178,6 +190,9 @@ namespace MWRender
         assert(range.y() != 0);
         assert(range.z() != 0);
         const osg::Vec3f margin = { -50, -50, 0 };
+        constexpr float coverRange = 3000.f;
         mRange = range - margin;
+        mRange->x() = std::max(mRange->x(), coverRange);
+        mRange->y() = std::max(mRange->y(), coverRange);
     }
 }

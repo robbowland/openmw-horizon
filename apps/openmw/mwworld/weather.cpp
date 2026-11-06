@@ -884,6 +884,9 @@ namespace MWWorld
             updateWeatherTransitions(duration);
         }
 
+        // before the interior return: the world out of doors keeps drying while the player is inside
+        updateWetness(time);
+
         bool isDay = time.getHour() >= mSunriseTime && time.getHour() <= mTimeSettings.mNightStart;
         if (isExterior && !isDay)
             mNightDayMode = ExteriorNight;
@@ -1195,9 +1198,44 @@ namespace MWWorld
         return false;
     }
 
+    void WeatherManager::updateWetness(const TimeStamp& time)
+    {
+        // Rain wets what it falls on in minutes and it dries over hours (game time, so waiting and sleeping count):
+        // an exponential approach to how much it is raining now, faster wetting than drying. A rainy weather is one
+        // with rain particles (rain, thunderstorm); a transition weighs the two weathers.
+        const auto raining = [&](ESM::RefId id) {
+            const Weather* weather = mWeatherStore->search(id);
+            return weather != nullptr && !weather->mRainEffect.empty() ? 1.f : 0.f;
+        };
+        float target = raining(mCurrentWeather);
+        if (mWeatherStore->search(mNextWeather) != nullptr)
+            target = target * mTransitionFactor + raining(mNextWeather) * (1.f - mTransitionFactor);
+        const double hours = time.getDay() * 24.0 + time.getHour();
+        if (mWetness < 0.f)
+            mWetness = target;
+        else if (hours > mWetnessHours)
+        {
+            constexpr double wetting = 0.1; // game hours: 12 s of real time at the usual time scale
+            constexpr double drying = 0.75; // dry after about three hours
+            const double tau = target > mWetness ? wetting : drying;
+            mWetness = target + (mWetness - target) * static_cast<float>(std::exp(-(hours - mWetnessHours) / tau));
+        }
+        mWetnessHours = hours;
+    }
+
+    float WeatherManager::getWetness() const
+    {
+        // QA: OPENMW_WETNESS_QA=<0..1> holds it (the look of the ground drying, in any weather)
+        static const char* const fixed = std::getenv("OPENMW_WETNESS_QA");
+        if (fixed != nullptr)
+            return std::clamp(static_cast<float>(std::atof(fixed)), 0.f, 1.f);
+        return mWetness < 0.f ? 0.f : mWetness;
+    }
+
     void WeatherManager::clear()
     {
         stopSounds();
+        mWetness = -1.f;
 
         mCurrentRegion = ESM::RefId();
         mTimePassed = 0.0f;

@@ -690,6 +690,14 @@ namespace MWRender
                 node.mRootStateSet->addUniform(new osg::Uniform(texture->getName().c_str(), texUnit++));
             }
 
+            // the cover's top-down depth, only for the techniques that ask (a unit for every technique would move
+            // every effect's textures up one, past macOS's 16 for some)
+            if (technique->getRainOcclusion() && mRainOcclusionTexture)
+            {
+                node.mRootStateSet->setTextureAttribute(texUnit, mRainOcclusionTexture);
+                node.mRootStateSet->addUniform(new osg::Uniform("omw_SamplerRainOcclusion", texUnit++));
+            }
+
             // user-defined uniforms
             for (auto& uniform : technique->getUniformMap())
             {

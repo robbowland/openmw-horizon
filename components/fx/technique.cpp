@@ -71,6 +71,7 @@ namespace Fx
         mHDR = false;
         mNormals = false;
         mLights = false;
+        mRainOcclusion = false;
         mEnabled = true;
         mPassMap.clear();
         mPasses.clear();
@@ -250,6 +251,8 @@ namespace Fx
                 mNormals = parseBool() && mSupportsNormals;
             else if (key == "pass_lights")
                 mLights = parseBool();
+            else if (key == "pass_rain_occlusion")
+                mRainOcclusion = parseBool();
             else if (key == "glsl_profile")
             {
                 expect<Lexer::String>();

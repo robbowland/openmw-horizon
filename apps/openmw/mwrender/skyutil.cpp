@@ -1081,14 +1081,14 @@ namespace MWRender
     }
 
     RainShooter::RainShooter()
-        : mAngle(0.f)
+        : mAngles(0.f, 0.f, 0.f)
     {
     }
 
     void RainShooter::shoot(osgParticle::Particle* particle) const
     {
         particle->setVelocity(mVelocity);
-        particle->setAngle(osg::Vec3f(-mAngle, 0.f, 0.f));
+        particle->setAngle(mAngles);
     }
 
     void RainShooter::setVelocity(const osg::Vec3f& velocity)
@@ -1098,7 +1098,7 @@ namespace MWRender
 
     void RainShooter::setAngle(float angle)
     {
-        mAngle = angle;
+        mAngles = osg::Vec3f(-angle, 0.f, 0.f);
     }
 
     osg::Object* RainShooter::cloneType() const

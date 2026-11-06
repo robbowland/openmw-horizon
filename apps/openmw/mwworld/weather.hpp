@@ -441,6 +441,9 @@ namespace MWWorld
 
         float getTransitionFactor() const { return mTransitionFactor; }
 
+        // how wet the world out of doors is, 0 dry to 1 soaked: it wets in rain and dries after, by game time
+        float getWetness() const;
+
         bool useTorches(float hour) const;
 
         float getSunPercentage(float hour) const;
@@ -489,6 +492,8 @@ namespace MWWorld
         bool mFastForward;
         float mWeatherUpdateTime;
         float mTransitionFactor;
+        float mWetness = -1.f; // below 0: not yet known (a new game or a load), taken at once from the weather
+        double mWetnessHours = 0.0;
         NightDayMode mNightDayMode;
         ESM::RefId mCurrentWeather;
         ESM::RefId mNextWeather;
@@ -509,6 +514,7 @@ namespace MWWorld
         void forceWeather(ESM::RefId weatherID);
 
         bool inTransition() const;
+        void updateWetness(const TimeStamp& time);
         void addWeatherTransition(ESM::RefId weatherID);
 
         MWRender::WeatherResult calculateWeatherResult(

@@ -101,6 +101,14 @@ namespace Fx
 
         void setWindSpeed(float speed) { mData.get<WindSpeed>() = speed; }
 
+        void setWetness(float wetness) { mData.get<Wetness>() = wetness; }
+
+        void setRainOcclusion(bool active, const osg::Matrixf& matrix)
+        {
+            mData.get<RainOcclusionActive>() = active;
+            mData.get<RainOcclusionMatrix>() = matrix;
+        }
+
         void setWeatherTransition(float transition)
         {
             mData.get<WeatherTransition>() = transition > 0 ? 1 - transition : 0;
@@ -288,11 +296,27 @@ namespace Fx
             static constexpr std::string_view sName = "isInterior";
         };
 
+        struct Wetness : Std140::Float
+        {
+            static constexpr std::string_view sName = "wetness";
+        };
+
+        struct RainOcclusionActive : Std140::Bool
+        {
+            static constexpr std::string_view sName = "rainOcclusionActive";
+        };
+
+        struct RainOcclusionMatrix : Std140::Mat4
+        {
+            static constexpr std::string_view sName = "rainOcclusionMatrix";
+        };
+
+        // the matrices first: the block does not pad a matrix that follows scalars
         using UniformData = Std140::UBO<ProjectionMatrix, InvProjectionMatrix, ViewMatrix, PrevViewMatrix,
-            InvViewMatrix, EyePos, EyeVec, FogColor, AmbientColor, SkyColor, SunColor, SunPos, SunVec, Resolution,
-            RcpResolution, FogNear, FogFar, Near, Far, DetailFar, Fov, GameHour, SunVis, WaterHeight, IsWaterEnabled,
-            SimulationTime, DeltaSimulationTime, FrameNumber, WindSpeed, WeatherTransition, WeatherID, NextWeatherID,
-            IsUnderwater, IsInterior>;
+            InvViewMatrix, RainOcclusionMatrix, EyePos, EyeVec, FogColor, AmbientColor, SkyColor, SunColor, SunPos,
+            SunVec, Resolution, RcpResolution, FogNear, FogFar, Near, Far, DetailFar, Fov, GameHour, SunVis,
+            WaterHeight, IsWaterEnabled, SimulationTime, DeltaSimulationTime, FrameNumber, WindSpeed,
+            WeatherTransition, WeatherID, NextWeatherID, IsUnderwater, IsInterior, Wetness, RainOcclusionActive>;
 
         UniformData mData;
         bool mUseUBO;
