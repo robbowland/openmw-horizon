@@ -100,7 +100,7 @@ namespace MWRender
                 footIk = true;
                 mFootIkKind = FootIkKind::Upright;
             }
-            else if (mPtr.getType() == ESM::Creature::sRecordId)
+            else if (mPtr.getType() == ESM::Creature::sRecordId && Settings::game().mFootIkCreatures)
             {
                 const int flags = mPtr.get<ESM::Creature>()->mBase->mFlags;
                 footIk = (flags & ESM::Creature::Walks) && !(flags & ESM::Creature::Flies);
