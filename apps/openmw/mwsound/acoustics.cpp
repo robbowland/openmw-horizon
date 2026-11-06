@@ -329,7 +329,7 @@ namespace MWSound
         Statistics& statistics = place.mStatistics;
         // overhead: rays more than 45 degrees up (lower ones see a town's walls, not what is overhead)
         const bool up = first && place.mPathDirection.z() > 0.707f;
-        const bool side = first && !up && place.mPathDirection.z() > -0.17f;
+        const bool side = first && std::abs(place.mPathDirection.z() - 0.085f) < 0.255f; // 10 below to 20 above level
         if (first)
             statistics.mFirstRays += 1.0;
         else

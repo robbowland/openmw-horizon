@@ -62,7 +62,7 @@ namespace MWSound
         /// escape): 1 in the open, 0 under an awning or a roof. 1 before any are traced.
         float sky() const;
         /// How sheltered the listener is from the weather all round: covered overhead and closed in at the sides
-        /// ((1 - sky) x the share of the rays round it, 10 below to 45 above level, that hit something). 0 in the open
+        /// ((1 - sky) x the share of the rays round it, 10 below to 20 above level, that hit something). 0 in the open
         /// and under a small awning's open sides, more under a bridge, most in an arcade.
         float shelter() const;
 
@@ -107,7 +107,7 @@ namespace MWSound
             double mFirstEscapes = 0.0;
             double mFirstUp = 0.0; // of those, the ones more than 45 degrees above level, and of them the escapes
             double mFirstUpEscapes = 0.0;
-            double mFirstSide = 0.0; // and those from 10 below to 45 above level, and of them the escapes
+            double mFirstSide = 0.0; // and those from 10 below to 20 above level (round, not the cover's edges)
             double mFirstSideEscapes = 0.0;
             double mFirstLength = 0.0;
             double mFirstWalls = 0.0; // of those, the ones that hit something not below the listener
