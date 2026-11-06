@@ -38,6 +38,10 @@ namespace
 
     const float sLoudnessFPS = 20.0f; // loudness values per second of audio
 
+    // What air takes from a sound a metre, below 800 Hz, 800 Hz-8 kHz and above 8 kHz: exp(-c * metres), Steam
+    // Audio's default model (AirAbsorptionModel::kDefaultCoefficients)
+    constexpr std::array<float, 3> sAirAbsorption{ 0.0002f, 0.0017f, 0.0182f };
+
     ALCenum checkALCError(ALCdevice* device, const char* func, int line)
     {
         ALCenum err = alcGetError(device);
@@ -1650,6 +1654,15 @@ namespace MWSound
         std::array<float, 3> gain;
         for (std::size_t band = 0; band < 3; ++band)
             gain[band] = 1.0f - strength * (1.0f - std::clamp(occlusion.mGain[band], 0.0f, 1.0f));
+        // Air takes the treble of distant sounds (above 8 kHz 0.16 dB a metre: 4.7 dB at 30 m, 16 dB at 100 m; the
+        // middle a tenth of that). Along the straight way: a way round is longer, but its surfaces already colour it.
+        const float air = (mListenerEnv == Env_Underwater) ? 0.0f : Settings::sound().mAirAbsorption.get();
+        if (air > 0.0f && sound->getIs3D())
+        {
+            const float metres = (sound->getPosition() - mListenerPos).length() / Constants::UnitsPerMeter;
+            for (std::size_t band = 0; band < 3; ++band)
+                gain[band] *= std::exp(-air * sAirAbsorption[band] * metres);
+        }
         // the room it reverberates in when that is not the listener's, and how much
         int room = -1;
         float elsewhere = 0.0f;
