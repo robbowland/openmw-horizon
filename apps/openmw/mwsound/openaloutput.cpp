@@ -1697,12 +1697,15 @@ namespace MWSound
         // three bands on a band-pass filter, which can only cut: a gain and shelves below 250 Hz and above 5 kHz.
         // When the bass passes better than the middle (wood, metal) the gain sits halfway between them in dB.
         // The room sound it reaches us by keeps about the square root of each band's cut, as horizon51's filters did.
+        // A shelf's gain is its gain at the reference frequency; past it the shelf levels off at the square of that
+        // (OpenAL Soft's shelves are the cookbook's, the gain taken as its A), so each shelf gets the square root of
+        // its band's cut: the band levels off at the cut. Passed whole, every cut doubled in dB above 8 kHz.
         // (the filter's properties are copied into the source, so one filter serves every source)
         const auto set = [](ALuint filter, float low, float mid, float high) {
             const float level = low > mid ? std::sqrt(low * mid) : mid;
             alFilterf(filter, AL_BANDPASS_GAIN, level);
-            alFilterf(filter, AL_BANDPASS_GAINLF, std::min(1.0f, low / std::max(level, 1e-4f)));
-            alFilterf(filter, AL_BANDPASS_GAINHF, std::min(1.0f, high / std::max(level, 1e-4f)));
+            alFilterf(filter, AL_BANDPASS_GAINLF, std::sqrt(std::min(1.0f, low / std::max(level, 1e-4f))));
+            alFilterf(filter, AL_BANDPASS_GAINHF, std::sqrt(std::min(1.0f, high / std::max(level, 1e-4f))));
         };
         set(mOcclusionFilter, gain[0], gain[1], gain[2]);
         alSourcei(source, AL_DIRECT_FILTER, mOcclusionFilter);
