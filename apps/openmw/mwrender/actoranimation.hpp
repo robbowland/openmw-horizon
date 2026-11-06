@@ -132,6 +132,10 @@ namespace MWRender
         float mFootIkDrop = 0.f; // the lowering now applied
         float mFootIkScale = 1.f; // hip height / 50
         float mFootIkAge = 0.f;
+        float mFootIkHandRatio = 0.f; // hands' height over the hips', summed while a creature is classed
+        int mFootIkHandSamples = 0;
+        float mFootIkCentre = 0.f; // ground under the body's middle, from its ground plane, smoothed
+        float mFootIkCentreHit = 0.f;
         float mFootIkLogTimer = 0.f;
         float mSlopeTiltShare = 1.f;
         bool mFootIkProbed = false;

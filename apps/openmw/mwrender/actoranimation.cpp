@@ -792,20 +792,27 @@ namespace MWRender
         const std::size_t count = legs.size();
         const osg::Node* modelRoot = mObjectRoot.get();
 
-        // A creature's kind, once it has been animated for half a second: on all fours when its hands are below 40%
-        // of its hip height (its front legs then are legs and it keeps half its slope tilt), else upright like an NPC.
+        // A creature's kind, from its first 1.5 s animated on the ground: on all fours when its hands are on average
+        // below 30% of its hip height (its front legs then are legs and it keeps half its slope tilt), else upright
+        // like an NPC.
         if (mFootIkKind == FootIkKind::Unknown)
         {
             mFootIkAge += duration;
-            if (mFootIkAge < 0.5f)
-                return;
             const float hip = FootIkController::modelMatrix(legs[0].mThigh, modelRoot).getTrans().z();
+            if (mFootIkAge > 0.3f && count == 4 && hip > 1.f)
+            {
+                const float hand = std::min(FootIkController::modelMatrix(legs[2].mFoot, modelRoot).getTrans().z(),
+                    FootIkController::modelMatrix(legs[3].mFoot, modelRoot).getTrans().z());
+                mFootIkHandRatio += hand / hip;
+                ++mFootIkHandSamples;
+            }
+            if (mFootIkAge < 1.5f)
+                return;
             mFootIkScale = std::clamp(hip / 50.f, 0.4f, 4.f);
             mFootIkKind = FootIkKind::Upright;
             if (count == 4)
             {
-                const float hand = FootIkController::modelMatrix(legs[2].mFoot, modelRoot).getTrans().z();
-                if (hip > 1.f && hand < 0.4f * hip)
+                if (mFootIkHandSamples > 0 && mFootIkHandRatio / mFootIkHandSamples < 0.3f)
                     mFootIkKind = FootIkKind::AllFours;
                 else
                     legs.resize(2);
@@ -871,6 +878,13 @@ namespace MWRender
             const MWPhysics::RayCastingInterface* rays = world->getRayCasting();
             constexpr int mask
                 = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
+            // and under the body's middle: what it stands on
+            {
+                const osg::Vec3f at = osg::Vec3f() * toWorld;
+                const MWPhysics::RayCastingResult hit = rays->castRay(osg::Vec3f(at.x(), at.y(), at.z() + 50.f * scale),
+                    osg::Vec3f(at.x(), at.y(), at.z() - 80.f * scale), { mPtr }, {}, mask);
+                mFootIkCentreHit = hit.mHit ? std::clamp(hit.mHitPos.z() - at.z(), -60.f * scale, 50.f * scale) : 0.f;
+            }
             for (std::size_t i = 0; i < count; ++i)
             {
                 const osg::Vec3f at = probes[i] * toWorld;
@@ -889,6 +903,7 @@ namespace MWRender
         }
         const osg::Quat& toModel = mFootIkToModel;
         const float blend = moved ? 1.f : 1.f - std::exp(-duration / 0.06f);
+        mFootIkCentre += (mFootIkCentreHit - mFootIkCentre) * blend;
         for (std::size_t i = 0; i < count; ++i)
         {
             mFootIkGround[i] += (mFootIkHit[i] - mFootIkGround[i]) * blend;
@@ -896,13 +911,15 @@ namespace MWRender
             mFootIkNormal[i].normalize();
         }
         // The body goes down to the lowest foot's ground (on all fours the second lowest: one paw over an edge does
-        // not pull it down onto what it stands on), at most 40 units for two legs (a stair's step under the lower
-        // foot) and a third of the hip height on all fours (they tilt too). A foot whose ground is lower still
-        // reaches down a little.
+        // not pull it down), but no further than 30% of the hip height below the ground under its middle (on stairs
+        // that is a lower step too; on a rock's top a foot over the edge just hangs), at most 40 units for two legs (a
+        // stair's step under the lower foot) and a third of the hip height on all fours (they tilt too). A foot
+        // whose ground is lower still reaches down a little.
         std::vector<float> sorted(mFootIkGround);
         std::sort(sorted.begin(), sorted.end());
         const bool allFours = mFootIkKind == FootIkKind::AllFours;
-        const float support = allFours && count == 4 ? sorted[1] : sorted[0];
+        const float support
+            = std::max(allFours && count == 4 ? sorted[1] : sorted[0], std::min(mFootIkCentre, 0.f) - 15.f * scale);
         const float drop = std::clamp(support, allFours ? -17.f * scale : -40.f * scale, 0.f);
         for (std::size_t i = 0; i < count; ++i)
         {
