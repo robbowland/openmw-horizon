@@ -1048,6 +1048,20 @@ namespace MWWorld
         }
         else if (mRainSound)
             mRainSound->setVolume(result.mAmbientSoundVolume);
+
+        // Under cover the rain and a storm's wind are quieter and duller: most of what reaches the listener comes in
+        // from the open round the cover. By how much of the sky overhead is hidden (the acoustics' upward rays), at
+        // most 0.55 of the volume, the middle 0.7 and the treble 0.35 under a full roof; eased as a filter.
+        const float cover = 1.f - std::clamp(MWBase::Environment::get().getSoundManager()->getSkyOverhead(), 0.f, 1.f);
+        MWSound::Occlusion muffled;
+        muffled.mGain = { 1.f, 1.f - 0.3f * cover, 1.f - 0.65f * cover };
+        for (MWBase::Sound* loop : { mRainSound, mAmbientSound })
+        {
+            if (loop == nullptr)
+                continue;
+            loop->setVolume(result.mAmbientSoundVolume * (1.f - 0.45f * cover));
+            loop->setOcclusionTarget(muffled);
+        }
     }
 
     void WeatherManager::stopSounds()

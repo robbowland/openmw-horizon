@@ -843,7 +843,9 @@ namespace MWRender
 
     void SkyManager::setWetness(float wetness)
     {
-        const bool wet = mPrecipitationOcclusion && wetness > 0.01f;
+        // Out of doors the cover map stays on: snow and ash lie for hours after their weather (Devilish Snow and Ash
+        // ask for it too), and it is drawn again only when the camera moves. Indoors (sky off) it is off.
+        const bool wet = mPrecipitationOcclusion && mEnabled && (Settings::shaders().mRainCover || wetness > 0.01f);
         if (wet == mKeepCover)
             return;
         mKeepCover = wet;

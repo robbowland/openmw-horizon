@@ -198,6 +198,8 @@ namespace MWSound
         /// \param fade time in seconds to fade out current track before start this one.
 
         bool isMusicPlaying() override;
+
+        float getSkyOverhead() const override;
         ///< Returns true if music is playing
 
         void say(const MWWorld::ConstPtr& reference, VFS::Path::NormalizedView filename) override;

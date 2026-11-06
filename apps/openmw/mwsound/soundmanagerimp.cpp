@@ -1104,6 +1104,11 @@ namespace MWSound
         }
     }
 
+    float SoundManager::getSkyOverhead() const
+    {
+        return Settings::sound().mEnvironmentReverb > 0.0f ? mAcoustics.sky() : 1.f;
+    }
+
     void SoundManager::updateOcclusion(
         SoundBase& sound, const MWWorld::ConstPtr& emitter, float duration, int& budget, int& blockedBudget)
     {
@@ -1188,6 +1193,9 @@ namespace MWSound
             {
                 Sound* sound = sndidx->first.get();
 
+                // a sound without position the game has given a filter (the weather's under cover) eases to it
+                if (!sound->getIs3D())
+                    sound->updateOcclusion(duration);
                 if (sound->getIs3D())
                 {
                     if (!ptr.isEmpty())

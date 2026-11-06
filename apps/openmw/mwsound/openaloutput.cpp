@@ -1434,7 +1434,8 @@ namespace MWSound
 
         updateCommon(source, heardPosition(sound), sound->getVelocity(), sound->getMaxDistance(),
             sound->getRealVolume(), getTimeScaledPitch(sound), sound->getUseEnv());
-        if (sound->getIs3D())
+        // a sound without position only once the game gives it a filter (and on until it is lifted again)
+        if (sound->getIs3D() || sound->mAppliedOcclusion[0] >= 0.0f || sound->getOcclusionTarget().mGain[2] < 0.999f)
             applyOcclusion(source, sound);
         getALError();
     }

@@ -239,6 +239,8 @@ namespace MWSound
         mLength *= factor;
         mFirstRays *= factor;
         mFirstEscapes *= factor;
+        mFirstUp *= factor;
+        mFirstUpEscapes *= factor;
         mFirstLength *= factor;
         mFirstWalls *= factor;
         mReflections *= factor;
@@ -323,13 +325,18 @@ namespace MWSound
             return;
         }
         Statistics& statistics = place.mStatistics;
+        const bool up = first && place.mPathDirection.z() > 0.3f;
         if (first)
             statistics.mFirstRays += 1.0;
         else
             statistics.mSegments += 1.0;
+        if (up)
+            statistics.mFirstUp += 1.0;
 
         if (!hit.mHit)
         {
+            if (up)
+                statistics.mFirstUpEscapes += 1.0;
             if (first)
                 statistics.mFirstEscapes += 1.0;
             else
@@ -501,7 +508,7 @@ namespace MWSound
         {
             mLogTimer = 1.0f;
             Log(Debug::Info) << "Acoustics: free path " << mEstimate.mFreePath << " m escape " << mEstimate.mEscape
-                             << " open " << mEstimate.mOpenness << " walls " << mEstimate.mWalled << " absorption " << mEstimate.mAbsorption << " decay " << mReverb.mDecayTime
+                             << " open " << mEstimate.mOpenness << " sky " << sky() << " walls " << mEstimate.mWalled << " absorption " << mEstimate.mAbsorption << " decay " << mReverb.mDecayTime
                              << " s (HF x" << mReverb.mDecayHFRatio << ", LF x" << mReverb.mDecayLFRatio << ") late "
                              << mReverb.mLateGain
                              << " reflections " << mReverb.mReflectionsGain << " at " << mReverb.mReflectionsDelay
@@ -516,6 +523,12 @@ namespace MWSound
         mJumped = false;
         mSent = mReverb;
         return mReverb;
+    }
+
+    float Acoustics::sky() const
+    {
+        const Statistics& s = mListener.mStatistics;
+        return s.mFirstUp >= 4.0 ? static_cast<float>(s.mFirstUpEscapes / s.mFirstUp) : 1.f;
     }
 
     EnvironmentReverb Acoustics::fromPlace(const Place& place, float strength, Estimate* estimate)
