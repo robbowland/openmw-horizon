@@ -949,9 +949,12 @@ namespace MWRender
         for (std::size_t i = 0; i < count; ++i)
         {
             FootIkController::Leg& leg = legs[i];
-            // A foot in the air follows its ground half as much (it would chase every bump it passes over).
-            leg.mLift = std::clamp(mFootIkGround[i] - drop, -12.f * scale, 40.f * scale) * (0.5f + 0.5f * planted[i])
-                * mFootIkWeight;
+            // A foot in the air follows its ground half as much (it would chase every bump it passes over); each
+            // foot's lift eases over about 0.07 s.
+            leg.mLiftTarget = std::clamp(mFootIkGround[i] - drop, -12.f * scale, 40.f * scale)
+                * (0.5f + 0.5f * planted[i]) * mFootIkWeight;
+            leg.mLift = moved ? leg.mLiftTarget
+                              : leg.mLift + (leg.mLiftTarget - leg.mLift) * (1.f - std::exp(-duration / 0.07f));
             // A planted foot turns to the slope, at most 30 degrees.
             const osg::Vec3f normal = toModel * mFootIkNormal[i];
             const float angle = std::min(std::acos(std::clamp(normal.z(), -1.f, 1.f)), osg::DegreesToRadians(30.f));

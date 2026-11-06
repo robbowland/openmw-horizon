@@ -28,6 +28,7 @@ namespace MWRender
             osg::Vec3f mBendHint{ 0.f, 1.f, 0.f }; // the way the knee bends when the leg is nearly straight
             bool mFront = false; // a front leg (upper arm, forearm, hand)
             float mLift = 0.f;
+            float mLiftTarget = 0.f; // mLift eases towards it
             osg::Quat mTilt;
             osg::Vec3f mAnimatedAnkle; // model space, before the last solve
             bool mAnimatedValid = false; // mAnimatedAnkle comes from a frame the bones were posed
