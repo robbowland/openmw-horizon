@@ -943,6 +943,17 @@ namespace MWRender
         mFootIkTransform->setMatrix(osg::Matrix::translate(0.f, 0.f, mFootIkDrop));
         mFootIk->setActive(true);
 
+        // OPENMW_FOOT_IK_TRACE=<record id>: every frame for that actor (QA: jitter while walking)
+        static const char* trace = std::getenv("OPENMW_FOOT_IK_TRACE");
+        if (trace != nullptr && mPtr.getCellRef().getRefId() == ESM::RefId::stringRefId(trace))
+        {
+            Log log(Debug::Info);
+            log << "FootIkTrace " << mFootIkAge << " z " << origin.z() << " drop " << mFootIkDrop;
+            for (std::size_t i = 0; i < count; ++i)
+                log << " | " << mFootIkGround[i] << " " << legs[i].mLift << " "
+                    << legs[i].mAnimatedAnkle.z() - legs[i].mRestHeight;
+        }
+        mFootIkAge += duration;
         static const bool log = std::getenv("OPENMW_FOOT_IK_LOG") != nullptr;
         if (log && (mFootIkLogTimer -= duration) <= 0.f)
         {
