@@ -1628,24 +1628,40 @@ namespace MWRender
             stateset->addUniform(mWoundUniform);
             stateset->addUniform(mWoundColorUniform);
         }
-        mGrimeUniform->set(osg::Vec4f(mDirt < 0.005f ? 0.f : mDirt, mMud, origin.z() - 4.f, mDirtHeight));
         mGrimeColorUniform->set(osg::Vec4f(mDirtColor, 0.f));
-        // the ankles of a dirty biped (a lifted foot keeps its dirt; on a slope each leg has its own ground)
+        // the ankles of a dirty biped (a lifted foot keeps its dirt; on a slope each leg has its own ground), and its
+        // dirt's height from its shin (knee to ankle, the same in any pose): full dirt is solid up the lower third of
+        // the shin and ragged to just below the knee
+        auto boneAt = [this](const char* name) -> std::optional<osg::Vec3f> {
+            const auto found = getNodeMap().find(name);
+            if (found == getNodeMap().end())
+                return std::nullopt;
+            const osg::NodePathList paths = found->second->getParentalNodePaths();
+            if (paths.empty())
+                return std::nullopt;
+            return osg::computeLocalToWorld(paths[0]).getTrans();
+        };
         for (unsigned int i = 0; i < 2; ++i)
         {
             osg::Vec4f foot;
             if (mDirt >= 0.005f)
-            {
-                const auto found = getNodeMap().find(i == 0 ? "bip01 l foot" : "bip01 r foot");
-                if (found != getNodeMap().end())
+                if (const std::optional<osg::Vec3f> ankle = boneAt(i == 0 ? "bip01 l foot" : "bip01 r foot"))
                 {
-                    const osg::NodePathList paths = found->second->getParentalNodePaths();
-                    if (!paths.empty())
-                        foot = osg::Vec4f(osg::computeLocalToWorld(paths[0]).getTrans(), 1.f);
+                    foot = osg::Vec4f(*ankle, 1.f);
+                    if (i == 0)
+                        if (const std::optional<osg::Vec3f> knee = boneAt("bip01 l calf"))
+                        {
+                            const float height = (*knee - *ankle).length() * 1.15f;
+                            static const bool log = std::getenv("OPENMW_GRIME_LOG") != nullptr;
+                            if (log && std::abs(height - mDirtHeight) > 1.f)
+                                Log(Debug::Info) << "Grime height " << mPtr.getCellRef().getRefId() << " shin "
+                                                 << height << " (box " << mDirtHeight << ")";
+                            mDirtHeight = height;
+                        }
                 }
-            }
             mFeetUniform->setElement(i, foot);
         }
+        mGrimeUniform->set(osg::Vec4f(mDirt < 0.005f ? 0.f : mDirt, mMud, origin.z() - 4.f, mDirtHeight));
         for (std::size_t i = 0; i < sMaxWounds; ++i)
         {
             osg::Vec4f where, color;
