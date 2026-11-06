@@ -33,6 +33,8 @@ namespace MWRender
             osg::Vec3f mAnimatedAnkle; // model space, before the last solve
             bool mAnimatedValid = false; // mAnimatedAnkle comes from a frame the bones were posed
             float mRestHeight = 1e9f; // the lowest the animated ankle goes, slowly forgotten
+            osg::Vec3f mHipOffset; // the hip drop last put on the thigh (its parent's frame)
+            osg::Vec3f mHipWritten; // the thigh's position as last written
         };
 
         FootIkController(const osg::Node* modelRoot, const std::vector<Leg>& legs);
@@ -41,6 +43,8 @@ namespace MWRender
 
         std::vector<Leg>& getLegs() { return mLegs; }
         void setActive(bool active) { mActive = active; }
+        /// First person: the body's drop goes on the hips (thighs) alone, so the upper body (arms, weapon) stays.
+        void setHipDrop(float drop) { mHipDrop = drop; }
 
         /// Model-space matrix of a bone (the product of its and its parents' matrices up to the model root).
         static osg::Matrix modelMatrix(const osg::Node* node, const osg::Node* modelRoot);
@@ -53,6 +57,7 @@ namespace MWRender
         const osg::Node* mModelRoot;
         std::vector<Leg> mLegs;
         bool mActive = false;
+        float mHipDrop = 0.f;
     };
 }
 

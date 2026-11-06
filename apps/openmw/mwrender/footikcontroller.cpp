@@ -32,12 +32,32 @@ namespace MWRender
     {
         // The bones below take their animated pose first.
         traverse(node, nv);
+        const float hipDrop = mActive ? mHipDrop : 0.f;
+        for (Leg& leg : mLegs)
+        {
+            // The hip drop (first person): the thigh lowered in model space. A thigh without translation keys keeps
+            // what was written last frame: that offset comes off first.
+            osg::Matrix thighMatrix = leg.mThigh->getMatrix();
+            osg::Vec3f thighAt = thighMatrix.getTrans();
+            if (leg.mHipOffset.length2() > 0.f && (thighAt - leg.mHipWritten).length2() < 1e-6f)
+                thighAt -= leg.mHipOffset;
+            leg.mHipOffset = osg::Vec3f();
+            if (hipDrop != 0.f)
+                leg.mHipOffset = osg::Matrix::transform3x3(osg::Vec3f(0.f, 0.f, hipDrop),
+                    osg::Matrix::inverse(modelMatrix(leg.mThigh->getParent(0), mModelRoot)));
+            if (thighAt + leg.mHipOffset != thighMatrix.getTrans())
+            {
+                thighMatrix.setTrans(thighAt + leg.mHipOffset);
+                leg.mThigh->setMatrix(thighMatrix);
+            }
+            leg.mHipWritten = thighMatrix.getTrans();
+        }
         if (!mActive)
             return;
 
         for (Leg& leg : mLegs)
         {
-            if (leg.mLift < 0.01f && leg.mSlide.length2() < 1e-4f && leg.mTilt.zeroRotation())
+            if (hipDrop == 0.f && leg.mLift < 0.01f && leg.mSlide.length2() < 1e-4f && leg.mTilt.zeroRotation())
             {
                 leg.mAnimatedAnkle = modelMatrix(leg.mFoot, mModelRoot).getTrans();
                 leg.mAnimatedValid = true;
@@ -52,10 +72,12 @@ namespace MWRender
             const osg::Matrix parent = modelMatrix(leg.mThigh->getParent(0), mModelRoot);
             leg.mAnimatedAnkle
                 = FootIk::solveLeg(parent, pose, osg::Vec3f(leg.mSlide.x(), leg.mSlide.y(), leg.mLift), leg.mTilt,
-                    leg.mBendHint);
+                      leg.mBendHint)
+                - osg::Vec3f(0.f, 0.f, hipDrop);
             leg.mAnimatedValid = true;
             // Only the rotations change: each frame the keyframe controllers set them afresh from the animation.
             leg.mThigh->setMatrix(pose.mThigh);
+            leg.mHipWritten = pose.mThigh.getTrans();
             leg.mCalf->setMatrix(pose.mCalf * osg::Matrix::inverse(calfLinks));
             leg.mFoot->setMatrix(pose.mFoot * osg::Matrix::inverse(footLinks));
         }
