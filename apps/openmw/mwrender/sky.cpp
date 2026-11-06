@@ -564,9 +564,10 @@ namespace MWRender
             const float slope = std::tan(lean);
             mRainShooter->setVelocity(osg::Vec3f(
                 windDirection.x() * mRainSpeed * slope, windDirection.y() * mRainSpeed * slope, -mRainSpeed));
-            // a streak hangs along -z; turning it about x moves its lower end towards -y, about y towards +x
+            // a streak hangs along -z; turning it about x moves its lower end towards +y, about y towards -x (the
+            // other signs crossed the drops with wetworld's streaks in an X)
             mRainShooter->setAngles(
-                osg::Vec3f(-std::atan(windDirection.y() * slope), std::atan(windDirection.x() * slope), 0.f));
+                osg::Vec3f(std::atan(windDirection.y() * slope), -std::atan(windDirection.x() * slope), 0.f));
         }
     }
 

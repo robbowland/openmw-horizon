@@ -131,6 +131,23 @@ namespace MWRender
 
         const osg::Vec3 pos = mSceneCamera->getInverseViewMatrix().getTrans();
 
+        // Roofs and awnings do not move: draw the map again only when the camera is a tenth of its width from where
+        // it was drawn (the shaders fade its last tenth to open, so what they see stays covered), or its range
+        // changed. Between, the camera is left out of the frame and the texture keeps its depth; the matrices stay
+        // those it was drawn with.
+        if (mDrawnAt.has_value())
+        {
+            const osg::Vec3f moved = pos - *mDrawnAt;
+            const float limit = 0.1f * std::min(mRange->x(), mRange->y());
+            if (moved.length2() < limit * limit)
+            {
+                mCamera->setNodeMask(0);
+                return;
+            }
+        }
+        mCamera->setNodeMask(Mask_RenderToTexture);
+        mDrawnAt = pos;
+
         const float zmin = pos.z() - mRange->z() - Constants::CellSizeInUnits;
         const float zmax = pos.z() + mRange->z() + Constants::CellSizeInUnits;
         const float near = 0;
@@ -176,6 +193,7 @@ namespace MWRender
     void PrecipitationOccluder::disable()
     {
         mEnabled = false;
+        mDrawnAt = std::nullopt;
         mSkyNode->removeCullCallback(mSkyCullCallback);
         mCamera->setCullCallback(nullptr);
         mSkyCullCallback = nullptr;
@@ -191,8 +209,11 @@ namespace MWRender
         assert(range.z() != 0);
         const osg::Vec3f margin = { -50, -50, 0 };
         constexpr float coverRange = 3000.f;
+        const osg::Vec3f previous = mRange.value_or(osg::Vec3f());
         mRange = range - margin;
         mRange->x() = std::max(mRange->x(), coverRange);
         mRange->y() = std::max(mRange->y(), coverRange);
+        if (*mRange != previous)
+            mDrawnAt = std::nullopt;
     }
 }

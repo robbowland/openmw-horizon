@@ -38,6 +38,8 @@ namespace MWRender
         osg::ref_ptr<osg::Texture2D> mDepthTexture;
         std::optional<osg::Vec3f> mRange;
         bool mEnabled = false;
+        // where the map was last drawn from: the cover is static, so it is redrawn only once the camera has moved
+        std::optional<osg::Vec3f> mDrawnAt;
     };
 }
 
