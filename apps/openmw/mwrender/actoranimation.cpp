@@ -91,9 +91,10 @@ namespace MWRender
             mSlopeDebug = Settings::game().mCreatureSlopeDebug;
         }
 
-        // Foot IK lowers the body on its own transform (the player is left upright, like the slope pose).
+        // Foot IK lowers the body on its own transform. The player too, in third person (the camera follows the
+        // player's position, not the body; first person has no foot IK, and the inventory doll turns it off).
         bool footIk = false;
-        if (Settings::game().mFootIk && mPtr != MWMechanics::getPlayer())
+        if (Settings::game().mFootIk)
         {
             if (mPtr.getType() == ESM::NPC::sRecordId)
             {
@@ -783,7 +784,8 @@ namespace MWRender
         const osg::Vec3f origin = mPtr.getRefData().getPosition().asVec3();
         const MWMechanics::CreatureStats& stats = mPtr.getClass().getCreatureStats(mPtr);
         const MWWorld::Ptr player = MWMechanics::getPlayer();
-        const bool wanted = mFootIk && mFootIkKind != FootIkKind::None && mPtr.isInCell() && !stats.isDead()
+        const bool wanted = mFootIk && mFootIkAllowed && mFootIkKind != FootIkKind::None && mPtr.isInCell()
+            && !stats.isDead()
             && !stats.getKnockedDown() && world->isOnGround(mPtr) && !world->isSwimming(mPtr)
             && !world->isFlying(mPtr)
             && (origin - player.getRefData().getPosition().asVec3()).length2() < 2000.f * 2000.f;

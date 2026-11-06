@@ -65,6 +65,12 @@ namespace MWRender
         void updateFootIk(float duration);
         void addFootIkController();
 
+    public:
+        /// The inventory doll and other previews: no foot IK (they are not in the world).
+        void setFootIkAllowed(bool allowed) { mFootIkAllowed = allowed; }
+
+    protected:
+
         osg::Group* getBoneByName(std::string_view boneName) const;
         void updateHolsteredWeapon(bool showHolsteredWeapons);
         void updateHolsteredShield(bool showCarriedLeft);
@@ -147,6 +153,7 @@ namespace MWRender
         float mFootIkLogTimer = 0.f;
         float mSlopeTiltShare = 1.f;
         bool mFootIkProbed = false;
+        bool mFootIkAllowed = true;
     };
 
 }

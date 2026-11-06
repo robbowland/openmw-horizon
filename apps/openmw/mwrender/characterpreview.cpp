@@ -359,6 +359,7 @@ namespace MWRender
 
         mAnimation = std::make_unique<NpcAnimation>(mCharacter, mNode, mResourceSystem, true,
             (renderHeadOnly() ? NpcAnimation::VM_HeadOnly : NpcAnimation::VM_Normal));
+        mAnimation->setFootIkAllowed(false);
 
         onSetup();
 
