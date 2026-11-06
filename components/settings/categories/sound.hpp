@@ -31,6 +31,7 @@ namespace Settings
             makeClampSanitizerFloat(0, 3) };
         SettingValue<float> mSoundOcclusion{ mIndex, "Sound", "sound occlusion", makeClampSanitizerFloat(0, 1) };
         SettingValue<float> mAirAbsorption{ mIndex, "Sound", "air absorption", makeClampSanitizerFloat(0, 3) };
+        SettingValue<bool> mThunderDelay{ mIndex, "Sound", "thunder delay" };
     };
 }
 

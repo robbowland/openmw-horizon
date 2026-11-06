@@ -246,10 +246,21 @@ namespace MWWorld
 
         float calculateThunder(const float transitionRatio, const float elapsedSeconds, const bool isPaused);
 
+        // drops the thunder of strikes already seen (the player went indoors)
+        void clearPendingThunder() { mPendingThunder.clear(); }
+
         void blank();
 
     private:
         float mFlashBrightness;
+
+        // thunder on its way from a strike already seen: when it arrives (simulation time) and which of the four
+        struct PendingThunder
+        {
+            double mAt;
+            unsigned int mDistance;
+        };
+        std::vector<PendingThunder> mPendingThunder;
 
         void flashDecrement(const float elapsedSeconds);
         float thunderChance(const float transitionRatio, const float elapsedSeconds) const;

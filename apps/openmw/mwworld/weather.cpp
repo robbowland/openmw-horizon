@@ -7,6 +7,7 @@
 #include <components/resource/resourcesystem.hpp>
 #include <components/settings/values.hpp>
 
+#include <components/debug/debuglog.hpp>
 #include <components/misc/rng.hpp>
 
 #include <components/esm3/esmreader.hpp>
@@ -27,11 +28,13 @@
 #include "../mwrender/windowlights.hpp"
 
 #include "cellstore.hpp"
+#include "datetimemanager.hpp"
 #include "esmstore.hpp"
 #include "player.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 
 namespace MWWorld
@@ -154,11 +157,38 @@ namespace MWWorld
         return transitionRatio / mCloudsMaximumPercent;
     }
 
+    namespace
+    {
+        // OPENMW_THUNDER_QA=1 logs each strike and when its thunder plays
+        bool thunderQA()
+        {
+            static const bool enabled = std::getenv("OPENMW_THUNDER_QA") != nullptr;
+            return enabled;
+        }
+    }
+
     float Weather::calculateThunder(const float transitionRatio, const float elapsedSeconds, const bool isPaused)
     {
         // When paused, the flash brightness remains the same and no new strikes can occur.
         if (!isPaused)
         {
+            // thunder arriving from strikes already seen; one overdue by more than a second belongs to a storm the
+            // player was not under meanwhile (this weather was not being updated) and is dropped
+            if (!mPendingThunder.empty())
+            {
+                const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+                std::erase_if(mPendingThunder, [&](const PendingThunder& thunder) {
+                    if (now < thunder.mAt)
+                        return false;
+                    if (now - thunder.mAt < 1.0)
+                        MWBase::Environment::get().getSoundManager()->playSound(
+                            mThunderSoundID[thunder.mDistance], 1.0, 1.0);
+                    if (thunderQA())
+                        Log(Debug::Info) << "THUNDER_PLAY distance=" << thunder.mDistance << " late=" << now - thunder.mAt
+                                         << (now - thunder.mAt < 1.0 ? "" : " dropped");
+                    return true;
+                });
+            }
             // Morrowind doesn't appear to do any calculations unless the transition ratio is higher than the Thunder
             // Threshold.
             if (transitionRatio >= mThunderThreshold && mThunderFrequency > 0.0f)
@@ -207,7 +237,23 @@ namespace MWWorld
         unsigned int distance = Misc::Rng::rollDice(4, prng);
         // Flash brightness appears additive, since if multiple strikes occur, it takes longer for it to decay to 0.
         mFlashBrightness += 1 - (distance * 0.25f);
-        MWBase::Environment::get().getSoundManager()->playSound(mThunderSoundID[distance], 1.0, 1.0);
+        // Light arrives at once, the thunder at the speed of sound (343 m/s, about 3 s a kilometre): the four sounds,
+        // brightest flash to faintest, are taken as strikes 0.2-0.6, 0.7-1.5, 1.5-2.5 and 2.5-4 km away.
+        if (!Settings::sound().mThunderDelay)
+        {
+            MWBase::Environment::get().getSoundManager()->playSound(mThunderSoundID[distance], 1.0, 1.0);
+            return;
+        }
+        static constexpr std::array<std::pair<float, float>, 4> sKilometres{
+            { { 0.2f, 0.6f }, { 0.7f, 1.5f }, { 1.5f, 2.5f }, { 2.5f, 4.0f } }
+        };
+        const auto [near, far] = sKilometres[distance];
+        const float kilometres = near + (far - near) * Misc::Rng::rollProbability(prng);
+        const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+        mPendingThunder.push_back({ now + kilometres * 1000.0 / 343.0, distance });
+        if (thunderQA())
+            Log(Debug::Info) << "THUNDER_STRIKE distance=" << distance << " km=" << kilometres
+                             << " delay=" << kilometres * 1000.0f / 343.0f;
     }
 
     void Weather::blank()
@@ -1019,9 +1065,10 @@ namespace MWWorld
         mPlayingRainSoundID = ESM::RefId();
 
         const auto stopThunder = [&](ESM::RefId weatherId) {
-            const Weather* weather = mWeatherStore->search(weatherId);
+            Weather* weather = mWeatherStore->search(weatherId);
             if (!weather)
                 return;
+            weather->clearPendingThunder();
             const ConstPtr target;
             for (const ESM::RefId& soundId : weather->mThunderSoundID)
                 if (!soundId.empty() && sndMgr->getSoundPlaying(target, soundId))
