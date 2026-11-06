@@ -1104,9 +1104,9 @@ namespace MWSound
         }
     }
 
-    float SoundManager::getSkyOverhead() const
+    float SoundManager::getShelter() const
     {
-        return Settings::sound().mEnvironmentReverb > 0.0f ? mAcoustics.sky() : 1.f;
+        return Settings::sound().mEnvironmentReverb > 0.0f ? mAcoustics.shelter() : 0.f;
     }
 
     void SoundManager::updateOcclusion(

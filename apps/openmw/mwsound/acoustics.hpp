@@ -59,8 +59,12 @@ namespace MWSound
         void update(const osg::Vec3f& listener, float duration);
 
         /// How much of the sky overhead the listener sees (the share of its rays more than 45 degrees above level that
-        /// escape): 1 in the open, less under an awning, 0 under a roof. 1 before any are traced.
+        /// escape): 1 in the open, 0 under an awning or a roof. 1 before any are traced.
         float sky() const;
+        /// How sheltered the listener is from the weather all round: covered overhead and closed in at the sides
+        /// ((1 - sky) x the share of the rays round it, 10 below to 45 above level, that hit something). 0 in the open
+        /// and under a small awning's open sides, more under a bridge, most in an arcade.
+        float shelter() const;
 
         /// The reverb to send to the output when it changed enough since the last one sent.
         std::optional<EnvironmentReverb> takeReverbUpdate();
@@ -103,6 +107,8 @@ namespace MWSound
             double mFirstEscapes = 0.0;
             double mFirstUp = 0.0; // of those, the ones more than 45 degrees above level, and of them the escapes
             double mFirstUpEscapes = 0.0;
+            double mFirstSide = 0.0; // and those from 10 below to 45 above level, and of them the escapes
+            double mFirstSideEscapes = 0.0;
             double mFirstLength = 0.0;
             double mFirstWalls = 0.0; // of those, the ones that hit something not below the listener
             double mReflections = 0.0; // every hit, with the absorption of what it hit

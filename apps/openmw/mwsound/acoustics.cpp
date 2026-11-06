@@ -241,6 +241,8 @@ namespace MWSound
         mFirstEscapes *= factor;
         mFirstUp *= factor;
         mFirstUpEscapes *= factor;
+        mFirstSide *= factor;
+        mFirstSideEscapes *= factor;
         mFirstLength *= factor;
         mFirstWalls *= factor;
         mReflections *= factor;
@@ -327,17 +329,22 @@ namespace MWSound
         Statistics& statistics = place.mStatistics;
         // overhead: rays more than 45 degrees up (lower ones see a town's walls, not what is overhead)
         const bool up = first && place.mPathDirection.z() > 0.707f;
+        const bool side = first && !up && place.mPathDirection.z() > -0.17f;
         if (first)
             statistics.mFirstRays += 1.0;
         else
             statistics.mSegments += 1.0;
         if (up)
             statistics.mFirstUp += 1.0;
+        if (side)
+            statistics.mFirstSide += 1.0;
 
         if (!hit.mHit)
         {
             if (up)
                 statistics.mFirstUpEscapes += 1.0;
+            if (side)
+                statistics.mFirstSideEscapes += 1.0;
             if (first)
                 statistics.mFirstEscapes += 1.0;
             else
@@ -509,7 +516,7 @@ namespace MWSound
         {
             mLogTimer = 1.0f;
             Log(Debug::Info) << "Acoustics: free path " << mEstimate.mFreePath << " m escape " << mEstimate.mEscape
-                             << " open " << mEstimate.mOpenness << " sky " << sky() << " walls " << mEstimate.mWalled << " absorption " << mEstimate.mAbsorption << " decay " << mReverb.mDecayTime
+                             << " open " << mEstimate.mOpenness << " sky " << sky() << " shelter " << shelter() << " walls " << mEstimate.mWalled << " absorption " << mEstimate.mAbsorption << " decay " << mReverb.mDecayTime
                              << " s (HF x" << mReverb.mDecayHFRatio << ", LF x" << mReverb.mDecayLFRatio << ") late "
                              << mReverb.mLateGain
                              << " reflections " << mReverb.mReflectionsGain << " at " << mReverb.mReflectionsDelay
@@ -530,6 +537,13 @@ namespace MWSound
     {
         const Statistics& s = mListener.mStatistics;
         return s.mFirstUp >= 4.0 ? static_cast<float>(s.mFirstUpEscapes / s.mFirstUp) : 1.f;
+    }
+
+    float Acoustics::shelter() const
+    {
+        const Statistics& s = mListener.mStatistics;
+        const float sides = s.mFirstSide >= 4.0 ? static_cast<float>(s.mFirstSideEscapes / s.mFirstSide) : 1.f;
+        return (1.f - sky()) * (1.f - sides);
     }
 
     EnvironmentReverb Acoustics::fromPlace(const Place& place, float strength, Estimate* estimate)

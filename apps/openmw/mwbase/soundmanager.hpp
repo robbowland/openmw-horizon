@@ -125,8 +125,9 @@ namespace MWBase
 
         virtual bool isMusicPlaying() = 0;
 
-        /// How much of the sky overhead the listener sees (1 in the open, 0 under a roof; 1 without environment reverb)
-        virtual float getSkyOverhead() const = 0;
+        /// How sheltered the listener is from the weather (0 in the open, 1 covered and closed in; 0 without
+        /// environment reverb), see MWSound::Acoustics::shelter
+        virtual float getShelter() const = 0;
         ///< Returns true if music is playing
 
         virtual void say(const MWWorld::ConstPtr& reference, VFS::Path::NormalizedView filename) = 0;

@@ -199,7 +199,7 @@ namespace MWSound
 
         bool isMusicPlaying() override;
 
-        float getSkyOverhead() const override;
+        float getShelter() const override;
         ///< Returns true if music is playing
 
         void say(const MWWorld::ConstPtr& reference, VFS::Path::NormalizedView filename) override;
