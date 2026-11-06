@@ -58,7 +58,7 @@ namespace MWSound
         /// teleport) forgets the old place, traces a burst and takes the new reverb without easing.
         void update(const osg::Vec3f& listener, float duration);
 
-        /// How much of the sky overhead the listener sees (the share of its rays more than 17 degrees above level that
+        /// How much of the sky overhead the listener sees (the share of its rays more than 45 degrees above level that
         /// escape): 1 in the open, less under an awning, 0 under a roof. 1 before any are traced.
         float sky() const;
 
@@ -101,7 +101,7 @@ namespace MWSound
             double mLength = 0.0; // total length of those that hit, metres
             double mFirstRays = 0.0; // rays from the listener
             double mFirstEscapes = 0.0;
-            double mFirstUp = 0.0; // of those, the ones more than 17 degrees above level, and of them the escapes
+            double mFirstUp = 0.0; // of those, the ones more than 45 degrees above level, and of them the escapes
             double mFirstUpEscapes = 0.0;
             double mFirstLength = 0.0;
             double mFirstWalls = 0.0; // of those, the ones that hit something not below the listener

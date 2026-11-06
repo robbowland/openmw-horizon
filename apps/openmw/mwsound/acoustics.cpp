@@ -325,7 +325,8 @@ namespace MWSound
             return;
         }
         Statistics& statistics = place.mStatistics;
-        const bool up = first && place.mPathDirection.z() > 0.3f;
+        // overhead: rays more than 45 degrees up (lower ones see a town's walls, not what is overhead)
+        const bool up = first && place.mPathDirection.z() > 0.707f;
         if (first)
             statistics.mFirstRays += 1.0;
         else
