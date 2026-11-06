@@ -135,11 +135,12 @@ namespace MWRender
         // it was drawn (the shaders fade its last tenth to open, so what they see stays covered), or its range
         // changed. Between, the camera is left out of the frame and the texture keeps its depth; the matrices stay
         // those it was drawn with.
+        // A change of the rain's slant by more than two degrees also draws it again.
         if (mDrawnAt.has_value())
         {
             const osg::Vec3f moved = pos - *mDrawnAt;
             const float limit = 0.1f * std::min(mRange->x(), mRange->y());
-            if (moved.length2() < limit * limit)
+            if (moved.length2() < limit * limit && mDirection * mDrawnDirection > std::cos(osg::DegreesToRadians(2.f)))
             {
                 mCamera->setNodeMask(0);
                 return;
@@ -147,11 +148,12 @@ namespace MWRender
         }
         mCamera->setNodeMask(Mask_RenderToTexture);
         mDrawnAt = pos;
+        mDrawnDirection = mDirection;
 
-        const float zmin = pos.z() - mRange->z() - Constants::CellSizeInUnits;
-        const float zmax = pos.z() + mRange->z() + Constants::CellSizeInUnits;
+        // The map looks along the rain (straight down in still air), from above everything in range to below it.
+        const float depth = (mRange->z() + Constants::CellSizeInUnits) / std::max(-mDirection.z(), 0.5f);
         const float near = 0;
-        const float far = zmax - zmin;
+        const float far = 2.f * depth;
 
         const float left = -mRange->x() / 2;
         const float right = -left;
@@ -168,8 +170,12 @@ namespace MWRender
             mCamera->setProjectionMatrix(osg::Matrixf::ortho(left, right, bottom, top, near, far));
         }
 
-        mCamera->setViewMatrixAsLookAt(
-            osg::Vec3(pos.x(), pos.y(), zmax), osg::Vec3(pos.x(), pos.y(), zmin), osg::Vec3(0, 1, 0));
+        mCamera->setViewMatrixAsLookAt(pos - mDirection * depth, pos + mDirection * depth, osg::Vec3(0, 1, 0));
+    }
+
+    void PrecipitationOccluder::setDirection(const osg::Vec3f& direction)
+    {
+        mDirection = direction;
     }
 
     osg::Matrixf PrecipitationOccluder::getDepthSpaceMatrix() const

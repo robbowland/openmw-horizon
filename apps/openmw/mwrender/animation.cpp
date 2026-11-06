@@ -1401,7 +1401,7 @@ namespace MWRender
     void Animation::updateWetness(float duration)
     {
         // Rain wets an actor out in it and it dries under cover or indoors: the sky over its head every half second (a
-        // ray up), the rain falling now; wet in about a minute, dry over two game hours (four minutes at the usual time
+        // ray up against the rain's slant, so the lee of an awning shelters it), the rain falling now; wet in about a minute, dry over two game hours (four minutes at the usual time
         // scale). Its object shaders look darker and glossier by it (actorWetness).
         if (!mObjectRoot || !mPtr.getClass().isActor())
             return;
@@ -1416,7 +1416,7 @@ namespace MWRender
             {
                 const osg::Vec3f head = mPtr.getRefData().getPosition().asVec3() + osg::Vec3f(0.f, 0.f, 120.f);
                 constexpr int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap;
-                mUnderSky = !world.getRayCasting()->castRay(head, head + osg::Vec3f(0.f, 0.f, 1500.f), mask).mHit;
+                mUnderSky = !world.getRayCasting()->castRay(head, head - world.getRainDirection() * 1500.f, mask).mHit;
             }
         }
         const float target = mUnderSky ? rainfall : 0.f;

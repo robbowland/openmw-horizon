@@ -434,6 +434,9 @@ namespace MWBase
         /// How much rain is falling now (0 to 1); 0 indoors.
         virtual float getRainfall() const = 0;
 
+        /// The way the rain falls (unit, downwards), leaning with the wind; straight down without rain.
+        virtual osg::Vec3f getRainDirection() const = 0;
+
         virtual void getContainersOwnedBy(const MWWorld::ConstPtr& npc, std::vector<MWWorld::Ptr>& out) = 0;
         ///< get all containers in active cells owned by this Npc
         virtual void getItemsOwnedBy(const MWWorld::ConstPtr& npc, std::vector<MWWorld::Ptr>& out) = 0;

@@ -104,6 +104,10 @@ namespace MWRender
 
         const PrecipitationOccluder& getPrecipitationOccluder() const { return *mPrecipitationOccluder; }
 
+        /// The way the rain falls (unit, downwards), leaning with the weather's wind (not its gusts); straight down
+        /// without rain.
+        const osg::Vec3f& getRainDirection() const { return mRainDirection; }
+
         void setSunglare(bool enabled);
 
         SceneUtil::RTTNode* getSkyRTT() { return mSkyRTT.get(); }
@@ -184,6 +188,7 @@ namespace MWRender
         int mRainMaxRaindrops;
         float mWindSpeed;
         float mGust = 1.f; // the engine wind's ratio to its target, smoothed: gusts for the rain's lean
+        osg::Vec3f mRainDirection{ 0.f, 0.f, -1.f }; // the steady lean, without gusts
         float mBaseWindSpeed;
 
         float mPrecipitationAlpha;

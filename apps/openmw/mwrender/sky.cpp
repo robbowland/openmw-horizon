@@ -546,6 +546,17 @@ namespace MWRender
             const double rollAngle = timeManager.getGameTime() * osg::DegreesToRadians(-360.0) / (3600.0 * 96.0);
             mAtmosphereNightNode->setAttitude(osg::Quat(rollAngle, osg::Vec3f(0, 0, 1)));
         }
+        // The cover map and wet actors take the rain's steady lean (the weather's wind, not its gusts): the lee of an
+        // awning stays dry and rain blows in under the windward side.
+        mRainDirection = osg::Vec3f(0.f, 0.f, -1.f);
+        if (mRainShooter)
+        {
+            const osg::Vec2f wind = osg::Vec2f(-0.53f, 0.848f) / osg::Vec2f(-0.53f, 0.848f).length();
+            const float slope = std::tan(std::min(std::atan(1.4f * mBaseWindSpeed), static_cast<float>(osg::PI_4)));
+            mRainDirection = osg::Vec3f(wind.x() * slope, wind.y() * slope, -1.f);
+            mRainDirection.normalize();
+        }
+        mPrecipitationOccluder->setDirection(mRainDirection);
         mPrecipitationOccluder->update();
 
         // Rain falls along the wind, leaning by its speed as it gusts: the way the grass leans and the water's waves

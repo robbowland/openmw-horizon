@@ -21,6 +21,9 @@ namespace MWRender
 
         void updateRange(const osg::Vec3f range);
 
+        /// The way the rain falls (unit, downwards): the map looks along it, so cover shelters on its lee side.
+        void setDirection(const osg::Vec3f& direction);
+
         // the top-down depth of what covers the ground round the camera, for the post-process (wet only what is open
         // to the sky): world to its clip space, and whether it is being drawn
         osg::Texture2D* getDepthTexture() const { return mDepthTexture.get(); }
@@ -40,6 +43,8 @@ namespace MWRender
         bool mEnabled = false;
         // where the map was last drawn from: the cover is static, so it is redrawn only once the camera has moved
         std::optional<osg::Vec3f> mDrawnAt;
+        osg::Vec3f mDirection{ 0.f, 0.f, -1.f };
+        osg::Vec3f mDrawnDirection{ 0.f, 0.f, -1.f };
     };
 }
 

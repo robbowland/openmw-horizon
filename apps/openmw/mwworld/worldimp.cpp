@@ -2553,6 +2553,11 @@ namespace MWWorld
         return 0.f;
     }
 
+    osg::Vec3f World::getRainDirection() const
+    {
+        return mRendering->getSkyManager()->getRainDirection();
+    }
+
     bool World::isInStorm() const
     {
         if (isCellExterior() || isCellQuasiExterior())

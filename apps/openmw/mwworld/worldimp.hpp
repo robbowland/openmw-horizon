@@ -518,6 +518,8 @@ namespace MWWorld
 
         float getRainfall() const override;
 
+        osg::Vec3f getRainDirection() const override;
+
         void getContainersOwnedBy(const MWWorld::ConstPtr& npc, std::vector<MWWorld::Ptr>& out) override;
         ///< get all containers in active cells owned by this Npc
         void getItemsOwnedBy(const MWWorld::ConstPtr& npc, std::vector<MWWorld::Ptr>& out) override;
