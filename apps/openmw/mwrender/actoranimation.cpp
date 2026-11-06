@@ -1018,7 +1018,11 @@ namespace MWRender
                 }
                 const osg::Vec3f pullModel = toModel * pull;
                 const osg::Vec2f target(pullModel.x(), pullModel.y());
-                mFootIkSlide[i] += (target - mFootIkSlide[i]) * (1.f - std::exp(-duration / 0.08f));
+                // held exactly while locked; eased back once let go
+                if (mFootIkLocked[i])
+                    mFootIkSlide[i] = target;
+                else
+                    mFootIkSlide[i] += (target - mFootIkSlide[i]) * (1.f - std::exp(-duration / 0.08f));
                 leg.mSlide = mFootIkSlide[i] * mFootIkWeight;
             }
             else
