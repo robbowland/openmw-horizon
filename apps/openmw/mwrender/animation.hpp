@@ -248,6 +248,16 @@ namespace MWRender
         float mDirt = 0.f;
         float mMud = 0.f;
         float mDirtHeight = -1.f;
+        // the ground underfoot (Lua, from the texture each step lands on): dirt gathered per step there (< 0 unknown:
+        // any ground out of doors), its mud and colour, seconds since told; the dirt's colour, from the grounds it
+        // came from (actorGrimeColor)
+        float mGroundDirt = -1.f;
+        float mGroundMud = 0.f;
+        float mGroundAge = 1e6f;
+        osg::Vec3f mGroundColor;
+        bool mGroundColored = false;
+        osg::Vec3f mDirtColor{ 0.56f, 0.49f, 0.39f };
+        osg::ref_ptr<osg::Uniform> mGrimeColorUniform;
         osg::Vec3f mDirtPosition;
         bool mDirtPositionKnown = false;
         osg::ref_ptr<osg::Uniform> mGrimeUniform;
@@ -488,6 +498,9 @@ namespace MWRender
 
         /// A blood stain where a hit landed (world position), in the given colour, riding the nearest bone.
         void addWound(const osg::Vec3f& position, const osg::Vec3f& color, float radius);
+        /// Local: the ground underfoot (openmw-footsteps tells it each step): dirt gathered per step there (nullopt:
+        /// unknown), its mud (0-1), the texture it shows (its average colour colours the dirt).
+        void setGround(std::optional<float> dirt, float mud, std::string_view texture);
 
         void setLoopingEnabled(std::string_view groupname, bool enabled);
 

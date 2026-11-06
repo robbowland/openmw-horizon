@@ -55,6 +55,9 @@ namespace MWRender
         bool setGroundAlignment(const SceneUtil::CreatureSlope::Params& params) override;
 
     protected:
+        // the player's first-person body (FBA): legs reach their ground, the body is not lowered (it carries the
+        // arms and weapon in view)
+        bool mFootIkFirstPerson = false;
         // Visual slope pose: live walking quadrupeds, and every actor's corpse. Call once per
         // frame after the animation has run; root motion is unaffected.
         void updateSlopePose(float duration);

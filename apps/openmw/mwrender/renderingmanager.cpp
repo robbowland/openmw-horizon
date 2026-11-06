@@ -463,6 +463,8 @@ namespace MWRender
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("actorWetness", 0.f));
         // local: dirt and blood, likewise (Animation::updateGrime)
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("actorGrime", osg::Vec4f()));
+        sceneRoot->getOrCreateStateSet()->addUniform(
+            new osg::Uniform("actorGrimeColor", osg::Vec4f(0.56f, 0.49f, 0.39f, 0.f)));
         {
             osg::ref_ptr<osg::Uniform> wounds = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorWounds", 6);
             osg::ref_ptr<osg::Uniform> colors = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorWoundColors", 6);

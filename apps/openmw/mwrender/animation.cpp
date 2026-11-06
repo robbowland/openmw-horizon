@@ -19,6 +19,8 @@
 #include <components/debug/debuglog.hpp>
 
 #include <components/resource/animblendrulesmanager.hpp>
+#include <components/resource/imagemanager.hpp>
+#include <components/resource/resourcesystem.hpp>
 #include <components/resource/keyframemanager.hpp>
 #include <components/resource/scenemanager.hpp>
 
@@ -1476,12 +1478,69 @@ namespace MWRender
         mWounds.push_back(wound);
     }
 
+    namespace
+    {
+        // The colour of dust off a ground texture: its average (cached per texture), lighter and greyer as dry dust is.
+        std::optional<osg::Vec3f> groundDustColor(std::string_view texture, Resource::ResourceSystem& resources)
+        {
+            static std::map<std::string, std::optional<osg::Vec3f>, std::less<>> cache;
+            const auto found = cache.find(texture);
+            if (found != cache.end())
+                return found->second;
+            std::optional<osg::Vec3f> result;
+            const VFS::Manager& vfs = *resources.getVFS();
+            std::string name(texture);
+            if (name.find('.') == std::string::npos)
+                name += ".dds";
+            const VFS::Path::Normalized path
+                = Misc::ResourceHelpers::correctTexturePath(VFS::Path::Normalized(name), vfs);
+            if (vfs.exists(path))
+            {
+                osg::ref_ptr<osg::Image> image = resources.getImageManager()->getImage(path);
+                if (image && image->s() > 4 && image->t() > 4)
+                {
+                    osg::Vec3f sum;
+                    constexpr int n = 12;
+                    for (int i = 0; i < n; ++i)
+                        for (int j = 0; j < n; ++j)
+                        {
+                            const osg::Vec4 c = image->getColor(osg::Vec2((i + 0.5f) / n, (j + 0.5f) / n));
+                            sum += osg::Vec3f(c.r(), c.g(), c.b());
+                        }
+                    osg::Vec3f average = sum / (n * n);
+                    const float grey = average * osg::Vec3f(0.299f, 0.587f, 0.114f);
+                    average = average * 0.65f + osg::Vec3f(grey, grey, grey) * 0.35f;
+                    result = osg::Vec3f(std::min(average.x() * 1.12f + 0.03f, 1.f),
+                        std::min(average.y() * 1.12f + 0.03f, 1.f), std::min(average.z() * 1.12f + 0.03f, 1.f));
+                }
+            }
+            cache.emplace(std::string(texture), result);
+            return result;
+        }
+    }
+
+    void Animation::setGround(std::optional<float> dirt, float mud, std::string_view texture)
+    {
+        mGroundDirt = dirt.value_or(-1.f);
+        mGroundMud = mud;
+        mGroundAge = 0.f;
+        mGroundColored = false;
+        if (!texture.empty())
+            if (const std::optional<osg::Vec3f> color = groundDustColor(texture, *mResourceSystem))
+            {
+                mGroundColor = *color;
+                mGroundColored = true;
+            }
+    }
+
     void Animation::updateGrime(float duration)
     {
         // Feet get dusty walking out of doors (full after about five minutes on foot), muddy where the ground is wet;
-        // wading or swimming washes them, and they clean slowly otherwise (half in about twenty minutes). Blood stays
-        // wet for minutes and fades over about forty, faster in water or rain. OPENMW_GRIME_QA=dirt,mud sets every
-        // actor's dirt for photographs.
+        // wading or swimming washes them, and they clean slowly otherwise (half in about twenty minutes). Where Lua
+        // says what the ground is (openmw-footsteps, each step), the dirt is that ground's: its colour and its own rate
+        // (soft ground, indoors too: a cave floor), and hard floors rub it off. Blood stays wet for minutes and fades
+        // over about forty, faster in water or rain. OPENMW_GRIME_QA=dirt,mud[,r,g,b] sets every actor's dirt for
+        // photographs.
         if (!mObjectRoot || !mPtr.getClass().isActor())
             return;
         const MWBase::World& world = *MWBase::Environment::get().getWorld();
@@ -1490,12 +1549,25 @@ namespace MWRender
             mDirtHeight = std::max(10.f, world.getHalfExtents(mPtr).z() * 2.f * 0.22f);
         const bool inWater = world.isSwimming(mPtr) || world.isWading(mPtr);
         const bool outdoors = mPtr.isInCell() && (mPtr.getCell()->isExterior() || mPtr.getCell()->isQuasiExterior());
-        if (mDirtPositionKnown && outdoors && !inWater && world.isOnGround(mPtr))
+        mGroundAge += duration;
+        const bool groundKnown = mGroundAge < 3.f && mGroundDirt >= 0.f;
+        if (mDirtPositionKnown && (outdoors || groundKnown) && !inWater && world.isOnGround(mPtr))
         {
             osg::Vec3f step = origin - mDirtPosition;
             step.z() = 0.f;
-            mDirt = std::min(1.f, mDirt + std::min(step.length(), 50.f) / 60000.f);
-            mMud += (world.getWetness() - mMud) * (1.f - std::exp(-duration / 60.f));
+            const float walked = std::min(step.length(), 50.f);
+            const float gain = walked / 60000.f * (groundKnown ? mGroundDirt : 1.f);
+            if (gain > 0.f)
+            {
+                // the colour, by how much each ground has given
+                const osg::Vec3f color = groundKnown && mGroundColored ? mGroundColor : osg::Vec3f(0.56f, 0.49f, 0.39f);
+                mDirtColor += (color - mDirtColor) * (gain / std::max(mDirt + gain, 1e-4f));
+                mDirt = std::min(1.f, mDirt + gain);
+            }
+            else if (groundKnown)
+                mDirt *= std::exp(-walked / 30000.f); // stone, wood, carpet
+            const float wet = std::max(outdoors ? world.getWetness() : 0.f, groundKnown ? mGroundMud : 0.f);
+            mMud += (wet - mMud) * (1.f - std::exp(-duration / (wet > mMud ? 20.f : 60.f)));
         }
         mDirtPosition = origin;
         mDirtPositionKnown = true;
@@ -1503,12 +1575,15 @@ namespace MWRender
         static const char* qa = std::getenv("OPENMW_GRIME_QA");
         if (qa != nullptr)
         {
-            float dirt = 0.f, mud = 0.f;
-            if (std::sscanf(qa, "%f,%f", &dirt, &mud) >= 1)
+            float dirt = 0.f, mud = 0.f, r = 0.f, g = 0.f, b = 0.f;
+            const int read = std::sscanf(qa, "%f,%f,%f,%f,%f", &dirt, &mud, &r, &g, &b);
+            if (read >= 1)
             {
                 mDirt = dirt;
                 mMud = mud;
             }
+            if (read == 5)
+                mDirtColor = osg::Vec3f(r, g, b);
         }
 
         const float rain = world.getRainfall();
@@ -1523,19 +1598,23 @@ namespace MWRender
             if (mDirt < 0.005f && mWounds.empty())
                 return;
             mGrimeUniform = new osg::Uniform("actorGrime", osg::Vec4f());
+            mGrimeColorUniform = new osg::Uniform("actorGrimeColor", osg::Vec4f());
             mWoundUniform = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorWounds", sMaxWounds);
             mWoundColorUniform = new osg::Uniform(osg::Uniform::FLOAT_VEC4, "actorWoundColors", sMaxWounds);
-            for (osg::Uniform* uniform : { mGrimeUniform.get(), mWoundUniform.get(), mWoundColorUniform.get() })
+            for (osg::Uniform* uniform :
+                { mGrimeUniform.get(), mGrimeColorUniform.get(), mWoundUniform.get(), mWoundColorUniform.get() })
                 uniform->setDataVariance(osg::Object::DYNAMIC);
         }
         osg::StateSet* stateset = mObjectRoot->getOrCreateStateSet();
         if (stateset->getUniform("actorGrime") != mGrimeUniform.get())
         {
             stateset->addUniform(mGrimeUniform);
+            stateset->addUniform(mGrimeColorUniform);
             stateset->addUniform(mWoundUniform);
             stateset->addUniform(mWoundColorUniform);
         }
         mGrimeUniform->set(osg::Vec4f(mDirt < 0.005f ? 0.f : mDirt, mMud, origin.z() - 4.f, mDirtHeight));
+        mGrimeColorUniform->set(osg::Vec4f(mDirtColor, 0.f));
         for (std::size_t i = 0; i < sMaxWounds; ++i)
         {
             osg::Vec4f where, color;

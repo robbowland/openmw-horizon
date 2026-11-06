@@ -1099,10 +1099,14 @@ namespace MWRender
                     mActiveControllers.emplace_back(node, mFirstPersonNeckController);
                 }
             }
+            // local: the first-person body's legs (FBA; vanilla first person has none)
+            mFootIkFirstPerson = true;
+            addFootIkController();
         }
         else if (mViewMode == VM_Normal)
         {
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
+            mFootIkFirstPerson = false;
             addFootIkController();
         }
     }

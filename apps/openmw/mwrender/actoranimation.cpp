@@ -92,7 +92,7 @@ namespace MWRender
         }
 
         // Foot IK lowers the body on its own transform. The player too, in third person (the camera follows the
-        // player's position, not the body; first person has no foot IK, and the inventory doll turns it off).
+        // player's position, not the body) and in first person (legs only), and the inventory doll turns it off.
         bool footIk = false;
         if (Settings::game().mFootIk)
         {
@@ -960,7 +960,7 @@ namespace MWRender
         const bool allFours = mFootIkKind == FootIkKind::AllFours;
         const float lowest = allFours && count >= 2 ? sorted[1] : sorted[0];
         const float support = std::max(lowest, std::min(mFootIkCentre, 0.f) - 15.f * scale);
-        mFootIkDropTarget = std::clamp(support, allFours ? -17.f * scale : -40.f * scale, 0.f);
+        mFootIkDropTarget = mFootIkFirstPerson ? 0.f : std::clamp(support, allFours ? -17.f * scale : -40.f * scale, 0.f);
         if (moved)
             mFootIkDropEased = mFootIkDropTarget;
         else

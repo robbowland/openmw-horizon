@@ -304,6 +304,17 @@ namespace MWLua
                 },
                 "addWoundAction");
         };
+        // local: the ground underfoot (openmw-footsteps, each step): {dirt = per-step rate (nil: unknown), mud = 0-1,
+        // texture = its texture (the dirt takes its colour)}
+        api["setGround"] = [context](const SelfObject& object, const sol::table& options) {
+            const sol::optional<float> dirt = options.get<sol::optional<float>>("dirt");
+            const float mud = options.get_or("mud", 0.f);
+            const std::string texture = options.get_or<std::string>("texture", "");
+            context.mLuaManager->addAction(
+                [object = Object(object), dirt = std::optional<float>(dirt ? std::optional<float>(*dirt) : std::nullopt),
+                    mud, texture] { getMutableAnimationOrThrow(object)->setGround(dirt, mud, texture); },
+                "setGroundAction");
+        };
         api["addGlow"] = [context](const SelfObject& object, const sol::table& options) {
             auto color = options.get<Misc::Color>("color");
             auto duration = options.get<Misc::FiniteFloat>("duration");
