@@ -549,7 +549,8 @@ namespace MWRender
         // The cover map and wet actors take the rain's steady lean (the weather's wind, not its gusts): the lee of an
         // awning stays dry and rain blows in under the windward side.
         mRainDirection = osg::Vec3f(0.f, 0.f, -1.f);
-        if (mRainShooter)
+        static const bool followsWind = Settings::shaders().mRainCoverFollowsWind;
+        if (mRainShooter && followsWind)
         {
             const osg::Vec2f wind = osg::Vec2f(-0.53f, 0.848f) / osg::Vec2f(-0.53f, 0.848f).length();
             const float slope = std::tan(std::min(std::atan(1.4f * mBaseWindSpeed), static_cast<float>(osg::PI_4)));
