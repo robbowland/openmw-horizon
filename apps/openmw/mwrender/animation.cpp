@@ -1531,6 +1531,12 @@ namespace MWRender
                 mGroundColor = *color;
                 mGroundColored = true;
             }
+        static const bool log = std::getenv("OPENMW_GRIME_LOG") != nullptr;
+        if (log)
+            Log(Debug::Info) << "Grime ground " << mPtr.getCellRef().getRefId() << " " << texture << " dirt "
+                             << mGroundDirt << " mud " << mud << " colour "
+                             << (mGroundColored ? mGroundColor.x() : -1.f) << "," << mGroundColor.y() << ","
+                             << mGroundColor.z();
     }
 
     void Animation::updateGrime(float duration)
@@ -1575,12 +1581,18 @@ namespace MWRender
         static const char* qa = std::getenv("OPENMW_GRIME_QA");
         if (qa != nullptr)
         {
+            // the dirt alone: in the ground's colour and mud at once
             float dirt = 0.f, mud = 0.f, r = 0.f, g = 0.f, b = 0.f;
             const int read = std::sscanf(qa, "%f,%f,%f,%f,%f", &dirt, &mud, &r, &g, &b);
             if (read >= 1)
-            {
                 mDirt = dirt;
+            if (read >= 2)
                 mMud = mud;
+            else if (groundKnown)
+            {
+                if (mGroundColored)
+                    mDirtColor = mGroundColor;
+                mMud = std::max(outdoors ? world.getWetness() : 0.f, mGroundMud);
             }
             if (read == 5)
                 mDirtColor = osg::Vec3f(r, g, b);
