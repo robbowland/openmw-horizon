@@ -1666,7 +1666,7 @@ namespace MWRender
             mFeetUniform->setElement(i, foot);
         }
         if (rootKnown)
-            if (const osg::Node* calf = boneNode("bip01 l calf"); calf != nullptr && calf != mDirtShinBone)
+            if (const osg::Node* calf = boneNode("bip01 l calf"); calf != nullptr && calf != mDirtShinBone.get())
             {
                 mDirtShinBone = calf;
                 // in the world (the actor's scale is above the model root)

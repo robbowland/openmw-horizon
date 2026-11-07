@@ -261,7 +261,8 @@ namespace MWRender
         // where the feet are (ankles, world): each leg's dirt climbs from its own foot (actorFeet; none for creatures,
         // whose dirt is measured from where they stand)
         osg::ref_ptr<osg::Uniform> mFeetUniform;
-        const osg::Node* mDirtShinBone = nullptr; // the calf the dirt height was measured on
+        // the calf the dirt height was measured on (an observer: a rebuilt skeleton's calf may reuse its address)
+        osg::observer_ptr<const osg::Node> mDirtShinBone;
         osg::Vec3f mDirtPosition;
         bool mDirtPositionKnown = false;
         osg::ref_ptr<osg::Uniform> mGrimeUniform;
