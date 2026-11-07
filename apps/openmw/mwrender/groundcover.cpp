@@ -15,6 +15,7 @@
 #include <osg/VertexAttribDivisor>
 #include <osgUtil/CullVisitor>
 
+#include <components/debug/debuglog.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/loadland.hpp>
 #include <components/esm3/readerscache.hpp>
@@ -394,7 +395,7 @@ namespace MWRender
         // clump's nearest neighbour, and only where at least two other clumps are near it (inside the grass, not
         // out over a road or a clearing); it keeps the source's height above the ground, with its own yaw and a
         // slightly smaller scale.
-        void addNearCopies(std::vector<Groundcover::GroundcoverEntry>& entries, const ESM::RefNum& refNum,
+        std::size_t addNearCopies(std::vector<Groundcover::GroundcoverEntry>& entries, const ESM::RefNum& refNum,
             const ESM::CellRef& source, float scale, const PointGrid& grid, float extraCopies,
             const osg::Vec2f& cellMin, Terrain::Storage& terrain)
         {
@@ -403,7 +404,7 @@ namespace MWRender
             const osg::Vec2f from(sourcePos.x(), sourcePos.y());
             const float spacing = grid.nearest(from, reach);
             if (spacing >= reach)
-                return;
+                return 0;
             const float whole = std::floor(extraCopies);
             const int count = static_cast<int>(whole) + (hash01(refNum, 1) < extraCopies - whole ? 1 : 0);
             // The neighbours beyond the cell are not read: near its edge one is enough
@@ -411,6 +412,7 @@ namespace MWRender
             const float cellSize = static_cast<float>(ESM::Land::REAL_SIZE);
             float sourceGround = 0.f;
             bool haveSourceGround = false;
+            std::size_t added = 0;
             for (int copy = 0; copy < count; ++copy)
             {
                 for (std::uint32_t attempt = 0; attempt < 3; ++attempt)
@@ -438,9 +440,11 @@ namespace MWRender
                     pos.pos[2] = sourcePos.z() + ground - sourceGround;
                     pos.rot[2] = hash01(refNum, salt + 2) * 2.f * std::numbers::pi_v<float>;
                     entries.emplace_back(pos, scale * (0.8f + 0.25f * hash01(refNum, salt + 3)));
+                    ++added;
                     break;
                 }
             }
+            return added;
         }
 
         inline bool isInChunkBorders(ESM::CellRef& ref, osg::Vec2f& minBound, osg::Vec2f& maxBound)
@@ -475,7 +479,16 @@ namespace MWRender
             InstanceMap instances;
             // Chunks at least half a cell wide lie about 4096 units or farther away, an eighth of a cell within 2048.
             const float extraCopies = size >= 0.5f ? 0.f : (mNearDensity - 1.f) * (size <= 0.125f ? 1.f : 0.5f);
-            collectInstances(instances, size, center, size >= 0.5f ? mDistantDensity : 1.f, extraCopies);
+            const std::size_t copies
+                = collectInstances(instances, size, center, size >= 0.5f ? mDistantDensity : 1.f, extraCopies);
+            if (extraCopies > 0.f)
+            {
+                std::size_t count = 0;
+                for (const auto& [model, entries] : instances)
+                    count += entries.size();
+                Log(Debug::Verbose) << "Groundcover chunk " << center.x() << "," << center.y() << " size " << size
+                                    << ": " << count - copies << " clumps, " << copies << " near copies";
+            }
             osg::ref_ptr<osg::Node> node = createChunk(instances, center);
             mCache->addEntryToObjectCache(id, node.get());
             return node;
@@ -513,13 +526,14 @@ namespace MWRender
 
     Groundcover::~Groundcover() = default;
 
-    void Groundcover::collectInstances(
+    std::size_t Groundcover::collectInstances(
         InstanceMap& instances, float size, const osg::Vec2f& center, float keep, float extraCopies)
     {
         if (mTerrainStorage == nullptr)
             extraCopies = 0.f;
         if (mDensity <= 0.f)
-            return;
+            return 0;
+        std::size_t copies = 0;
         // Fewer but larger clumps keep the covered area: scale by the inverse square root of the kept share.
         const float scaleUp = keep < 1.f ? std::min(1.f / std::sqrt(keep), 1.7f) : 1.f;
 
@@ -591,11 +605,12 @@ namespace MWRender
                     it->second.emplace_back(cellRef);
                     it->second.back().mScale *= scaleUp;
                     if (extraCopies > 0.f)
-                        addNearCopies(it->second, refNum, cellRef, cellRef.mScale, grid, extraCopies, cellMin,
-                            *mTerrainStorage);
+                        copies += addNearCopies(it->second, refNum, cellRef, cellRef.mScale, grid, extraCopies,
+                            cellMin, *mTerrainStorage);
                 }
             }
         }
+        return copies;
     }
 
     osg::ref_ptr<osg::Node> Groundcover::createChunk(InstanceMap& instances, const osg::Vec2f& center)

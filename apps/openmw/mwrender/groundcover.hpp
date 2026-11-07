@@ -69,7 +69,8 @@ namespace MWRender
         Terrain::Storage* mTerrainStorage;
 
         osg::ref_ptr<osg::Node> createChunk(InstanceMap& instances, const osg::Vec2f& center);
-        void collectInstances(
+        // Returns the number of near copies added
+        std::size_t collectInstances(
             InstanceMap& instances, float size, const osg::Vec2f& center, float keep, float extraCopies);
     };
 }
