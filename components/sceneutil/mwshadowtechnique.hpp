@@ -214,6 +214,18 @@ namespace SceneUtil {
             double                             _lastRenderTime = -1.0;
             unsigned int                       _lastRenderFrame = 0;
 
+            // Near map cache (local; after HDRP's mixed cached shadows): the near cascade's world drawn into
+            // _staticTexture at the update interval (_staticCamera); every frame _copyNode writes it into the map and
+            // the people are drawn on top, with the matrices the cache was drawn with.
+            void setupStaticCache();
+            osg::ref_ptr<osg::Texture2D>        _staticTexture;
+            osg::ref_ptr<osg::Camera>           _staticCamera;
+            osg::ref_ptr<osg::Node>             _copyNode;
+            bool                                _staticValid = false;
+            osg::Matrixd                        _cacheView;
+            osg::Matrixd                        _cacheProjection;
+            osg::Polytope                       _cachePolytope;
+
             // Indoor shadow occlusion: the casters' floor heights (the casting pass's colour) and, from the
             // occlusion pass, per texel the depth of the first world surface behind the casters and the floor
             // height of the caster in front of it.
@@ -293,7 +305,7 @@ namespace SceneUtil {
 
         virtual void cullShadowReceivingScene(osgUtil::CullVisitor* cv) const;
 
-        virtual void cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Camera* camera) const;
+        virtual void cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Camera* camera, unsigned int mask = ~0u) const;
 
         void cullShadowOcclusion(osgUtil::CullVisitor& cv, ShadowData& sd);
 
@@ -312,6 +324,12 @@ namespace SceneUtil {
         float getShadowSmallFeatureCullingPixelSize() const { return _shadowSmallFeatureCullingPixelSize; }
         void setStaggerShadowUpdates(bool stagger) { _staggerShadowUpdates = stagger; }
         void setNearMapEveryFrame(bool everyFrame) { _nearMapEveryFrame = everyFrame; }
+        void setNearMapCache(bool cache) { _nearMapCache = cache; }
+        void setNearCacheMasks(unsigned int staticMask, unsigned int dynamicMask)
+        {
+            _nearCacheStaticMask = staticMask;
+            _nearCacheDynamicMask = dynamicMask;
+        }
         void setFrustumExpansion(double base, double perSkip)
         {
             _frustumExpansionBase = base;
@@ -448,6 +466,9 @@ namespace SceneUtil {
         float                                   _shadowSmallFeatureCullingPixelSize = 0.f;
         bool                                    _staggerShadowUpdates = false;
         bool                                    _nearMapEveryFrame = false;
+        bool                                    _nearMapCache = false;
+        unsigned int                            _nearCacheStaticMask = 0;
+        unsigned int                            _nearCacheDynamicMask = 0;
         unsigned int                            _shadowRevision = 1;
         double                                  _frustumExpansionBase = 0.0;
         double                                  _frustumExpansionPerSkip = 0.0;

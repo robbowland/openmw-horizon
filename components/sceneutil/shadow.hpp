@@ -70,6 +70,8 @@ namespace SceneUtil
         /// Static lamp shadows: each slot's lamp (MWRender::LampShadows), what casts them, and whether they run (indoors).
         void setLampStatics(std::vector<MWShadowTechnique::LampStaticSpec> statics);
         void setLampStaticCasterMask(unsigned int mask);
+        /// The near map cache (local): what it caches (the world) and what is drawn over it every frame (people).
+        void setNearCacheMasks(unsigned int staticMask, unsigned int dynamicMask);
         void markLampStaticChange(const osg::BoundingSphere& bound);
         bool isLampStaticMode() const;
 

@@ -34,6 +34,9 @@
 #include <osg/io_utils>
 #include <osg/Depth>
 #include <osg/ClipControl>
+#include <osg/ColorMask>
+#include <osg/Geode>
+#include <osg/Program>
 
 #include <sstream>
 #include <vector>
@@ -258,10 +261,13 @@ class VDSMCameraCullCallback : public osg::NodeCallback
 
         osg::RefMatrix* getProjectionMatrix() { return _projectionMatrix.get(); }
         osgUtil::RenderStage* getRenderStage() { return _renderStage.get(); }
+        /// Local: drawn before the scene, outside the shadows bin (the near cache's copy).
+        void setExtra(osg::Node* extra) { _extra = extra; }
 
     protected:
 
         MWShadowTechnique*                      _vdsm;
+        osg::ref_ptr<osg::Node>                 _extra;
         osg::ref_ptr<osg::RefMatrix>            _projectionMatrix;
         osg::ref_ptr<osgUtil::RenderStage>      _renderStage;
         osg::Polytope                           _polytope;
@@ -332,6 +338,8 @@ void VDSMCameraCullCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
         cv->pushCullingSet();
     }
 #endif
+    if (_extra)
+        _extra->accept(*nv);
     // bin has to go inside camera cull or the rendertexture stage will override it
     cv->pushStateSet(_vdsm->getOrCreateShadowsBinStateSet());
     if (_vdsm->getShadowedScene())
@@ -744,6 +752,93 @@ void MWShadowTechnique::ShadowData::releaseGLObjects(osg::State* state) const
         _occlusionTexture->releaseGLObjects(state);
         _occlusionCamera->releaseGLObjects(state);
     }
+    if (_staticCamera)
+    {
+        _staticTexture->releaseGLObjects(state);
+        _staticCamera->releaseGLObjects(state);
+        _copyNode->releaseGLObjects(state);
+    }
+}
+
+void MWShadowTechnique::ShadowData::setupStaticCache()
+{
+    if (_staticCamera)
+        return;
+    const osg::Vec2s size(_texture->getTextureWidth(), _texture->getTextureHeight());
+    _staticTexture = new osg::Texture2D;
+    _staticTexture->setTextureSize(size.x(), size.y());
+    _staticTexture->setInternalFormat(GL_DEPTH_COMPONENT);
+    _staticTexture->setShadowComparison(false);
+    _staticTexture->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture2D::NEAREST);
+    _staticTexture->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::NEAREST);
+    _staticTexture->setWrap(osg::Texture2D::WRAP_S, osg::Texture2D::CLAMP_TO_EDGE);
+    _staticTexture->setWrap(osg::Texture2D::WRAP_T, osg::Texture2D::CLAMP_TO_EDGE);
+
+    // like the map's own camera: rendered first (its stage is culled before the map's)
+    _staticCamera = new osg::Camera;
+    _staticCamera->setName("ShadowStaticCacheCamera");
+    _staticCamera->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
+#ifndef __APPLE__
+    _staticCamera->setImplicitBufferAttachmentMask(0, 0);
+#endif
+    _staticCamera->setClearColor(osg::Vec4(0.f, 0.f, 0.f, 0.f));
+    _staticCamera->setComputeNearFarMode(osg::Camera::DO_NOT_COMPUTE_NEAR_FAR);
+    _staticCamera->setCullingMode(_camera->getCullingMode());
+    _staticCamera->setSmallFeatureCullingPixelSize(_camera->getSmallFeatureCullingPixelSize());
+    _staticCamera->setViewport(0, 0, size.x(), size.y());
+    _staticCamera->setClearMask(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
+    _staticCamera->setRenderOrder(osg::Camera::PRE_RENDER);
+    _staticCamera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
+    _staticCamera->attach(osg::Camera::DEPTH_BUFFER, _staticTexture.get());
+
+    // The copy: a screen-filling triangle pair writing the cache's depths, first in the map's pass. Its own program,
+    // no polygon offset or face culling, depth test always (the casting state overrides those for everything else).
+    static const char* vertexSource = "#version 120\n"
+                                      "varying vec2 uv;\n"
+                                      "void main()\n"
+                                      "{\n"
+                                      "    uv = gl_Vertex.xy * 0.5 + 0.5;\n"
+                                      "    gl_Position = vec4(gl_Vertex.xy, 0.0, 1.0);\n"
+                                      "}\n";
+    static const char* fragmentSource = "#version 120\n"
+                                        "uniform sampler2D staticShadowCache;\n"
+                                        "varying vec2 uv;\n"
+                                        "void main()\n"
+                                        "{\n"
+                                        "    gl_FragDepth = texture2D(staticShadowCache, uv).r;\n"
+                                        "    gl_FragColor = vec4(0.0);\n"
+                                        "}\n";
+    static const osg::ref_ptr<osg::Program> program = [] {
+        osg::ref_ptr<osg::Program> result = new osg::Program;
+        result->addShader(new osg::Shader(osg::Shader::VERTEX, vertexSource));
+        result->addShader(new osg::Shader(osg::Shader::FRAGMENT, fragmentSource));
+        return result;
+    }();
+    osg::ref_ptr<osg::Geometry> quad = new osg::Geometry;
+    osg::ref_ptr<osg::Vec3Array> vertices = new osg::Vec3Array;
+    for (const osg::Vec3f& v : { osg::Vec3f(-1, -1, 0), osg::Vec3f(1, -1, 0), osg::Vec3f(1, 1, 0), osg::Vec3f(-1, -1, 0),
+             osg::Vec3f(1, 1, 0), osg::Vec3f(-1, 1, 0) })
+        vertices->push_back(v);
+    quad->setVertexArray(vertices);
+    quad->addPrimitiveSet(new osg::DrawArrays(GL_TRIANGLES, 0, 6));
+    quad->setCullingActive(false);
+    quad->setUseDisplayList(false);
+    osg::ref_ptr<osg::Geode> geode = new osg::Geode;
+    geode->addDrawable(quad);
+    geode->setCullingActive(false);
+    geode->setNodeMask(~0u);
+    osg::StateSet* stateset = geode->getOrCreateStateSet();
+    constexpr unsigned int protect = osg::StateAttribute::ON | osg::StateAttribute::PROTECTED | osg::StateAttribute::OVERRIDE;
+    stateset->setAttributeAndModes(program, protect);
+    stateset->setTextureAttributeAndModes(0, _staticTexture.get(), protect);
+    stateset->addUniform(new osg::Uniform("staticShadowCache", 0));
+    stateset->setAttributeAndModes(new osg::Depth(osg::Depth::ALWAYS, 0.0, 1.0, true), protect);
+    stateset->setMode(GL_POLYGON_OFFSET_FILL, osg::StateAttribute::OFF | osg::StateAttribute::PROTECTED | osg::StateAttribute::OVERRIDE);
+    stateset->setMode(GL_CULL_FACE, osg::StateAttribute::OFF | osg::StateAttribute::PROTECTED | osg::StateAttribute::OVERRIDE);
+    stateset->setAttribute(new osg::ColorMask(false, false, false, false), protect);
+    stateset->setRenderBinDetails(-100, "RenderBin", osg::StateSet::OVERRIDE_PROTECTED_RENDERBIN_DETAILS);
+    _copyNode = geode;
+    _staticValid = false;
 }
 
 void MWShadowTechnique::ShadowData::setupOcclusion()
@@ -808,6 +903,15 @@ void MWShadowTechnique::ShadowData::updateTextureSize()
     _camera->dirtyAttachmentMap();
 
     _camera->setViewport(0, 0, textureSize.x(), textureSize.y());
+
+    if (_staticCamera)
+    {
+        _staticTexture->setTextureSize(textureSize.x(), textureSize.y());
+        _staticTexture->dirtyTextureObject();
+        _staticCamera->dirtyAttachmentMap();
+        _staticCamera->setViewport(0, 0, textureSize.x(), textureSize.y());
+        _staticValid = false;
+    }
 
     if (_occlusionCamera)
     {
@@ -1034,6 +1138,9 @@ MWShadowTechnique::MWShadowTechnique(const MWShadowTechnique& vdsm, const osg::C
     _shadowSmallFeatureCullingPixelSize = vdsm._shadowSmallFeatureCullingPixelSize;
     _staggerShadowUpdates = vdsm._staggerShadowUpdates;
     _nearMapEveryFrame = vdsm._nearMapEveryFrame;
+    _nearMapCache = vdsm._nearMapCache;
+    _nearCacheStaticMask = vdsm._nearCacheStaticMask;
+    _nearCacheDynamicMask = vdsm._nearCacheDynamicMask;
     _frustumExpansionBase = vdsm._frustumExpansionBase;
     _frustumExpansionPerSkip = vdsm._frustumExpansionPerSkip;
     _occlusionEnabled = vdsm._occlusionEnabled;
@@ -1721,6 +1828,36 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                     sd->updateTextureSize();
             }
 
+            // Near map cache (local): the near map outdoors while it is drawn every frame
+            const bool nearCache = nearEveryFrame && _nearMapCache && sm_i == 0 && !occlusion && !debug
+                && _nearCacheStaticMask != 0 && _nearCacheDynamicMask != 0;
+            if (nearCache && canReuseMaps && sd->_staticValid && sd->_lastRenderTime >= 0.0
+                && currentTime - sd->_lastRenderTime <= _shadowReuseMaxAge
+                && frameStamp->getFrameNumber() - sd->_lastRenderFrame < _shadowUpdateInterval)
+            {
+                // between updates: the cached world copied in and the people drawn over it, as last drawn
+                osg::ref_ptr<osg::Camera> camera = sd->_camera;
+                camera->setViewMatrix(sd->_cacheView);
+                camera->setProjectionMatrix(sd->_cacheProjection);
+                osg::ref_ptr<VDSMCameraCullCallback> callback = new VDSMCameraCullCallback(this, sd->_cachePolytope);
+                callback->setExtra(sd->_copyNode.get());
+                camera->setCullCallback(callback.get());
+                cv.pushStateSet(_shadowCastingStateSet.get());
+                cullShadowCastingScene(&cv, camera.get(), _nearCacheDynamicMask);
+                cv.popStateSet();
+                if (callback->getProjectionMatrix())
+                    callback->getProjectionMatrix()->set(sd->_cacheProjection);
+                assignValidRegionMatrix(cv, sd->_validRegionViewProjection, sm_i, vddUniforms);
+                assignShadowStateSettings(cv, camera, sm_i, vddUniforms);
+                pl.textureUnits.push_back(textureUnit);
+                sd->_textureUnit = textureUnit;
+                sd->_sm_i = sm_i;
+                sdl.push_back(sd);
+                ++textureUnit;
+                ++numValidShadows;
+                continue;
+            }
+
             const bool reuseThisMap = canReuseMaps && sd->_lastRenderTime >= 0.0
                 && currentTime - sd->_lastRenderTime <= _shadowReuseMaxAge
                 && (stagger ? sm_i != frameStamp->getFrameNumber() % numShadowMapsPerLight
@@ -1896,6 +2033,49 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             // 4.3 traverse RTT camera
             //
 
+            const bool perspective = !orthographicViewFrustum
+                && settings->getShadowMapProjectionHint() == ShadowSettings::PERSPECTIVE_SHADOW_MAP;
+            const bool cascaded = settings->getMultipleShadowMapHint() == ShadowSettings::CASCADED;
+            if (nearCache)
+            {
+                // Near map cache: the world into the cache (its stage is culled first, so it is drawn first), the
+                // perspective fitted to it; then the map itself: the cache copied in and the people drawn over it,
+                // with the cache's final matrices (kept for the frames in between).
+                sd->setupStaticCache();
+                osg::Camera* cache = sd->_staticCamera.get();
+                cache->setViewMatrix(camera->getViewMatrix());
+                cache->setProjectionMatrix(camera->getProjectionMatrix());
+                cache->setCullingMode(camera->getCullingMode());
+                osg::ref_ptr<VDSMCameraCullCallback> cacheCallback = new VDSMCameraCullCallback(this, local_polytope);
+                cache->setCullCallback(cacheCallback.get());
+                cv.pushStateSet(_shadowCastingStateSet.get());
+                cullShadowCastingScene(&cv, cache, _nearCacheStaticMask);
+                cv.popStateSet();
+
+                sd->_validRegionViewProjection = camera->getViewMatrix() * camera->getProjectionMatrix();
+                if (perspective)
+                {
+                    assignValidRegionSettings(cv, camera, sm_i, vddUniforms);
+                    adjustPerspectiveShadowMapCameraSettings(cacheCallback->getRenderStage(), frustum, pl, cache,
+                        cascaded ? cascaseNear : reducedNear, cascaded ? cascadeFar : reducedFar);
+                    if (cacheCallback->getProjectionMatrix())
+                        cacheCallback->getProjectionMatrix()->set(cache->getProjectionMatrix());
+                    camera->setProjectionMatrix(cache->getProjectionMatrix());
+                }
+
+                vdsmCallback->setExtra(sd->_copyNode.get());
+                cv.pushStateSet(_shadowCastingStateSet.get());
+                cullShadowCastingScene(&cv, camera.get(), _nearCacheDynamicMask);
+                cv.popStateSet();
+                if (vdsmCallback->getProjectionMatrix())
+                    vdsmCallback->getProjectionMatrix()->set(camera->getProjectionMatrix());
+                sd->_cacheView = camera->getViewMatrix();
+                sd->_cacheProjection = camera->getProjectionMatrix();
+                sd->_cachePolytope = local_polytope;
+                sd->_staticValid = true;
+            }
+            else
+            {
             cv.pushStateSet(_shadowCastingStateSet.get());
 
             cullShadowCastingScene(&cv, camera.get());
@@ -1903,11 +2083,11 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             cv.popStateSet();
 
             sd->_validRegionViewProjection = camera->getViewMatrix() * camera->getProjectionMatrix();
-            if (!orthographicViewFrustum && settings->getShadowMapProjectionHint()==ShadowSettings::PERSPECTIVE_SHADOW_MAP)
+            if (perspective)
             {
                 assignValidRegionSettings(cv, camera, sm_i, vddUniforms);
 
-                if (settings->getMultipleShadowMapHint() == ShadowSettings::CASCADED)
+                if (cascaded)
                     adjustPerspectiveShadowMapCameraSettings(vdsmCallback->getRenderStage(), frustum, pl, camera.get(), cascaseNear, cascadeFar);
                 else
                     adjustPerspectiveShadowMapCameraSettings(vdsmCallback->getRenderStage(), frustum, pl, camera.get(), reducedNear, reducedFar);
@@ -1915,6 +2095,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                 {
                     vdsmCallback->getProjectionMatrix()->set(camera->getProjectionMatrix());
                 }
+            }
             }
 
             // 4.35 indoors, the world objects behind the casters (indoor shadow occlusion)
@@ -4199,14 +4380,15 @@ void MWShadowTechnique::cullShadowReceivingScene(osgUtil::CullVisitor* cv) const
     return;
 }
 
-void MWShadowTechnique::cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Camera* camera) const
+void MWShadowTechnique::cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Camera* camera, unsigned int mask) const
 {
     OSG_INFO<<"cullShadowCastingScene()"<<std::endl;
 
     // record the traversal mask on entry so we can reapply it later.
     unsigned int traversalMask = cv->getTraversalMask();
 
-    cv->setTraversalMask( traversalMask & _shadowedScene->getShadowSettings()->getCastsShadowTraversalMask() );
+    // local: mask narrows it (the near cache: the world, or the people)
+    cv->setTraversalMask( traversalMask & _shadowedScene->getShadowSettings()->getCastsShadowTraversalMask() & mask );
 
         if (camera) camera->accept(*cv);
 

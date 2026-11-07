@@ -284,6 +284,9 @@ namespace MWRender
         mShadowManager->setIndoorOcclusionMask(Mask_Scene | Mask_Object | Mask_Static);
         // static lamp shadows: the world but the actors (their tiles shadow them)
         mShadowManager->setLampStaticCasterMask(Mask_Scene | Mask_Object | Mask_Static);
+        // the near sun map's cache: the world; people drawn over it every frame
+        mShadowManager->setNearCacheMasks(Mask_Scene | Mask_Terrain | Mask_Object | Mask_Static | Mask_Groundcover,
+            Mask_Scene | Mask_Actor | Mask_Player);
         mLampShadows = std::make_unique<LampShadows>(mRootNode, sceneRoot, mShadowManager.get());
 
         Shader::ShaderManager::DefineMap globalDefines = Shader::getDefaultDefines();

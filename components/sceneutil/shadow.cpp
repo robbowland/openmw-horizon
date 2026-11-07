@@ -89,6 +89,7 @@ namespace SceneUtil
         mShadowTechnique->setShadowSmallFeatureCullingPixelSize(settings.mShadowSmallFeatureCullingPixelSize);
         mShadowTechnique->setStaggerShadowUpdates(settings.mStaggeredShadowUpdates);
         mShadowTechnique->setNearMapEveryFrame(settings.mNearShadowMapEveryFrame);
+        mShadowTechnique->setNearMapCache(settings.mNearShadowMapCache);
         mShadowTechnique->setFrustumExpansion(
             settings.mShadowFrustumExpansionBase, settings.mShadowFrustumExpansionPerSkip);
         mShadowTechnique->invalidateShadowMaps();
@@ -153,6 +154,11 @@ namespace SceneUtil
     void ShadowManager::setLampStaticCasterMask(unsigned int mask)
     {
         mShadowTechnique->setLampStaticCasterMask(mask);
+    }
+
+    void ShadowManager::setNearCacheMasks(unsigned int staticMask, unsigned int dynamicMask)
+    {
+        mShadowTechnique->setNearCacheMasks(staticMask, dynamicMask);
     }
 
     bool ShadowManager::isLampStaticMode() const
