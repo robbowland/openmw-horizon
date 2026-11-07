@@ -1715,7 +1715,7 @@ namespace MWRender
                 {
                     newChunkMgr.mGroundcoverFar = std::make_unique<Groundcover>(mResourceSystem->getSceneManager(),
                         density, 1.f, 1.f, farDistance, mGroundCoverStore, mTerrainStorage.get());
-                    newChunkMgr.mGroundcoverFar->setCards(Settings::groundcover().mFarDensity);
+                    newChunkMgr.mGroundcoverFar->setCards(Settings::groundcover().mFarDensity, groundcoverDistance * 0.9f);
                     quadTreeWorld->addChunkManager(newChunkMgr.mGroundcoverFar.get());
                     mResourceSystem->addResourceManager(newChunkMgr.mGroundcoverFar.get());
                 }

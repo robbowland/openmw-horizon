@@ -33,7 +33,8 @@ namespace MWRender
 
         /// Far cards (local): draw a share of the clumps as camera-facing cards (meshes/grass_far/<model>) with the
         /// "groundcovercard" shaders, out to this instance's view distance; chunks under half a cell are skipped.
-        void setCards(float density);
+        /// Draw far cards from where the grass starts to fade (fromDistance) out to this manager's view distance.
+        void setCards(float density, float fromDistance);
 
         osg::ref_ptr<osg::Node> getChunk(float size, const osg::Vec2f& center, unsigned char lod, unsigned int lodFlags,
             bool activeGrid, const osg::Vec3f& viewPoint, bool compile) override;
@@ -70,6 +71,7 @@ namespace MWRender
         // Far cards (local): this instance draws each clump's card (meshes/grass_far/...) instead of its model
         bool mCards = false;
         float mCardDensity = 0.25f;
+        float mCardsFrom = 0.f;
         std::map<VFS::Path::Normalized, VFS::Path::Normalized, std::less<>> mCardModels;
         osg::ref_ptr<osg::StateSet> mStateset;
         osg::ref_ptr<osg::Program> mProgramTemplate;

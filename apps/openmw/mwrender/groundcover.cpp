@@ -471,9 +471,18 @@ namespace MWRender
     {
         if (lod > getMaxLodLevel())
             return nullptr;
-        // Far cards (local): the grass itself covers the chunks under half a cell (within about 4096 units)
-        if (mCards && size < 0.5f)
-            return nullptr;
+        // Far cards (local): leave out chunks lying wholly inside the grass's fade start, with a chunk's width to
+        // spare for the player's movement before the terrain view rebuilds this entry. A size gate would leave the
+        // far corners of quarter-cell chunks (out to about 9900 units) without grass or cards.
+        if (mCards)
+        {
+            const float width = size * static_cast<float>(ESM::Land::REAL_SIZE);
+            const osg::Vec2f centerPos = center * static_cast<float>(ESM::Land::REAL_SIZE);
+            const float dx = std::abs(viewPoint.x() - centerPos.x()) + width / 2.f;
+            const float dy = std::abs(viewPoint.y() - centerPos.y()) + width / 2.f;
+            if (std::sqrt(dx * dx + dy * dy) + width < mCardsFrom)
+                return nullptr;
+        }
         GroundcoverChunkId id = std::make_tuple(center, size);
         osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(id);
         if (obj)
@@ -539,10 +548,11 @@ namespace MWRender
 
     Groundcover::~Groundcover() = default;
 
-    void Groundcover::setCards(float density)
+    void Groundcover::setCards(float density, float fromDistance)
     {
         mCards = true;
         mCardDensity = density;
+        mCardsFrom = fromDistance;
     }
 
     std::size_t Groundcover::collectInstances(
