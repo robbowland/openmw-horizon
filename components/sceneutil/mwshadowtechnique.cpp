@@ -642,6 +642,25 @@ void MWShadowTechnique::LightData::setLightData(osg::RefMatrix* lm, std::shared_
 //
 // ShadowData
 //
+namespace
+{
+    // QA only: OPENMW_SHADOW_FLUSH=1 submits the GL work queued so far (glFlush) after each shadow map is drawn, so
+    // Apple's GL-on-Metal driver commits a command buffer per map instead of one per frame (the 2026-11-03 driver
+    // crash at cell changes faults while committing a large one).
+    class FlushAfterDraw : public osg::Camera::DrawCallback
+    {
+    public:
+        void operator()(osg::RenderInfo&) const override { glFlush(); }
+    };
+
+    void addQaFlush(osg::Camera& camera)
+    {
+        static const bool flush = std::getenv("OPENMW_SHADOW_FLUSH") != nullptr;
+        if (flush)
+            camera.setFinalDrawCallback(new FlushAfterDraw);
+    }
+}
+
 MWShadowTechnique::ShadowData::ShadowData(MWShadowTechnique::ViewDependentData* vdd):
     _viewDependentData(vdd),
     _textureUnit(0),
@@ -739,6 +758,7 @@ MWShadowTechnique::ShadowData::ShadowData(MWShadowTechnique::ViewDependentData* 
         _camera->attach(osg::Camera::DEPTH_BUFFER, _texture.get());
         //_camera->attach(osg::Camera::COLOR_BUFFER, _texture.get());
     }
+    addQaFlush(*_camera);
 }
 
 void MWShadowTechnique::ShadowData::releaseGLObjects(osg::State* state) const
@@ -790,6 +810,7 @@ void MWShadowTechnique::ShadowData::setupStaticCache()
     _staticCamera->setRenderOrder(osg::Camera::PRE_RENDER);
     _staticCamera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
     _staticCamera->attach(osg::Camera::DEPTH_BUFFER, _staticTexture.get());
+    addQaFlush(*_staticCamera);
 
     // The copy: a screen-filling triangle pair writing the cache's depths, first in the map's pass. Its own program,
     // no polygon offset or face culling, depth test always (the casting state overrides those for everything else).

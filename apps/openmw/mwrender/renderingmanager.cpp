@@ -185,6 +185,21 @@ namespace MWRender
         // a mod sways, a dropped dagger)
         constexpr float sLampStaticMarkSmall = 24.f;
         constexpr float sLampStaticMarkMoving = 64.f;
+
+        // QA only: OPENMW_COMPILE_FLUSH=1 submits the GL work queued so far (glFlush) after the incremental compile
+        // operation each frame, so a cell change's uploads reach Apple's GL-on-Metal driver in command buffers of
+        // their own instead of growing the next frame's (the 2026-11-03 driver crash at cell changes faults while
+        // committing one; see the shadow technique's OPENMW_SHADOW_FLUSH)
+        class FlushOperation : public osg::GraphicsOperation
+        {
+        public:
+            FlushOperation()
+                : osg::GraphicsOperation("QaFlushAfterCompile", true)
+            {
+            }
+
+            void operator()(osg::GraphicsContext*) override { glFlush(); }
+        };
     }
 
     class PreloadCommonAssetsWorkItem : public SceneUtil::WorkItem
@@ -349,6 +364,14 @@ namespace MWRender
         {
             mViewer->setIncrementalCompileOperation(new osgUtil::IncrementalCompileOperation);
             mViewer->getIncrementalCompileOperation()->setTargetFrameRate(Settings::cells().mTargetFramerate);
+            // after the compile operation: a context runs its operations in the order they were added
+            if (std::getenv("OPENMW_COMPILE_FLUSH") != nullptr)
+            {
+                osgViewer::ViewerBase::Contexts contexts;
+                mViewer->getContexts(contexts);
+                for (osg::GraphicsContext* context : contexts)
+                    context->add(new FlushOperation);
+            }
         }
 
         mDebugDraw = new Debug::DebugDrawer(mResourceSystem->getSceneManager()->getShaderManager());
