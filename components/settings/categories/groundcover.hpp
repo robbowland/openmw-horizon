@@ -23,6 +23,7 @@ namespace Settings
         SettingValue<float> mRenderingDistance{ mIndex, "Groundcover", "rendering distance", makeMaxSanitizerFloat(0) };
         SettingValue<float> mDistantDensity{ mIndex, "Groundcover", "distant density",
             makeClampSanitizerFloat(0.05f, 1) };
+        SettingValue<float> mNearDensity{ mIndex, "Groundcover", "near density", makeClampSanitizerFloat(1, 3) };
         SettingValue<int> mStompMode{ mIndex, "Groundcover", "stomp mode", makeEnumSanitizerInt({ 0, 1, 2 }) };
         SettingValue<int> mStompIntensity{ mIndex, "Groundcover", "stomp intensity",
             makeEnumSanitizerInt({ 0, 1, 2 }) };

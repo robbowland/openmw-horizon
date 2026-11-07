@@ -1701,7 +1701,8 @@ namespace MWRender
                 const float density = Settings::groundcover().mDensity;
 
                 newChunkMgr.mGroundcover = std::make_unique<Groundcover>(mResourceSystem->getSceneManager(), density,
-                    Settings::groundcover().mDistantDensity, groundcoverDistance, mGroundCoverStore);
+                    Settings::groundcover().mDistantDensity, Settings::groundcover().mNearDensity,
+                    groundcoverDistance, mGroundCoverStore, mTerrainStorage.get());
                 quadTreeWorld->addChunkManager(newChunkMgr.mGroundcover.get());
                 mResourceSystem->addResourceManager(newChunkMgr.mGroundcover.get());
             }

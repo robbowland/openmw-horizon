@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <span>
+#include <unordered_map>
 
 #include <osg/AlphaFunc>
 #include <osg/BlendFunc>
@@ -23,6 +25,7 @@
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
 #include <components/terrain/quadtreenode.hpp>
+#include <components/terrain/storage.hpp>
 
 #include "../mwworld/groundcoverstore.hpp"
 
@@ -320,6 +323,125 @@ namespace MWRender
             return static_cast<float>(hash & 0xffffffu) < keep * static_cast<float>(0x1000000);
         }
 
+        // A fixed value in [0, 1) per reference and salt, so a chunk rebuilt at another size places the same copies.
+        float hash01(const ESM::RefNum& refNum, std::uint32_t salt)
+        {
+            std::uint32_t hash = refNum.mIndex * 2654435761u ^ static_cast<std::uint32_t>(refNum.mContentFile) * 40503u
+                ^ salt * 3266489917u;
+            hash ^= hash >> 15;
+            hash *= 2246822519u;
+            hash ^= hash >> 13;
+            hash *= 3266489917u;
+            hash ^= hash >> 16;
+            return static_cast<float>(hash & 0xffffffu) / static_cast<float>(0x1000000);
+        }
+
+        // A cell's clumps by 128-unit square, for the neighbours of near copies
+        class PointGrid
+        {
+        public:
+            void add(const osg::Vec2f& point) { mSquares[key(square(point.x()), square(point.y()))].push_back(point); }
+
+            // Distance from `from` to its nearest other point within `reach`, else `reach`
+            float nearest(const osg::Vec2f& from, float reach) const
+            {
+                float best = reach;
+                forEachWithin(from, reach, [&](const osg::Vec2f& point) {
+                    if (point != from)
+                        best = std::min(best, (point - from).length());
+                });
+                return best;
+            }
+
+            // Points within `radius` of `at`, but `exclude`
+            int countWithin(const osg::Vec2f& at, float radius, const osg::Vec2f& exclude) const
+            {
+                int count = 0;
+                forEachWithin(at, radius, [&](const osg::Vec2f& point) {
+                    if (point != exclude && (point - at).length2() <= radius * radius)
+                        ++count;
+                });
+                return count;
+            }
+
+        private:
+            static constexpr float sSquareSize = 128.f;
+
+            static int square(float coordinate) { return static_cast<int>(std::floor(coordinate / sSquareSize)); }
+            static std::int64_t key(int x, int y)
+            {
+                return (static_cast<std::int64_t>(x) << 32) ^ static_cast<std::uint32_t>(y);
+            }
+
+            template <class F>
+            void forEachWithin(const osg::Vec2f& at, float radius, F&& f) const
+            {
+                for (int x = square(at.x() - radius); x <= square(at.x() + radius); ++x)
+                    for (int y = square(at.y() - radius); y <= square(at.y() + radius); ++y)
+                    {
+                        const auto it = mSquares.find(key(x, y));
+                        if (it != mSquares.end())
+                            for (const osg::Vec2f& point : it->second)
+                                f(point);
+                    }
+            }
+
+            std::unordered_map<std::int64_t, std::vector<osg::Vec2f>> mSquares;
+        };
+
+        // Near copies of a placed clump. Each goes at a fixed pseudo-random bearing, 35-50% of the way to the
+        // clump's nearest neighbour, and only where at least two other clumps are near it (inside the grass, not
+        // out over a road or a clearing); it keeps the source's height above the ground, with its own yaw and a
+        // slightly smaller scale.
+        void addNearCopies(std::vector<Groundcover::GroundcoverEntry>& entries, const ESM::RefNum& refNum,
+            const ESM::CellRef& source, float scale, const PointGrid& grid, float extraCopies,
+            const osg::Vec2f& cellMin, Terrain::Storage& terrain)
+        {
+            constexpr float reach = 400.f;
+            const osg::Vec3f sourcePos = source.mPos.asVec3();
+            const osg::Vec2f from(sourcePos.x(), sourcePos.y());
+            const float spacing = grid.nearest(from, reach);
+            if (spacing >= reach)
+                return;
+            const float whole = std::floor(extraCopies);
+            const int count = static_cast<int>(whole) + (hash01(refNum, 1) < extraCopies - whole ? 1 : 0);
+            // The neighbours beyond the cell are not read: near its edge one is enough
+            const float margin = spacing * 1.5f;
+            const float cellSize = static_cast<float>(ESM::Land::REAL_SIZE);
+            float sourceGround = 0.f;
+            bool haveSourceGround = false;
+            for (int copy = 0; copy < count; ++copy)
+            {
+                for (std::uint32_t attempt = 0; attempt < 3; ++attempt)
+                {
+                    const std::uint32_t salt = (static_cast<std::uint32_t>(copy) * 3 + attempt + 1) * 8;
+                    const float bearing = hash01(refNum, salt) * 2.f * std::numbers::pi_v<float>;
+                    const float distance = spacing * (0.35f + 0.15f * hash01(refNum, salt + 1));
+                    const osg::Vec2f at = from + osg::Vec2f(std::cos(bearing), std::sin(bearing)) * distance;
+                    const bool atEdge = at.x() - cellMin.x() < margin || at.y() - cellMin.y() < margin
+                        || cellMin.x() + cellSize - at.x() < margin || cellMin.y() + cellSize - at.y() < margin;
+                    if (grid.countWithin(at, margin, from) < (atEdge ? 1 : 2))
+                        continue;
+                    if (!haveSourceGround)
+                    {
+                        sourceGround = terrain.getHeightAt(sourcePos, ESM::Cell::sDefaultWorldspaceId);
+                        haveSourceGround = true;
+                    }
+                    const float ground
+                        = terrain.getHeightAt(osg::Vec3f(at.x(), at.y(), 0.f), ESM::Cell::sDefaultWorldspaceId);
+                    if (ground < 0.f && sourceGround >= 0.f)
+                        continue;
+                    ESM::Position pos = source.mPos;
+                    pos.pos[0] = at.x();
+                    pos.pos[1] = at.y();
+                    pos.pos[2] = sourcePos.z() + ground - sourceGround;
+                    pos.rot[2] = hash01(refNum, salt + 2) * 2.f * std::numbers::pi_v<float>;
+                    entries.emplace_back(pos, scale * (0.8f + 0.25f * hash01(refNum, salt + 3)));
+                    break;
+                }
+            }
+        }
+
         inline bool isInChunkBorders(ESM::CellRef& ref, osg::Vec2f& minBound, osg::Vec2f& maxBound)
         {
             osg::Vec2f size = maxBound - minBound;
@@ -350,23 +472,26 @@ namespace MWRender
         else
         {
             InstanceMap instances;
-            // Chunks at least half a cell wide lie about 4096 units or farther away.
-            collectInstances(instances, size, center, size >= 0.5f ? mDistantDensity : 1.f);
+            // Chunks at least half a cell wide lie about 4096 units or farther away, an eighth of a cell within 2048.
+            const float extraCopies = size >= 0.5f ? 0.f : (mNearDensity - 1.f) * (size <= 0.125f ? 1.f : 0.5f);
+            collectInstances(instances, size, center, size >= 0.5f ? mDistantDensity : 1.f, extraCopies);
             osg::ref_ptr<osg::Node> node = createChunk(instances, center);
             mCache->addEntryToObjectCache(id, node.get());
             return node;
         }
     }
 
-    Groundcover::Groundcover(
-        Resource::SceneManager* sceneManager, float density, float distantDensity, float viewDistance,
-        const MWWorld::GroundcoverStore& store)
+    Groundcover::Groundcover(Resource::SceneManager* sceneManager, float density, float distantDensity,
+        float nearDensity, float viewDistance, const MWWorld::GroundcoverStore& store,
+        Terrain::Storage* terrainStorage)
         : Resource::NodeResourceManager<GroundcoverChunkId>(nullptr, Settings::cells().mCacheExpiryDelay)
         , mSceneManager(sceneManager)
         , mDensity(density)
         , mDistantDensity(distantDensity)
+        , mNearDensity(nearDensity)
         , mStateset(new osg::StateSet)
         , mGroundcoverStore(store)
+        , mTerrainStorage(terrainStorage)
     {
         setViewDistance(viewDistance);
         // MGE uses default alpha settings for groundcover, so we can not rely on alpha properties
@@ -387,8 +512,11 @@ namespace MWRender
 
     Groundcover::~Groundcover() = default;
 
-    void Groundcover::collectInstances(InstanceMap& instances, float size, const osg::Vec2f& center, float keep)
+    void Groundcover::collectInstances(
+        InstanceMap& instances, float size, const osg::Vec2f& center, float keep, float extraCopies)
     {
+        if (mTerrainStorage == nullptr)
+            extraCopies = 0.f;
         if (mDensity <= 0.f)
             return;
         // Fewer but larger clumps keep the covered area: scale by the inverse square root of the kept share.
@@ -411,6 +539,8 @@ namespace MWRender
 
                 calculator.reset();
                 std::map<ESM::RefNum, ESM::CellRef> refs;
+                // Every clump of the cell, also outside this chunk: the neighbours of near copies
+                std::map<ESM::RefNum, osg::Vec2f> cellPoints;
                 for (size_t i = 0; i < cell.mContextList.size(); ++i)
                 {
                     const std::size_t index = static_cast<std::size_t>(cell.mContextList[i].index);
@@ -422,6 +552,13 @@ namespace MWRender
                     {
                         if (!deleted && refs.find(ref.mRefNum) == refs.end() && !calculator.isInstanceEnabled())
                             deleted = true;
+                        if (extraCopies > 0.f)
+                        {
+                            if (deleted)
+                                cellPoints.erase(ref.mRefNum);
+                            else
+                                cellPoints[ref.mRefNum] = osg::Vec2f(ref.mPos.pos[0], ref.mPos.pos[1]);
+                        }
                         if (!deleted && !isInChunkBorders(ref, minBound, maxBound))
                             deleted = true;
 
@@ -434,6 +571,12 @@ namespace MWRender
                     }
                 }
 
+                PointGrid grid;
+                for (const auto& [refNum, point] : cellPoints)
+                    grid.add(point);
+                const osg::Vec2f cellMin(static_cast<float>(cellX * ESM::Land::REAL_SIZE),
+                    static_cast<float>(cellY * ESM::Land::REAL_SIZE));
+
                 for (auto& [refNum, cellRef] : refs)
                 {
                     if (keep < 1.f && !isKept(refNum, keep))
@@ -444,8 +587,11 @@ namespace MWRender
                     auto it = instances.find(model);
                     if (it == instances.end())
                         it = instances.emplace_hint(it, VFS::Path::Normalized(model), std::vector<GroundcoverEntry>());
-                    it->second.emplace_back(std::move(cellRef));
+                    it->second.emplace_back(cellRef);
                     it->second.back().mScale *= scaleUp;
+                    if (extraCopies > 0.f)
+                        addNearCopies(it->second, refNum, cellRef, cellRef.mScale, grid, extraCopies, cellMin,
+                            *mTerrainStorage);
                 }
             }
         }

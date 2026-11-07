@@ -15,6 +15,10 @@ namespace osg
 {
     class Program;
 }
+namespace Terrain
+{
+    class Storage;
+}
 
 namespace MWRender
 {
@@ -23,8 +27,8 @@ namespace MWRender
                         public Terrain::QuadTreeWorld::ChunkManager
     {
     public:
-        Groundcover(Resource::SceneManager* sceneManager, float density, float distantDensity, float viewDistance,
-            const MWWorld::GroundcoverStore& store);
+        Groundcover(Resource::SceneManager* sceneManager, float density, float distantDensity, float nearDensity,
+            float viewDistance, const MWWorld::GroundcoverStore& store, Terrain::Storage* terrainStorage);
         ~Groundcover();
 
         osg::ref_ptr<osg::Node> getChunk(float size, const osg::Vec2f& center, unsigned char lod, unsigned int lodFlags,
@@ -44,6 +48,12 @@ namespace MWRender
                 , mScale(ref.mScale)
             {
             }
+
+            GroundcoverEntry(const ESM::Position& pos, float scale)
+                : mPos(pos)
+                , mScale(scale)
+            {
+            }
         };
 
     private:
@@ -52,12 +62,15 @@ namespace MWRender
         Resource::SceneManager* mSceneManager;
         float mDensity;
         float mDistantDensity;
+        float mNearDensity;
         osg::ref_ptr<osg::StateSet> mStateset;
         osg::ref_ptr<osg::Program> mProgramTemplate;
         const MWWorld::GroundcoverStore& mGroundcoverStore;
+        Terrain::Storage* mTerrainStorage;
 
         osg::ref_ptr<osg::Node> createChunk(InstanceMap& instances, const osg::Vec2f& center);
-        void collectInstances(InstanceMap& instances, float size, const osg::Vec2f& center, float keep);
+        void collectInstances(
+            InstanceMap& instances, float size, const osg::Vec2f& center, float keep, float extraCopies);
     };
 }
 
