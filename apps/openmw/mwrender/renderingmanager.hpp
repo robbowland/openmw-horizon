@@ -342,6 +342,7 @@ namespace MWRender
             std::unique_ptr<ObjectPaging> mObjectPaging;
             std::unique_ptr<ObjectPaging> mLandmarkPaging;
             std::unique_ptr<Groundcover> mGroundcover;
+            std::unique_ptr<Groundcover> mGroundcoverFar;
         };
 
         WorldspaceChunkMgr& getWorldspaceChunkMgr(ESM::RefId worldspace);

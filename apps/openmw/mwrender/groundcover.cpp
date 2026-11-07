@@ -26,6 +26,7 @@
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
 #include <components/terrain/quadtreenode.hpp>
+#include <components/vfs/manager.hpp>
 #include <components/terrain/storage.hpp>
 
 #include "../mwworld/groundcoverstore.hpp"
@@ -470,6 +471,9 @@ namespace MWRender
     {
         if (lod > getMaxLodLevel())
             return nullptr;
+        // Far cards (local): the grass itself covers the chunks under half a cell (within about 4096 units)
+        if (mCards && size < 0.5f)
+            return nullptr;
         GroundcoverChunkId id = std::make_tuple(center, size);
         osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(id);
         if (obj)
@@ -478,9 +482,10 @@ namespace MWRender
         {
             InstanceMap instances;
             // Chunks at least half a cell wide lie about 4096 units or farther away, an eighth of a cell within 2048.
-            const float extraCopies = size >= 0.5f ? 0.f : (mNearDensity - 1.f) * (size <= 0.125f ? 1.f : 0.5f);
-            const std::size_t copies
-                = collectInstances(instances, size, center, size >= 0.5f ? mDistantDensity : 1.f, extraCopies);
+            const float extraCopies
+                = mCards || size >= 0.5f ? 0.f : (mNearDensity - 1.f) * (size <= 0.125f ? 1.f : 0.5f);
+            const float keep = mCards ? mCardDensity : size >= 0.5f ? mDistantDensity : 1.f;
+            const std::size_t copies = collectInstances(instances, size, center, keep, extraCopies);
             if (extraCopies > 0.f)
             {
                 std::size_t count = 0;
@@ -525,6 +530,12 @@ namespace MWRender
     }
 
     Groundcover::~Groundcover() = default;
+
+    void Groundcover::setCards(float density)
+    {
+        mCards = true;
+        mCardDensity = density;
+    }
 
     std::size_t Groundcover::collectInstances(
         InstanceMap& instances, float size, const osg::Vec2f& center, float keep, float extraCopies)
@@ -596,9 +607,31 @@ namespace MWRender
                 {
                     if (keep < 1.f && !isKept(refNum, keep))
                         continue;
-                    const VFS::Path::NormalizedView model = mGroundcoverStore.getGroundcoverModel(cellRef.mRefID);
+                    VFS::Path::NormalizedView model = mGroundcoverStore.getGroundcoverModel(cellRef.mRefID);
                     if (model.empty())
                         continue;
+                    if (mCards)
+                    {
+                        // meshes/x/y.nif -> meshes/grass_far/x/y.nif, if the card builder made one
+                        auto card = mCardModels.find(model);
+                        if (card == mCardModels.end())
+                        {
+                            std::string_view path = model.value();
+                            constexpr std::string_view meshes = "meshes/";
+                            VFS::Path::Normalized cardPath;
+                            if (path.starts_with(meshes))
+                            {
+                                VFS::Path::Normalized candidate(
+                                    std::string("meshes/grass_far/").append(path.substr(meshes.size())));
+                                if (mSceneManager->getVFS()->exists(candidate))
+                                    cardPath = std::move(candidate);
+                            }
+                            card = mCardModels.emplace(VFS::Path::Normalized(model), std::move(cardPath)).first;
+                        }
+                        if (card->second.value().empty())
+                            continue;
+                        model = card->second;
+                    }
                     auto it = instances.find(model);
                     if (it == instances.end())
                         it = instances.emplace_hint(it, VFS::Path::Normalized(model), std::vector<GroundcoverEntry>());
@@ -641,7 +674,7 @@ namespace MWRender
         group->setNodeMask(Mask_Groundcover);
         if (Settings::groundcover().mPointLighting)
             group->addCullCallback(new SceneUtil::LightListCallback);
-        mSceneManager->recreateShaders(group, "groundcover", mProgramTemplate);
+        mSceneManager->recreateShaders(group, mCards ? "groundcovercard" : "groundcover", mProgramTemplate);
         mSceneManager->shareState(group);
         group->getBound();
         return group;

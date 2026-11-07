@@ -315,6 +315,9 @@ namespace MWRender
         const float groundcoverDistance = Settings::groundcover().mRenderingDistance;
         globalDefines["groundcoverFadeStart"] = std::to_string(groundcoverDistance * 0.9f);
         globalDefines["groundcoverFadeEnd"] = std::to_string(groundcoverDistance);
+        // far cards (local): where they end (only the "groundcovercard" shaders read it)
+        globalDefines["groundcoverFarEnd"]
+            = std::to_string(std::max(Settings::groundcover().mFarDistance.get(), groundcoverDistance));
         globalDefines["groundcoverStompMode"] = std::to_string(Settings::groundcover().mStompMode);
         globalDefines["groundcoverStompIntensity"] = std::to_string(Settings::groundcover().mStompIntensity);
 
@@ -1705,6 +1708,17 @@ namespace MWRender
                     groundcoverDistance, mGroundCoverStore, mTerrainStorage.get());
                 quadTreeWorld->addChunkManager(newChunkMgr.mGroundcover.get());
                 mResourceSystem->addResourceManager(newChunkMgr.mGroundcover.get());
+                // far cards (local): a second groundcover layer of camera-facing cards out to [Groundcover] far
+                // distance
+                const float farDistance = Settings::groundcover().mFarDistance;
+                if (farDistance > groundcoverDistance)
+                {
+                    newChunkMgr.mGroundcoverFar = std::make_unique<Groundcover>(mResourceSystem->getSceneManager(),
+                        density, 1.f, 1.f, farDistance, mGroundCoverStore, mTerrainStorage.get());
+                    newChunkMgr.mGroundcoverFar->setCards(Settings::groundcover().mFarDensity);
+                    quadTreeWorld->addChunkManager(newChunkMgr.mGroundcoverFar.get());
+                    mResourceSystem->addResourceManager(newChunkMgr.mGroundcoverFar.get());
+                }
             }
             newChunkMgr.mTerrain = std::move(quadTreeWorld);
         }
