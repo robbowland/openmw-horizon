@@ -214,6 +214,9 @@ namespace MWLua
         bool mGlobalScriptsStarted = false;
         bool mProcessingInputEvents = false;
         bool mApplyingDelayedActions = false;
+        // local: applying the player's teleport (its onTeleported handlers run there); actions they create wait for
+        // the next frame instead of failing
+        bool mApplyingTeleport = false;
         bool mNewGameStarted = false;
         bool mReloadAllScriptsRequested = false;
         bool mRunningSynchronizedUpdates = false;
