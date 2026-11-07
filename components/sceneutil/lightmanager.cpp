@@ -13,6 +13,7 @@
 #include <components/shader/shadermanager.hpp>
 
 #include "memorybarrier.hpp"
+#include "skeleton.hpp"
 
 namespace
 {
@@ -110,8 +111,7 @@ namespace SceneUtil
                     throw std::runtime_error("can't find parent LightManager");
             }
 
-            mLightManager->addLight(
-                static_cast<LightSource*>(node), osg::computeLocalToWorld(nv->getNodePath()), nv->getTraversalNumber());
+            mLightManager->addLight(static_cast<LightSource*>(node), nv->getNodePath(), nv->getTraversalNumber());
 
             traverse(node, nv);
         }
@@ -513,8 +513,9 @@ namespace SceneUtil
         mLightListStateSets.clear();
     }
 
-    void LightManager::addLight(LightSource* lightSource, const osg::Matrixf& worldMat, size_t frameNum)
+    void LightManager::addLight(LightSource* lightSource, const osg::NodePath& nodePath, size_t frameNum)
     {
+        const osg::Matrixf worldMat = osg::computeLocalToWorld(nodePath);
         LightSourceTransform l;
         l.mLightSource = lightSource;
         l.mWorldMatrix = worldMat;
@@ -524,7 +525,20 @@ namespace SceneUtil
         mLights.push_back(l);
 
         SeenLight& seen = mSeenLights[lightSource];
-        seen.mLightSource = lightSource;
+        // A new light, or a new one at a freed light's address
+        if (seen.mLightSource.get() != lightSource)
+        {
+            seen.mLightSource = lightSource;
+            seen.mSkeleton = nullptr;
+            for (auto it = nodePath.rbegin(); it != nodePath.rend(); ++it)
+            {
+                if (Skeleton* skeleton = dynamic_cast<Skeleton*>(*it))
+                {
+                    seen.mSkeleton = skeleton;
+                    break;
+                }
+            }
+        }
         seen.mWorldMatrix = worldMat;
         seen.mFrame = frameNum;
     }
@@ -535,13 +549,22 @@ namespace SceneUtil
         // and with it the torch in its hand, which then went missing from those frames' lights: the torch blinked at
         // half the frame rate or less. A light seen in the last few frames stays, where it was last seen, with the
         // colours its controller last gave it (this frame's buffer of the light was not updated, and the distance
-        // fade multiplies it in place); a removed one goes (its observer is gone).
+        // fade multiplies it in place).
+        // Only a light whose skeleton this frame's update skipped is kept. Any other light the traversal missed was
+        // removed from the scene, and a removed object is freed by the unref queue's worker thread at any moment:
+        // mLights holds plain pointers, and the cull wrote this frame's number into the freed light
+        // (setLastAppliedFrame), corrupting whatever had been allocated there. The GL driver crashed on it at cell
+        // changes, on pointers that held the frame number.
         constexpr size_t maxSkippedFrames = 4;
         for (auto it = mSeenLights.begin(); it != mSeenLights.end();)
         {
             SeenLight& seen = it->second;
             osg::ref_ptr<LightSource> lightSource;
-            if (!seen.mLightSource.lock(lightSource) || frameNum - seen.mFrame > maxSkippedFrames)
+            osg::ref_ptr<Skeleton> skeleton;
+            if (!seen.mLightSource.lock(lightSource) || frameNum - seen.mFrame > maxSkippedFrames
+                || (seen.mFrame != frameNum
+                    && (!seen.mSkeleton.lock(skeleton)
+                        || !skeleton->isPoseFrozen(static_cast<unsigned int>(frameNum)))))
             {
                 it = mSeenLights.erase(it);
                 continue;

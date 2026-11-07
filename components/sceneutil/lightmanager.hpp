@@ -23,6 +23,8 @@ namespace SceneUtil
     template <class T>
     using DoubleBuffer = std::array<T, 2>;
 
+    class Skeleton;
+
     class Light
     {
     public:
@@ -231,7 +233,7 @@ namespace SceneUtil
         void update(size_t frameNum);
 
         /// Internal use only, called automatically by the LightSource's UpdateCallback
-        void addLight(LightSource* lightSource, const osg::Matrixf& worldMat, size_t frameNum);
+        void addLight(LightSource* lightSource, const osg::NodePath& nodePath, size_t frameNum);
 
         /// Internal use only, after the update traversal: keeps lights it skipped this frame (distant actors' torches).
         void keepSkippedLights(size_t frameNum);
@@ -303,6 +305,8 @@ namespace SceneUtil
         struct SeenLight
         {
             osg::observer_ptr<LightSource> mLightSource;
+            // the nearest skeleton above the light (a torch's actor), none for lights not on an actor
+            osg::observer_ptr<Skeleton> mSkeleton;
             osg::Matrixf mWorldMatrix;
             osg::Vec4f mDiffuse;
             osg::Vec4f mSpecular;
