@@ -486,6 +486,14 @@ namespace MWRender
                 = mCards || size >= 0.5f ? 0.f : (mNearDensity - 1.f) * (size <= 0.125f ? 1.f : 0.5f);
             const float keep = mCards ? mCardDensity : size >= 0.5f ? mDistantDensity : 1.f;
             const std::size_t copies = collectInstances(instances, size, center, keep, extraCopies);
+            if (mCards)
+            {
+                std::size_t count = 0;
+                for (const auto& [model, entries] : instances)
+                    count += entries.size();
+                Log(Debug::Verbose) << "Groundcover cards chunk " << center.x() << "," << center.y() << " size " << size
+                                    << ": " << count << " cards of " << instances.size() << " models";
+            }
             if (extraCopies > 0.f)
             {
                 std::size_t count = 0;
