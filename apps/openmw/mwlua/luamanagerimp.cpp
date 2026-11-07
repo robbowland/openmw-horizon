@@ -328,7 +328,10 @@ namespace MWLua
             // so it can adjust camera position after teleporting.
             PlayerScripts* playerScripts = dynamic_cast<PlayerScripts*>(mPlayer.getRefData().getLuaScripts());
             if (playerScripts)
+            {
+                BoolScopeGuard guard(mInPlayerOnTeleported);
                 playerScripts->onTeleported();
+            }
         }
         else
             mEngineEvents.addToQueue(EngineEvents::OnTeleported{ getId(ptr) });
@@ -419,17 +422,22 @@ namespace MWLua
         mActionQueue.clear();
 
         if (mTeleportPlayerAction)
-        {
-            BoolScopeGuard teleportGuard(mApplyingTeleport);
             mTeleportPlayerAction->apply();
-        }
         mTeleportPlayerAction.reset();
+
+        // Local: those the player's onTeleported handlers created above (a door's activation and a Lua teleport are
+        // both delayed actions). An action they create in turn fails as usual.
+        std::vector<DelayedAction> teleportedActions = std::move(mTeleportedActions);
+        mTeleportedActions.clear();
+        for (DelayedAction& action : teleportedActions)
+            action.apply();
     }
 
     void LuaManager::clear()
     {
         mActionQueue.clear();
         mTeleportPlayerAction.reset();
+        mTeleportedActions.clear();
         LuaUi::clearGameInterface();
         for (const std::string& name : mUiResourceManager.gameCursorNames())
             MWBase::Environment::get().getWindowManager()->removeLuaCursor(name);
@@ -1040,11 +1048,15 @@ namespace MWLua
 
     void LuaManager::addAction(std::function<void()> action, std::string_view name)
     {
-        // Local: the player's onTeleported handlers run inside the teleport action (to place the camera at once);
-        // an action they create (a shader uniform, say) runs next frame. The queue is empty by then: the teleport is
-        // applied after it.
-        if (mApplyingDelayedActions && !mApplyingTeleport)
-            throw std::runtime_error("DelayedAction is not allowed to create another DelayedAction");
+        if (mApplyingDelayedActions)
+        {
+            // Local: the player's onTeleported handlers run inside the action that teleports (to place the camera at
+            // once); an action they create (a shader uniform, say) runs when the queue is done, in this frame.
+            if (!mInPlayerOnTeleported)
+                throw std::runtime_error("DelayedAction is not allowed to create another DelayedAction");
+            mTeleportedActions.emplace_back(&mLua, std::move(action), name);
+            return;
+        }
         mActionQueue.emplace_back(&mLua, std::move(action), name);
     }
 

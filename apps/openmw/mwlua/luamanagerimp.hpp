@@ -214,9 +214,8 @@ namespace MWLua
         bool mGlobalScriptsStarted = false;
         bool mProcessingInputEvents = false;
         bool mApplyingDelayedActions = false;
-        // local: applying the player's teleport (its onTeleported handlers run there); actions they create wait for
-        // the next frame instead of failing
-        bool mApplyingTeleport = false;
+        // local: running the player's onTeleported handlers
+        bool mInPlayerOnTeleported = false;
         bool mNewGameStarted = false;
         bool mReloadAllScriptsRequested = false;
         bool mRunningSynchronizedUpdates = false;
@@ -270,6 +269,8 @@ namespace MWLua
         };
         std::vector<DelayedAction> mActionQueue;
         std::optional<DelayedAction> mTeleportPlayerAction;
+        // local: actions the player's onTeleported handlers created while the queue was being applied
+        std::vector<DelayedAction> mTeleportedActions;
         std::vector<std::pair<std::string, MWGui::ShowInDialogueMode>> mUIMessages;
         std::vector<std::pair<std::string, Misc::Color>> mInGameConsoleMessages;
         std::optional<ObjectId> mDelayedUiModeChangedArg;
