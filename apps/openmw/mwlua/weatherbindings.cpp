@@ -511,6 +511,9 @@ namespace MWLua
         // local (horizon63): how wet the world out of doors is (0 dry to 1 soaked; it wets in rain and dries over
         // game hours); 0 indoors
         api["getCurrentWetness"] = overloadWeatherGetter(&MWBase::World::getWetness);
+        // local: the direction the rain falls in (a unit vector, mostly down, leaning with the wind when [Shaders] rain
+        // cover follows wind; the steady lean without gusts), for rays that ask whether rain reaches a spot
+        api["getCurrentRainDirection"] = overloadWeatherGetter(&MWBase::World::getRainDirection);
         api["getCurrentMoons"] = overloadForActiveCell([lua]() {
             sol::table result(lua, sol::create);
             for (const MWWorld::Moon& moon : MWBase::Environment::get().getWorld()->getCurrentMoons())
