@@ -46,6 +46,16 @@ namespace MWLua
             return anim;
         }
 
+        // Cosmetic actions (dirt, wounds, ground lean) skip an actor that was removed, disabled or unloaded before the
+        // action ran, instead of failing
+        MWRender::Animation* getShownAnimation(const Object& object)
+        {
+            const MWWorld::Ptr& ptr = object.ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getRefData().isEnabled())
+                return nullptr;
+            return MWBase::Environment::get().getWorld()->getAnimation(ptr);
+        }
+
         const MWRender::Animation* getConstAnimationOrThrow(const Object& object)
         {
             auto world = MWBase::Environment::get().getWorld();
@@ -269,7 +279,10 @@ namespace MWLua
                 params.mCorpseMaxLean
                     = osg::DegreesToRadians(std::clamp(static_cast<float>(*corpseMaxLean), 0.f, 45.f));
             context.mLuaManager->addAction(
-                [object = Object(object), params] { getMutableAnimationOrThrow(object)->setGroundAlignment(params); },
+                [object = Object(object), params] {
+                    if (MWRender::Animation* anim = getShownAnimation(object))
+                        anim->setGroundAlignment(params);
+                },
                 "setGroundAlignmentAction");
             return true;
         };
@@ -300,7 +313,8 @@ namespace MWLua
             context.mLuaManager->addAction(
                 [object = Object(object), position, color = osg::Vec3f(color.r(), color.g(), color.b()),
                     radius = radius.value_or(9.f)] {
-                    getMutableAnimationOrThrow(object)->addWound(position, color, radius);
+                    if (MWRender::Animation* anim = getShownAnimation(object))
+                        anim->addWound(position, color, radius);
                 },
                 "addWoundAction");
         };
@@ -312,7 +326,10 @@ namespace MWLua
             const std::string texture = options.get_or<std::string>("texture", "");
             context.mLuaManager->addAction(
                 [object = Object(object), dirt = std::optional<float>(dirt ? std::optional<float>(*dirt) : std::nullopt),
-                    mud, texture] { getMutableAnimationOrThrow(object)->setGround(dirt, mud, texture); },
+                    mud, texture] {
+                    if (MWRender::Animation* anim = getShownAnimation(object))
+                        anim->setGround(dirt, mud, texture);
+                },
                 "setGroundAction");
         };
         api["addGlow"] = [context](const SelfObject& object, const sol::table& options) {
