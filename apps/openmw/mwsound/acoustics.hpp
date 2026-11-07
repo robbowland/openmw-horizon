@@ -58,6 +58,10 @@ namespace MWSound
         /// teleport) forgets the old place, traces a burst and takes the new reverb without easing.
         void update(const osg::Vec3f& listener, float duration);
 
+        /// Whether the listener is outdoors (an exterior or quasi-exterior cell): echoes under open sky are kept to
+        /// [Sound] outdoor reverb of their level.
+        void setOutdoors(bool outdoors) { mOutdoors = outdoors; }
+
         /// How much of the sky overhead the listener sees (the share of its rays more than 45 degrees above level that
         /// escape): 1 in the open, 0 under an awning or a roof. 1 before any are traced.
         float sky() const;
@@ -167,7 +171,8 @@ namespace MWSound
             const std::vector<MWWorld::ConstPtr>& ignore, std::size_t stride, std::array<float, 3>& energy,
             osg::Vec3f& direction);
         const Material& material(const MWWorld::Ptr& hit);
-        static EnvironmentReverb fromPlace(const Place& place, float strength, Estimate* estimate = nullptr);
+        static EnvironmentReverb fromPlace(
+            const Place& place, float strength, bool outdoors, Estimate* estimate = nullptr);
         // the room a sound there is in (an output room), -1 for the listener's (or none found)
         int roomFor(const osg::Vec3f& source, const std::vector<MWWorld::ConstPtr>& ignore);
         // how far the way round (a unit vector from the listener) bends at its edge, radians
@@ -205,6 +210,7 @@ namespace MWSound
         std::array<std::optional<RoomUpdate>, sRooms> mRoomSent;
 
         bool mHaveListener = false;
+        bool mOutdoors = false;
         osg::Vec3f mLastListener;
         EnvironmentReverb mTarget;
         EnvironmentReverb mReverb;

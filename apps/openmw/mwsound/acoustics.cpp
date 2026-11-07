@@ -491,7 +491,7 @@ namespace MWSound
             step(mListener, listener);
 
 
-        mTarget = fromPlace(mListener, strength, &mEstimate);
+        mTarget = fromPlace(mListener, strength, mOutdoors, &mEstimate);
         if (jumped)
         {
             mReverb = mTarget;
@@ -546,7 +546,7 @@ namespace MWSound
         return (1.f - sky()) * (1.f - sides);
     }
 
-    EnvironmentReverb Acoustics::fromPlace(const Place& place, float strength, Estimate* estimate)
+    EnvironmentReverb Acoustics::fromPlace(const Place& place, float strength, bool outdoors, Estimate* estimate)
     {
         const Statistics& s = place.mStatistics;
         const double hits = s.mSegments - s.mEscapes;
@@ -618,6 +618,15 @@ namespace MWSound
         reverb.mDecayHFRatio = std::clamp(eyring(absorptionHigh) / std::max(decay, 1e-3f), 0.1f, 2.0f);
         reverb.mDecayLFRatio = std::clamp(eyring(absorptionLow) / std::max(decay, 1e-3f), 0.1f, 2.0f);
         reverb.mDensity = 1.0f;
+        if (outdoors)
+        {
+            // under open sky the echoes keep [Sound] outdoor reverb of their level (a street's walls and the hills
+            // gave a room's worth in the open), all of them under a roof, a bridge or an arcade
+            const float sky = s.mFirstUp >= 4.0 ? static_cast<float>(s.mFirstUpEscapes / s.mFirstUp) : 1.0f;
+            const float keep = lerp(1.0f, Settings::sound().mOutdoorReverb, sky);
+            reverb.mLateGain *= keep;
+            reverb.mReflectionsGain *= keep;
+        }
 
         if (estimate)
             *estimate = Estimate{ freePath, escape, openness, absorptionMid, walled };
@@ -823,7 +832,7 @@ namespace MWSound
                 [](float distance) { return distance < sBuried / Constants::UnitsPerMeter; }));
             found->mValid = place.mStatistics.mFirstRays >= sProbeFirstRays && close * 2 < firsts;
             Estimate estimate;
-            found->mReverb = fromPlace(place, strength, &estimate);
+            found->mReverb = fromPlace(place, strength, mOutdoors, &estimate);
             if (logEnabled())
                 Log(Debug::Info) << "Acoustics: probe at " << source.x() << "," << source.y() << "," << source.z()
                                  << (found->mValid ? "" : " (buried)") << " first rays " << place.mStatistics.mFirstRays

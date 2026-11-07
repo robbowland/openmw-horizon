@@ -1175,6 +1175,12 @@ namespace MWSound
         mOutput->startUpdate();
         mOutput->updateListener(mListenerPos, mListenerDir, mListenerUp, mListenerVel, env);
 
+        const MWWorld::ConstPtr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        if (player.isInCell())
+        {
+            const auto* cell = player.getCell()->getCell();
+            mAcoustics.setOutdoors(cell->isExterior() || cell->isQuasiExterior());
+        }
         mAcoustics.update(mListenerPos, duration);
         if (const auto reverb = mAcoustics.takeReverbUpdate())
             mOutput->updateReverb(*reverb);
