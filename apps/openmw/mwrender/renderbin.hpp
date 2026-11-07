@@ -9,6 +9,9 @@ namespace MWRender
     {
         RenderBin_Sky = -1,
         RenderBin_Default = 0, // osg::StateSet::OPAQUE_BIN
+        // Alpha-tested geometry after the opaque: tile-based GPUs (Apple) remove hidden opaque surfaces only for
+        // what is drawn before the first discard
+        RenderBin_AlphaTested = 1,
         RenderBin_OpaqueResolve = 9,
         RenderBin_DepthSorted = 10, // osg::StateSet::TRANSPARENT_BIN
         RenderBin_OcclusionQuery = 11,
