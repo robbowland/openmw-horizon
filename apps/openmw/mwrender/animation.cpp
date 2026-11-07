@@ -1,4 +1,5 @@
 #include "animation.hpp"
+#include "footikcontroller.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -1632,35 +1633,53 @@ namespace MWRender
         // the ankles of a dirty biped (a lifted foot keeps its dirt; on a slope each leg has its own ground), and its
         // dirt's height from its shin (knee to ankle, the same in any pose): full dirt is solid up the lower third of
         // the shin and ragged to just below the knee
-        auto boneAt = [this](const char* name) -> std::optional<osg::Vec3f> {
-            const auto found = getNodeMap().find(name);
-            if (found == getNodeMap().end())
-                return std::nullopt;
-            const osg::NodePathList paths = found->second->getParentalNodePaths();
-            if (paths.empty())
-                return std::nullopt;
-            return osg::computeLocalToWorld(paths[0]).getTrans();
+        // Bones by their matrices up to the model root (no node paths per bone) and the root's world matrix once; the
+        // shin is measured once per skeleton. Past 4000 units of the player the feet are not sent (the shader falls
+        // back to the height over where the actor stands).
+        const NodeMap& nodes = getNodeMap();
+        const auto boneNode = [&nodes](const char* name) -> const osg::Node* {
+            const auto found = nodes.find(name);
+            return found == nodes.end() ? nullptr : found->second.get();
         };
+        const osg::Node* feetBones[2] = { boneNode("bip01 l foot"), boneNode("bip01 r foot") };
+        const osg::Vec3f playerAt
+            = MWBase::Environment::get().getWorld()->getPlayerPtr().getRefData().getPosition().asVec3();
+        const bool sendFeet = mDirt >= 0.005f && feetBones[0] != nullptr && feetBones[1] != nullptr
+            && (origin - playerAt).length2() < 4000.f * 4000.f;
+        osg::Matrix rootToWorld;
+        bool rootKnown = false;
+        if (sendFeet)
+        {
+            const osg::NodePathList paths = mObjectRoot->getParentalNodePaths();
+            if (!paths.empty())
+            {
+                rootToWorld = osg::computeLocalToWorld(paths[0]);
+                rootKnown = true;
+            }
+        }
         for (unsigned int i = 0; i < 2; ++i)
         {
             osg::Vec4f foot;
-            if (mDirt >= 0.005f)
-                if (const std::optional<osg::Vec3f> ankle = boneAt(i == 0 ? "bip01 l foot" : "bip01 r foot"))
-                {
-                    foot = osg::Vec4f(*ankle, 1.f);
-                    if (i == 0)
-                        if (const std::optional<osg::Vec3f> knee = boneAt("bip01 l calf"))
-                        {
-                            const float height = (*knee - *ankle).length() * 1.15f;
-                            static const bool log = std::getenv("OPENMW_GRIME_LOG") != nullptr;
-                            if (log && std::abs(height - mDirtHeight) > 1.f)
-                                Log(Debug::Info) << "Grime height " << mPtr.getCellRef().getRefId() << " shin "
-                                                 << height << " (box " << mDirtHeight << ")";
-                            mDirtHeight = height;
-                        }
-                }
+            if (rootKnown)
+                foot = osg::Vec4f(
+                    (FootIkController::modelMatrix(feetBones[i], mObjectRoot.get()) * rootToWorld).getTrans(), 1.f);
             mFeetUniform->setElement(i, foot);
         }
+        if (rootKnown)
+            if (const osg::Node* calf = boneNode("bip01 l calf"); calf != nullptr && calf != mDirtShinBone)
+            {
+                mDirtShinBone = calf;
+                // in the world (the actor's scale is above the model root)
+                const osg::Vec3f knee = (FootIkController::modelMatrix(calf, mObjectRoot.get()) * rootToWorld).getTrans();
+                const osg::Vec3f ankle
+                    = (FootIkController::modelMatrix(feetBones[0], mObjectRoot.get()) * rootToWorld).getTrans();
+                const float height = (knee - ankle).length() * 1.15f;
+                static const bool log = std::getenv("OPENMW_GRIME_LOG") != nullptr;
+                if (log)
+                    Log(Debug::Info) << "Grime height " << mPtr.getCellRef().getRefId() << " shin " << height
+                                     << " (box " << mDirtHeight << ")";
+                mDirtHeight = height;
+            }
         mGrimeUniform->set(osg::Vec4f(mDirt < 0.005f ? 0.f : mDirt, mMud, origin.z() - 4.f, mDirtHeight));
         for (std::size_t i = 0; i < sMaxWounds; ++i)
         {
