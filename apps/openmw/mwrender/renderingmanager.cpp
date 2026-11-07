@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <sstream>
+#include <string_view>
 
 #include <osg/ClipControl>
 #include <osg/ComputeBoundsVisitor>
@@ -186,20 +187,31 @@ namespace MWRender
         constexpr float sLampStaticMarkSmall = 24.f;
         constexpr float sLampStaticMarkMoving = 64.f;
 
-        // QA only: OPENMW_COMPILE_FLUSH=1 submits the GL work queued so far (glFlush) after the incremental compile
-        // operation each frame, so a cell change's uploads reach Apple's GL-on-Metal driver in command buffers of
-        // their own instead of growing the next frame's (the 2026-11-03 driver crash at cell changes faults while
-        // committing one; see the shadow technique's OPENMW_SHADOW_FLUSH)
+        // QA only: OPENMW_COMPILE_FLUSH submits the GL work queued so far (glFlush) around the incremental compile
+        // operation each frame (the 2026-11-03 driver crash at cell changes faults while Apple's GL-on-Metal driver
+        // commits a command buffer; see the shadow technique's OPENMW_SHADOW_FLUSH). "after" (or any other value):
+        // a cell change's uploads go in command buffers of their own instead of growing the next frame's. "before":
+        // the frame's draw is committed before the operation deletes orphaned GL objects, so no object is deleted
+        // while the command buffer being recorded still uses it. "both": both.
         class FlushOperation : public osg::GraphicsOperation
         {
         public:
             FlushOperation()
-                : osg::GraphicsOperation("QaFlushAfterCompile", true)
+                : osg::GraphicsOperation("QaFlushAroundCompile", true)
             {
             }
 
             void operator()(osg::GraphicsContext*) override { glFlush(); }
         };
+
+        // A context runs its operations in the order they were added, after its cameras have drawn.
+        void addQaFlush(osgViewer::Viewer& viewer)
+        {
+            osgViewer::ViewerBase::Contexts contexts;
+            viewer.getContexts(contexts);
+            for (osg::GraphicsContext* context : contexts)
+                context->add(new FlushOperation);
+        }
     }
 
     class PreloadCommonAssetsWorkItem : public SceneUtil::WorkItem
@@ -362,16 +374,14 @@ namespace MWRender
 
         if (getenv("OPENMW_DONT_PRECOMPILE") == nullptr)
         {
+            const char* compileFlush = std::getenv("OPENMW_COMPILE_FLUSH");
+            const std::string_view flushMode = compileFlush != nullptr ? compileFlush : "";
+            if (flushMode == "before" || flushMode == "both")
+                addQaFlush(*mViewer);
             mViewer->setIncrementalCompileOperation(new osgUtil::IncrementalCompileOperation);
             mViewer->getIncrementalCompileOperation()->setTargetFrameRate(Settings::cells().mTargetFramerate);
-            // after the compile operation: a context runs its operations in the order they were added
-            if (std::getenv("OPENMW_COMPILE_FLUSH") != nullptr)
-            {
-                osgViewer::ViewerBase::Contexts contexts;
-                mViewer->getContexts(contexts);
-                for (osg::GraphicsContext* context : contexts)
-                    context->add(new FlushOperation);
-            }
+            if (compileFlush != nullptr && flushMode != "before")
+                addQaFlush(*mViewer);
         }
 
         mDebugDraw = new Debug::DebugDrawer(mResourceSystem->getSceneManager()->getShaderManager());
