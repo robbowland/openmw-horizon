@@ -6,6 +6,9 @@
 #include <components/terrain/quadtreeworld.hpp>
 #include <components/vfs/pathutil.hpp>
 
+#include <map>
+#include <mutex>
+
 namespace MWWorld
 {
     class ESMStore;
@@ -73,6 +76,7 @@ namespace MWRender
         float mCardDensity = 0.25f;
         float mCardsFrom = 0.f;
         std::map<VFS::Path::Normalized, VFS::Path::Normalized, std::less<>> mCardModels;
+        std::mutex mCardModelsMutex; // getChunk runs on the cull thread and the preload threads at once
         osg::ref_ptr<osg::StateSet> mStateset;
         osg::ref_ptr<osg::Program> mProgramTemplate;
         const MWWorld::GroundcoverStore& mGroundcoverStore;

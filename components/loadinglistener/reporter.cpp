@@ -30,6 +30,7 @@ namespace Loading
 
     void Reporter::wait(Listener& listener) const
     {
+        mWaited = true;
         std::unique_lock lock(mMutex);
         while (!mDone)
         {

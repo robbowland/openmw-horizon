@@ -4,7 +4,11 @@
 #include <osg/ShapeDrawable>
 #include <osgUtil/CullVisitor>
 
+#include <algorithm>
+#include <atomic>
+#include <future>
 #include <limits>
+#include <vector>
 
 #include <components/esm/util.hpp>
 #include <components/loadinglistener/reporter.hpp>
@@ -369,7 +373,12 @@ namespace Terrain
     {
         if (!vd->hasChanged() && entry.mRenderingNode)
             return;
+        prepareRenderingNode(entry, vd);
+        buildRenderingNode(entry, vd, cellWorldSize, gridbounds, compile);
+    }
 
+    void QuadTreeWorld::prepareRenderingNode(ViewDataEntry& entry, ViewData* vd)
+    {
         if (vd->hasChanged())
         {
             vd->buildNodeIndex();
@@ -383,7 +392,11 @@ namespace Terrain
                 entry.mLodFlags = lodFlags;
             }
         }
+    }
 
+    void QuadTreeWorld::buildRenderingNode(
+        ViewDataEntry& entry, ViewData* vd, float cellWorldSize, const osg::Vec4i& gridbounds, bool compile)
+    {
         if (!entry.mRenderingNode)
         {
             osg::ref_ptr<SceneUtil::PositionAttitudeTransform> pat = new SceneUtil::PositionAttitudeTransform;
@@ -557,13 +570,34 @@ namespace Terrain
         DefaultLodCallback lodCallback(mLodFactor, mMinSize, mViewDistance, grid, static_cast<int>(cellWorldSize));
         mRootNode->traverseNodes(vd, viewPoint, &lodCallback);
 
-        reporter.addTotal(vd->getNumEntries());
+        const unsigned int count = vd->getNumEntries();
+        reporter.addTotal(count);
 
-        for (unsigned int i = 0, n = vd->getNumEntries(); i < n && !abort; ++i)
+        // The level flags read the whole view: set them in order. The chunks (meshes and textures read from disk) are
+        // built one after another while the game plays on; once a loading screen waits for them, more threads join,
+        // each taking the next entry (local: a door exit spent its time loading them on one thread of six). The chunk
+        // managers already serve the cull thread and the preloader at once.
+        for (unsigned int i = 0; i < count && !abort; ++i)
+            prepareRenderingNode(vd->getEntry(i), vd);
+        std::atomic<unsigned int> next{ 0 };
+        const auto work = [&](bool alone) {
+            for (unsigned int i = next++; i < count && !abort; i = next++)
+            {
+                buildRenderingNode(vd->getEntry(i), vd, cellWorldSize, grid, true);
+                reporter.addProgress(1);
+                if (alone && mPreloadThreads > 1 && reporter.isWaited())
+                    return;
+            }
+        };
+        work(true);
+        if (next < count && !abort)
         {
-            ViewDataEntry& entry = vd->getEntry(i);
-            loadRenderingNode(entry, vd, cellWorldSize, grid, true);
-            reporter.addProgress(1);
+            std::vector<std::future<void>> helpers;
+            for (unsigned int t = 1; t < mPreloadThreads; ++t)
+                helpers.push_back(std::async(std::launch::async, work, false));
+            work(false);
+            for (std::future<void>& helper : helpers)
+                helper.get();
         }
     }
 

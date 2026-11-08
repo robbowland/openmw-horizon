@@ -56,6 +56,9 @@ namespace Terrain
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) override;
 
+        /// Threads that build a preloaded view's chunks (1: one after another, as upstream)
+        void setPreloadThreads(unsigned int threads) { mPreloadThreads = threads > 0 ? threads : 1; }
+
         class ChunkManager
         {
         public:
@@ -91,6 +94,11 @@ namespace Terrain
         void ensureQuadTreeBuilt();
         void loadRenderingNode(
             ViewDataEntry& entry, ViewData* vd, float cellWorldSize, const osg::Vec4i& gridbounds, bool compile);
+        void prepareRenderingNode(ViewDataEntry& entry, ViewData* vd);
+        void buildRenderingNode(
+            ViewDataEntry& entry, ViewData* vd, float cellWorldSize, const osg::Vec4i& gridbounds, bool compile);
+
+        unsigned int mPreloadThreads = 1;
 
         osg::ref_ptr<RootNode> mRootNode;
 

@@ -631,6 +631,7 @@ namespace MWRender
                     if (mCards)
                     {
                         // meshes/x/y.nif -> meshes/grass_far/x/y.nif, if the card builder made one
+                        const std::lock_guard cardLock(mCardModelsMutex);
                         auto card = mCardModels.find(model);
                         if (card == mCardModels.end())
                         {
