@@ -55,6 +55,13 @@ namespace LuaUtil
         Log(Debug::Error) << mNamePrefix << "[" << scriptPath(scriptId) << "] " << msg << ": " << e.what();
     }
 
+    void ScriptsContainer::logSlowStart(int scriptId, std::chrono::steady_clock::time_point started) const
+    {
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        if (seconds >= 0.05)
+            Log(Debug::Info) << mNamePrefix << "[" << scriptPath(scriptId) << "] started in " << seconds << " s";
+    }
+
     void ScriptsContainer::addPackage(std::string packageName, sol::main_object package)
     {
         if (!package.is<sol::userdata>())
@@ -80,10 +87,12 @@ namespace LuaUtil
         mLua.protectedCall([&](LuaView& view) {
             for (const auto& [scriptId, data] : mAutoStartScripts)
             {
+                const auto started = std::chrono::steady_clock::now();
                 std::optional<sol::function> onInit, onLoad;
                 bool ok = addScript(view, scriptId, onInit, onLoad);
                 if (ok && onInit)
                     callOnInit(view, scriptId, *onInit, data);
+                logSlowStart(scriptId, started);
             }
         });
     }
@@ -566,6 +575,13 @@ namespace LuaUtil
 
             for (const auto& [scriptId, scriptInfo] : scripts)
             {
+                struct StartLog
+                {
+                    const ScriptsContainer& mContainer;
+                    int mScriptId;
+                    std::chrono::steady_clock::time_point mStarted = std::chrono::steady_clock::now();
+                    ~StartLog() { mContainer.logSlowStart(mScriptId, mStarted); }
+                } startLog{ *this, scriptId };
                 std::optional<sol::function> onInit, onLoad;
                 if (!addScript(view, scriptId, onInit, onLoad))
                     continue;

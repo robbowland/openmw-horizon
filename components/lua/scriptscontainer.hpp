@@ -1,6 +1,7 @@
 #ifndef COMPONENTS_LUA_SCRIPTSCONTAINER_H
 #define COMPONENTS_LUA_SCRIPTSCONTAINER_H
 
+#include <chrono>
 #include <map>
 #include <set>
 #include <string>
@@ -300,6 +301,9 @@ namespace LuaUtil
         Script& getScript(int scriptId);
 
         void printError(int scriptId, std::string_view msg, const std::exception& e) const;
+        // Logs a script that took 50 ms or more to start (its top level and onInit or onLoad), so a stall while a
+        // game loads names its script.
+        void logSlowStart(int scriptId, std::chrono::steady_clock::time_point started) const;
 
         const VFS::Path::Normalized& scriptPath(int scriptId) const
         {
