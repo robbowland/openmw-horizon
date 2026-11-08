@@ -1693,14 +1693,22 @@ namespace MWWorld
         forward = listenerOrient * osg::Vec3f(0, 1, 0);
         up = listenerOrient * osg::Vec3f(0, 0, 1);
 
-        bool underwater = isUnderwater(player.getCell(), camera->getPosition());
-
         MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
         const MWWorld::CellStore* cell = player.isInCell() ? player.getCell() : nullptr;
+        bool underwater = false;
         if (cell != nullptr && cell->getCell()->hasWater())
-            sndMgr->setListenerWater(true, cell->getWaterLevel(), cell->getWaterLevel() - camera->getPosition().z());
+        {
+            // The listener crosses the surface with a little hysteresis: a swimming camera bobs between a few units
+            // over the water and a unit or so under it, and the binary underwater state (the underwater reverb and
+            // loop) would flip the whole mix at every bob. It goes under 2 units below the surface and comes back up
+            // 1 unit above it.
+            const float depth = cell->getWaterLevel() - camera->getPosition().z();
+            underwater = mListenerUnderwater ? depth > -1.f : depth > 2.f;
+            sndMgr->setListenerWater(true, cell->getWaterLevel(), depth);
+        }
         else
             sndMgr->setListenerWater(false, 0.f, -1.f);
+        mListenerUnderwater = underwater;
         sndMgr->setListenerPosDir(listenerPos, forward, up, underwater);
     }
 

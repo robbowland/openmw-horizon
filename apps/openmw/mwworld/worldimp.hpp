@@ -134,6 +134,8 @@ namespace MWWorld
         int mDaysInPrison;
         bool mPlayerTraveling;
         bool mPlayerInJail;
+        // Whether the sound listener is under the water, kept with hysteresis (updateSoundListener)
+        bool mListenerUnderwater = false;
 
         float mSpellPreloadTimer;
 
