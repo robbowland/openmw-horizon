@@ -1,6 +1,7 @@
 #include "constrainedfilestreambuf.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 
@@ -35,6 +36,36 @@ namespace Files
             return traits_type::eof();
 
         return traits_type::to_int_type(*gptr());
+    }
+
+    std::streamsize ConstrainedFileStreamBuf::xsgetn(char_type* s, std::streamsize count)
+    {
+        // Large reads (textures, meshes) go to the file in one call instead of 8 KiB refills of two system calls
+        // each: a 5.6 MB texture was about 1,400 calls, and loading distant objects after a door spent most of its
+        // time in them (local, 2026-11-08).
+        std::streamsize done = 0;
+        const std::streamsize buffered = egptr() - gptr();
+        if (buffered > 0)
+        {
+            done = std::min(buffered, count);
+            std::memcpy(s, gptr(), static_cast<std::size_t>(done));
+            gbump(static_cast<int>(done));
+        }
+        if (done == count)
+            return done;
+        if (count - done < static_cast<std::streamsize>(sizeof(mBuffer)))
+            return done + std::streambuf::xsgetn(s + done, count - done);
+        const std::size_t left = (mOrigin + mSize) - File::tell(mFile);
+        const std::size_t want = std::min(static_cast<std::size_t>(count - done), left);
+        std::size_t got = 0;
+        while (got < want)
+        {
+            const std::size_t n = File::read(mFile, s + done + got, want - got);
+            if (n == 0)
+                break;
+            got += n;
+        }
+        return done + static_cast<std::streamsize>(got);
     }
 
     std::streambuf::pos_type ConstrainedFileStreamBuf::seekoff(

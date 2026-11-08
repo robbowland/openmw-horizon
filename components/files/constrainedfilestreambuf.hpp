@@ -16,6 +16,8 @@ namespace Files
 
         int_type underflow() final;
 
+        std::streamsize xsgetn(char_type* s, std::streamsize count) final;
+
         pos_type seekoff(off_type offset, std::ios_base::seekdir whence, std::ios_base::openmode mode) final;
 
         pos_type seekpos(pos_type pos, std::ios_base::openmode mode) final;
