@@ -1681,10 +1681,12 @@ namespace MWSound
             for (std::size_t band = 0; band < 3; ++band)
                 gain[band] *= std::exp(-air * sAirAbsorption[band] * metres);
         }
-        // The water between: each side of the surface by weight, the listener's over the camera's first 24 units of
+        // The water between (its cut is applied whole to the reverb sends too: a sound from the other side of the surface
+        // does not ring in the water or the air around the listener). Each side of the surface by weight, the listener's over the camera's first 24 units of
         // depth (no snap at the surface), a sound's past a swimmer's body (60-160 units deep); a sound within 120-250
         // units is on the listener's side (its own strokes and splashes). Sounds without a place (the weather) are
         // above it. Replaces the one low-pass every sound had under water.
+        std::array<float, 3> acrossCut{ 1.0f, 1.0f, 1.0f };
         if (mHasWater && mWaterFilter)
         {
             const float listenerWet = waterStep(0.0f, 24.0f, mListenerDepth);
@@ -1699,7 +1701,10 @@ namespace MWSound
             const float across = std::abs(listenerWet - soundWet);
             const float together = std::min(listenerWet, soundWet);
             for (std::size_t band = 0; band < 3; ++band)
-                gain[band] *= (1.0f + across * (sAcrossWater[band] - 1.0f)) * (1.0f + together * (sUnderWater[band] - 1.0f));
+            {
+                acrossCut[band] = 1.0f + across * (sAcrossWater[band] - 1.0f);
+                gain[band] *= acrossCut[band] * (1.0f + together * (sUnderWater[band] - 1.0f));
+            }
         }
         // the room it reverberates in when that is not the listener's, and how much
         int room = -1;
@@ -1751,8 +1756,12 @@ namespace MWSound
         // listener's room takes the rest, and of the blocked share only what comes through.
         const float through = std::min(std::clamp(occlusion.mBlocked, 0.0f, 1.0f), elsewhere);
         std::array<float, 3> here;
+        std::array<float, 3> beside;
         for (std::size_t band = 0; band < 3; ++band)
-            here[band] = (1.0f - elsewhere) * std::sqrt(gain[band]) + through * gain[band];
+        {
+            beside[band] = gain[band] / acrossCut[band];
+            here[band] = ((1.0f - elsewhere) * std::sqrt(beside[band]) + through * beside[band]) * acrossCut[band];
+        }
         if (mEffectSlot)
         {
             set(mOcclusionSendFilter, here[0], here[1], here[2]);
@@ -1760,8 +1769,8 @@ namespace MWSound
         }
         if (room >= 0)
         {
-            set(mRoomSendFilter, elsewhere * std::sqrt(gain[0]), elsewhere * std::sqrt(gain[1]),
-                elsewhere * std::sqrt(gain[2]));
+            set(mRoomSendFilter, elsewhere * std::sqrt(beside[0]) * acrossCut[0],
+                elsewhere * std::sqrt(beside[1]) * acrossCut[1], elsewhere * std::sqrt(beside[2]) * acrossCut[2]);
             alSource3i(source, AL_AUXILIARY_SEND_FILTER, mRoomSlots[room], 1, mRoomSendFilter);
         }
     }
