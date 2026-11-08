@@ -1,8 +1,14 @@
 #include "registerarchives.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <exception>
 #include <filesystem>
+#include <memory>
 #include <set>
 #include <stdexcept>
+#include <thread>
+#include <vector>
 
 #include <components/debug/debuglog.hpp>
 
@@ -36,16 +42,48 @@ namespace VFS
         if (useLooseFiles)
         {
             std::set<std::filesystem::path> seen;
+            std::vector<std::filesystem::path> dirs;
             for (const auto& dataDir : dataDirs)
             {
                 if (seen.insert(dataDir).second)
-                {
-                    Log(Debug::Info) << "Adding data directory " << dataDir;
-                    // Last data dir has the highest priority
-                    vfs->addArchive(std::make_unique<FileSystemArchive>(dataDir));
-                }
+                    dirs.push_back(dataDir);
                 else
                     Log(Debug::Info) << "Ignoring duplicate data directory " << dataDir;
+            }
+            // Scanning the folders is most of the time with many data directories (local: 1,747 took 8 s on one
+            // thread): scan them on several threads, then add them in their order. The first folder that fails in that
+            // order throws, as before.
+            std::vector<std::unique_ptr<FileSystemArchive>> scanned(dirs.size());
+            std::vector<std::exception_ptr> errors(dirs.size());
+            std::atomic<std::size_t> next{ 0 };
+            const auto scan = [&] {
+                for (std::size_t i = next++; i < dirs.size(); i = next++)
+                {
+                    try
+                    {
+                        scanned[i] = std::make_unique<FileSystemArchive>(dirs[i]);
+                    }
+                    catch (...)
+                    {
+                        errors[i] = std::current_exception();
+                    }
+                }
+            };
+            const std::size_t threads
+                = std::min<std::size_t>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u), dirs.size());
+            std::vector<std::thread> helpers;
+            for (std::size_t t = 1; t < threads; ++t)
+                helpers.emplace_back(scan);
+            scan();
+            for (std::thread& helper : helpers)
+                helper.join();
+            for (std::size_t i = 0; i < dirs.size(); ++i)
+            {
+                if (errors[i])
+                    std::rethrow_exception(errors[i]);
+                Log(Debug::Info) << "Adding data directory " << dirs[i];
+                // Last data dir has the highest priority
+                vfs->addArchive(std::move(scanned[i]));
             }
         }
 
