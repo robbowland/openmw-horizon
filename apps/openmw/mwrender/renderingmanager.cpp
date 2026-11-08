@@ -1045,6 +1045,7 @@ namespace MWRender
         stateUpdater->setWetness(wetness);
         const PrecipitationOccluder& cover = mSky->getPrecipitationOccluder();
         stateUpdater->setRainOcclusion(cover.isActive(), cover.getDepthSpaceMatrix());
+        mWater->setRainCover(cover.getDepthTexture(), cover.getDepthSpaceMatrix(), cover.isActive());
         static const bool coverQA = std::getenv("OPENMW_RAIN_COVER_QA") != nullptr; // logs the cover map's placement
         if (coverQA)
         {

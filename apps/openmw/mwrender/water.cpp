@@ -217,11 +217,25 @@ namespace MWRender
 
         void setRainIntensity(float rainIntensity) { mRainIntensity = rainIntensity; }
 
+        // The weather particles' cover map round the camera (what covers the water from the rain), for shaders that
+        // keep rain rings off the water under docks and bridges (rainCoverMap on unit 5, a unit only water uses)
+        void setRainCover(osg::Texture2D* texture, const osg::Matrixf& matrix, bool active)
+        {
+            mCoverTexture = texture;
+            mCoverMatrix = matrix;
+            mCoverActive = active && texture != nullptr;
+        }
+
+        static constexpr int sCoverUnit = 5;
+
     protected:
         void setDefaults(osg::StateSet* stateset) override
         {
             osg::ref_ptr<osg::Uniform> rainIntensityUniform = new osg::Uniform("rainIntensity", 0.0f);
             stateset->addUniform(rainIntensityUniform.get());
+            stateset->addUniform(new osg::Uniform("rainCoverMap", sCoverUnit));
+            stateset->addUniform(new osg::Uniform("rainCoverMatrix", osg::Matrixf()));
+            stateset->addUniform(new osg::Uniform("rainCoverActive", false));
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* /*nv*/) override
@@ -229,10 +243,17 @@ namespace MWRender
             osg::ref_ptr<osg::Uniform> rainIntensityUniform = stateset->getUniform("rainIntensity");
             if (rainIntensityUniform != nullptr)
                 rainIntensityUniform->set(mRainIntensity);
+            if (mCoverTexture)
+                stateset->setTextureAttribute(sCoverUnit, mCoverTexture, osg::StateAttribute::ON);
+            stateset->getUniform("rainCoverMatrix")->set(mCoverMatrix);
+            stateset->getUniform("rainCoverActive")->set(mCoverActive);
         }
 
     private:
         float mRainIntensity{ 0.f };
+        osg::ref_ptr<osg::Texture2D> mCoverTexture;
+        osg::Matrixf mCoverMatrix;
+        bool mCoverActive = false;
     };
 
     class Reflection : public SceneUtil::RTTNode
@@ -696,6 +717,12 @@ namespace MWRender
     {
         if (mRainSettingsUpdater)
             mRainSettingsUpdater->setRainIntensity(rainIntensity);
+    }
+
+    void Water::setRainCover(osg::Texture2D* texture, const osg::Matrixf& matrix, bool active)
+    {
+        if (mRainSettingsUpdater)
+            mRainSettingsUpdater->setRainCover(texture, matrix, active);
     }
 
     void Water::update(float dt, bool paused)
