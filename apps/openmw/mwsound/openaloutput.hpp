@@ -51,6 +51,9 @@ namespace MWSound
         osg::Vec3f mListenerDir;
         osg::Vec3f mListenerUp;
         Environment mListenerEnv;
+        bool mHasWater = false;
+        float mWaterLevel = 0.f;
+        float mListenerDepth = -1.f;
 
         ALuint mWaterFilter;
         // direct and reverb-send filters for sounds behind walls (their gains are set per source before use)
@@ -132,6 +135,8 @@ namespace MWSound
 
         void startUpdate() override;
         void finishUpdate() override;
+
+        void updateWater(bool hasWater, float level, float depth) override;
 
         void updateListener(const osg::Vec3f& pos, const osg::Vec3f& atdir, const osg::Vec3f& updir,
             const osg::Vec3f& vel, Environment env) override;

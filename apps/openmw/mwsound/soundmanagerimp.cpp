@@ -1104,6 +1104,18 @@ namespace MWSound
         }
     }
 
+    void SoundManager::setListenerWater(bool hasWater, float level, float depth)
+    {
+        mListenerHasWater = hasWater;
+        mListenerWaterLevel = level;
+        mListenerDepth = hasWater ? depth : -1.f;
+    }
+
+    float SoundManager::getListenerDepth() const
+    {
+        return mListenerDepth;
+    }
+
     float SoundManager::getShelter() const
     {
         return Settings::sound().mEnvironmentReverb > 0.0f ? mAcoustics.shelter() : 0.f;
@@ -1173,6 +1185,7 @@ namespace MWSound
         }
 
         mOutput->startUpdate();
+        mOutput->updateWater(mListenerHasWater, mListenerWaterLevel, mListenerDepth);
         mOutput->updateListener(mListenerPos, mListenerDir, mListenerUp, mListenerVel, env);
 
         const MWWorld::ConstPtr player = MWBase::Environment::get().getWorld()->getPlayerPtr();

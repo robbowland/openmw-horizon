@@ -128,6 +128,13 @@ namespace MWBase
         /// How sheltered the listener is from the weather (0 in the open, 1 covered and closed in; 0 without
         /// environment reverb), see MWSound::Acoustics::shelter
         virtual float getShelter() const = 0;
+
+        /// The water of the listener's cell: whether it has any, its level and how deep the camera is under it
+        /// (negative above it), for sounds heard across the surface and weather fading under water
+        virtual void setListenerWater(bool hasWater, float level, float depth) = 0;
+
+        /// How deep the camera is under the water of its cell (negative above it or without water)
+        virtual float getListenerDepth() const = 0;
         ///< Returns true if music is playing
 
         virtual void say(const MWWorld::ConstPtr& reference, VFS::Path::NormalizedView filename) = 0;

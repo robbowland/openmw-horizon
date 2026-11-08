@@ -1695,7 +1695,13 @@ namespace MWWorld
 
         bool underwater = isUnderwater(player.getCell(), camera->getPosition());
 
-        MWBase::Environment::get().getSoundManager()->setListenerPosDir(listenerPos, forward, up, underwater);
+        MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
+        const MWWorld::CellStore* cell = player.isInCell() ? player.getCell() : nullptr;
+        if (cell != nullptr && cell->getCell()->hasWater())
+            sndMgr->setListenerWater(true, cell->getWaterLevel(), cell->getWaterLevel() - camera->getPosition().z());
+        else
+            sndMgr->setListenerWater(false, 0.f, -1.f);
+        sndMgr->setListenerPosDir(listenerPos, forward, up, underwater);
     }
 
     void World::updateFocusObject()

@@ -1053,13 +1053,17 @@ namespace MWWorld
         // overhead and closed in at the sides (the acoustics' rays; a small awning's open sides still let it all in).
         // At most 0.55 of the volume, the middle 0.7 and the treble 0.35, in an arcade; eased as a filter.
         const float cover = std::clamp(MWBase::Environment::get().getSoundManager()->getShelter(), 0.f, 1.f);
+        // Under water the rain and the wind fade with depth (to a third 330 units down); the sound manager also
+        // muffles them as sounds from above the surface.
+        const float depth = MWBase::Environment::get().getSoundManager()->getListenerDepth();
+        const float submerged = depth > 0.f ? std::exp(-depth / 300.f) : 1.f;
         MWSound::Occlusion muffled;
         muffled.mGain = { 1.f, 1.f - 0.3f * cover, 1.f - 0.65f * cover };
         for (MWBase::Sound* loop : { mRainSound, mAmbientSound })
         {
             if (loop == nullptr)
                 continue;
-            loop->setVolume(result.mAmbientSoundVolume * (1.f - 0.45f * cover));
+            loop->setVolume(result.mAmbientSoundVolume * (1.f - 0.45f * cover) * submerged);
             loop->setOcclusionTarget(muffled);
         }
     }

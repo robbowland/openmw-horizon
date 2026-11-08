@@ -83,6 +83,9 @@ namespace MWSound
             const osg::Vec3f& vel, Environment env)
             = 0;
 
+        /// The listener's water (see MWBase::SoundManager::setListenerWater), for sounds across the surface
+        virtual void updateWater(bool /*hasWater*/, float /*level*/, float /*depth*/) {}
+
         virtual void updateReverb(const EnvironmentReverb& reverb) = 0;
         /// The reverb of another room that sounds in it are sent to (index below sRooms), heard from a direction
         /// (a unit vector from the listener in world space; zero: all round).

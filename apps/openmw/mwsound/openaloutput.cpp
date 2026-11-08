@@ -41,6 +41,16 @@ namespace
     // What air takes from a sound a metre, below 800 Hz, 800 Hz-8 kHz and above 8 kHz: exp(-c * metres), Steam
     // Audio's default model (AirAbsorptionModel::kDefaultCoefficients)
     constexpr std::array<float, 3> sAirAbsorption{ 0.0002f, 0.0017f, 0.0182f };
+    // Across the water's surface (bass, middle, treble): most of the sound reflects off it, the treble most; and
+    // between two places under water, which carries sound well but dulls it a little.
+    constexpr std::array<float, 3> sAcrossWater{ 0.5f, 0.2f, 0.05f };
+    constexpr std::array<float, 3> sUnderWater{ 1.0f, 0.85f, 0.4f };
+
+    float waterStep(float edge0, float edge1, float x)
+    {
+        const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    }
 
     ALCenum checkALCError(ALCdevice* device, const char* func, int line)
     {
@@ -1636,6 +1646,13 @@ namespace MWSound
         mListenerEnv = env;
     }
 
+    void OpenALOutput::updateWater(bool hasWater, float level, float depth)
+    {
+        mHasWater = hasWater;
+        mWaterLevel = level;
+        mListenerDepth = depth;
+    }
+
     osg::Vec3f OpenALOutput::heardPosition(const SoundBase* sound) const
     {
         if (!sound->getIs3D() || !sound->getUseEnv() || mListenerEnv == Env_Underwater
@@ -1664,6 +1681,26 @@ namespace MWSound
             for (std::size_t band = 0; band < 3; ++band)
                 gain[band] *= std::exp(-air * sAirAbsorption[band] * metres);
         }
+        // The water between: each side of the surface by weight, the listener's over the camera's first 24 units of
+        // depth (no snap at the surface), a sound's past a swimmer's body (60-160 units deep); a sound within 120-250
+        // units is on the listener's side (its own strokes and splashes). Sounds without a place (the weather) are
+        // above it. Replaces the one low-pass every sound had under water.
+        if (mHasWater && mWaterFilter)
+        {
+            const float listenerWet = waterStep(0.0f, 24.0f, mListenerDepth);
+            float soundWet = 0.0f;
+            if (sound->getIs3D())
+            {
+                const osg::Vec3f& pos = sound->getPosition();
+                soundWet = waterStep(60.0f, 160.0f, mWaterLevel - pos.z());
+                const float near = 1.0f - waterStep(120.0f, 250.0f, (pos - mListenerPos).length());
+                soundWet += (listenerWet - soundWet) * near;
+            }
+            const float across = std::abs(listenerWet - soundWet);
+            const float together = std::min(listenerWet, soundWet);
+            for (std::size_t band = 0; band < 3; ++band)
+                gain[band] *= (1.0f + across * (sAcrossWater[band] - 1.0f)) * (1.0f + together * (sUnderWater[band] - 1.0f));
+        }
         // the room it reverberates in when that is not the listener's, and how much
         int room = -1;
         float elsewhere = 0.0f;
@@ -1689,7 +1726,7 @@ namespace MWSound
             alSource3i(source, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 1, AL_FILTER_NULL);
         if (std::min({ gain[0], gain[1], gain[2] }) > 0.995f && room < 0)
         {
-            if (mListenerEnv != Env_Underwater)
+            if (mListenerEnv != Env_Underwater || mHasWater)
                 alSourcei(source, AL_DIRECT_FILTER, AL_FILTER_NULL);
             if (mEffectSlot)
                 alSource3i(source, AL_AUXILIARY_SEND_FILTER, mEffectSlot, 0, AL_FILTER_NULL);

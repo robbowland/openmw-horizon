@@ -96,6 +96,9 @@ namespace MWSound
         MusicType mMusicType;
 
         bool mListenerUnderwater;
+        bool mListenerHasWater = false;
+        float mListenerWaterLevel = 0.f;
+        float mListenerDepth = -1.f;
         osg::Vec3f mListenerPos;
         osg::Vec3f mListenerDir;
         osg::Vec3f mListenerUp;
@@ -200,6 +203,10 @@ namespace MWSound
         bool isMusicPlaying() override;
 
         float getShelter() const override;
+
+        void setListenerWater(bool hasWater, float level, float depth) override;
+
+        float getListenerDepth() const override;
         ///< Returns true if music is playing
 
         void say(const MWWorld::ConstPtr& reference, VFS::Path::NormalizedView filename) override;
