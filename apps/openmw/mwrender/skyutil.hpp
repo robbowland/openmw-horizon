@@ -347,6 +347,7 @@ namespace MWRender
     private:
         osg::Vec3f mVelocity;
         osg::Vec3f mAngles;
+        mutable unsigned int mSeed = 12345u;
     };
 
     class ModVertexAlphaVisitor : public osg::NodeVisitor

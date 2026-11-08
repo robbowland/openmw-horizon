@@ -1,7 +1,11 @@
 #include "sky.hpp"
 
+#include <cmath>
+
 #include <osg/Depth>
+#include <osg/FrameStamp>
 #include <osg/PositionAttitudeTransform>
+#include <osg/View>
 
 #include <osgParticle/BoxPlacer>
 #include <osgParticle/ModularEmitter>
@@ -105,6 +109,142 @@ namespace
         osg::Vec3 mHalfWrapRange;
 
         osg::Vec3 getCameraPosition() { return mCamera->getInverseViewMatrix().getTrans(); }
+    };
+
+    // The grass's gust field (TURBOGRASS in the core shader overlay, and wetworld's falling streaks: the same hash,
+    // noise, cell sizes, speed and thresholds), so the drops, the streaks and the grass meet the same gust fronts.
+    osg::Vec3f gustHash(osg::Vec3f p)
+    {
+        const auto fract = [](float x) { return x - std::floor(x); };
+        p = osg::Vec3f(fract(p.x() * 0.1031f), fract(p.y() * 0.1030f), fract(p.z() * 0.0973f));
+        const float d = p * (osg::Vec3f(p.y(), p.x(), p.z()) + osg::Vec3f(33.33f, 33.33f, 33.33f));
+        p += osg::Vec3f(d, d, d);
+        return osg::Vec3f(fract((p.x() + p.y()) * p.z()), fract((p.x() + p.x()) * p.y()), fract((p.y() + p.x()) * p.x()))
+            * 2.f
+            - osg::Vec3f(1.f, 1.f, 1.f);
+    }
+
+    // Gradient noise, about -0.45..0.45, and its slope along x
+    osg::Vec2f gustNoise(const osg::Vec3f& p)
+    {
+        const osg::Vec3f i(std::floor(p.x()), std::floor(p.y()), std::floor(p.z()));
+        const osg::Vec3f f = p - i;
+        const auto fade = [](float t) { return t * t * t * (t * (t * 6.f - 15.f) + 10.f); };
+        const osg::Vec3f u(fade(f.x()), fade(f.y()), fade(f.z()));
+        const float du = 30.f * f.x() * f.x() * (f.x() * (f.x() - 2.f) + 1.f);
+        const auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
+        float n[8], gx[8];
+        for (int k = 0; k < 8; ++k)
+        {
+            const osg::Vec3f o(static_cast<float>(k & 1), static_cast<float>((k >> 1) & 1), static_cast<float>(k >> 2));
+            const osg::Vec3f g = gustHash(i + o);
+            n[k] = g * (f - o);
+            gx[k] = g.x();
+        }
+        const float value = mix(mix(mix(n[0], n[1], u.x()), mix(n[2], n[3], u.x()), u.y()),
+            mix(mix(n[4], n[5], u.x()), mix(n[6], n[7], u.x()), u.y()), u.z());
+        const float slope = du * mix(mix(n[1] - n[0], n[3] - n[2], u.y()), mix(n[5] - n[4], n[7] - n[6], u.y()), u.z())
+            + mix(mix(mix(gx[0], gx[1], u.x()), mix(gx[2], gx[3], u.x()), u.y()),
+                mix(mix(gx[4], gx[5], u.x()), mix(gx[6], gx[7], u.x()), u.y()), u.z());
+        return osg::Vec2f(value, slope);
+    }
+
+    const osg::Vec2f sWindTo = osg::Vec2f(-0.53f, 0.848f) / osg::Vec2f(-0.53f, 0.848f).length();
+
+    // 0 between gusts, 1 in the strongest (as groundcoverBend and wetworld's RainGust)
+    float gustAt(const osg::Vec2f& xy, double time, float windSpeed)
+    {
+        const osg::Vec2f side(-sWindTo.y(), sWindTo.x());
+        const float w = std::sqrt(std::clamp(windSpeed, 0.f, 1.f));
+        const float storm = std::clamp((windSpeed - 0.2f) / 0.3f, 0.f, 1.f);
+        const osg::Vec3f g(static_cast<float>((xy * sWindTo) / 2000.0 - time * (300.0 / 2000.0)), (xy * side) / 4000.f,
+            static_cast<float>(time * 0.05));
+        const osg::Vec2f n = gustNoise(g);
+        const auto smooth = [](float a, float b, float x) {
+            const float t = std::clamp((x - a) / (b - a), 0.f, 1.f);
+            return t * t * (3.f - 2.f * t);
+        };
+        const float arriving = smooth(-0.3f, 0.3f, -n.y());
+        const float start = 0.07f + (-0.22f - 0.07f) * w - 0.16f * storm;
+        const float out = smooth(start, start + 0.28f, n.x());
+        const float gustOn = out + (smooth(start, start + 0.08f, n.x()) - out) * arriving;
+        return 0.75f * gustOn + 0.25f * smooth(start + 0.08f, start + 0.28f, n.x());
+    }
+
+    // The rain per drop (local, after the rain research of 2026-11-07): inside a gust front of the field above a drop
+    // leans further (the lean's wind up to 1.6 times) and thickens, between fronts it stands up a little and thins, so
+    // a sheet of rain passes with the wave through the grass. Each drop has its own size (set when it is
+    // shot): big drops fall faster and straighter, small ones drift with slow eddies (the curl of the same noise, cells
+    // of 250 units, changing over about 1.5 s), so the streaks are not glass rods. All of it is coherent in space and
+    // time: one wind direction, no random angle per drop (upstream removed that, #8864).
+    class RainGustOperator : public osgParticle::Operator
+    {
+    public:
+        RainGustOperator(osg::Camera* camera, const float& baseWindSpeed, const float& rainSpeed)
+            : mCamera(camera)
+            , mBaseWindSpeed(baseWindSpeed)
+            , mRainSpeed(rainSpeed)
+        {
+        }
+
+        osg::Object* cloneType() const override { return nullptr; }
+
+        osg::Object* clone(const osg::CopyOp& op) const override { return nullptr; }
+
+        void operate(osgParticle::Particle* particle, double dt) override {}
+
+        void operateParticles(osgParticle::ParticleSystem* ps, double dt) override
+        {
+            // the shaders' clock (osg_SimulationTime), so the drops meet the grass's fronts
+            const osg::View* view = mCamera->getView();
+            const double time = view && view->getFrameStamp() ? view->getFrameStamp()->getSimulationTime() : 0.0;
+            // the sky is camera-relative (its transform drops the translation): world = eye + drop
+            const std::vector<osg::Matrix> worldMatrices = ps->getWorldMatrices();
+            const osg::Matrix toWorld = worldMatrices.empty() ? osg::Matrix() : worldMatrices[0];
+            const osg::Vec3f eye = mCamera->getInverseViewMatrix().getTrans();
+            const float base = mBaseWindSpeed;
+            const float sheets = 0.8f + 0.2f * std::clamp((base - 0.2f) / 0.3f, 0.f, 1.f);
+            const float step = std::min(1.f, static_cast<float>(dt));
+            for (int i = 0; i < ps->numParticles(); ++i)
+            {
+                osgParticle::Particle* p = ps->getParticle(i);
+                if (!p->isAlive())
+                    continue;
+                const osg::Vec3f world = eye + toWorld.preMult(p->getPosition());
+                const osg::Vec2f xy(world.x(), world.y());
+                const float gust = gustAt(xy, time, base);
+                // the drop's size class from its length (RainShooter: 6 to 14 units): 0 fine, 1 big
+                const float big = std::clamp((p->getSizeRange().maximum - 6.f) / 8.f, 0.f, 1.f);
+                const float lean = std::min(std::atan(1.4f * base * (0.8f + 0.8f * gust)), static_cast<float>(osg::PI_4));
+                const float fall = mRainSpeed * (0.85f + 0.3f * big);
+                osg::Vec3f target(sWindTo.x() * fall * std::tan(lean) * (1.15f - 0.3f * big),
+                    sWindTo.y() * fall * std::tan(lean) * (1.15f - 0.3f * big), -fall);
+                // eddies: the curl of the noise, strongest for fine drops and in wind
+                const osg::Vec3f e(xy.x() / 250.f, xy.y() / 250.f, static_cast<float>(time / 1.5));
+                const float h = 0.05f;
+                const float dndx = (gustNoise(e + osg::Vec3f(h, 0, 0)).x() - gustNoise(e - osg::Vec3f(h, 0, 0)).x()) / (2 * h);
+                const float dndy = (gustNoise(e + osg::Vec3f(0, h, 0)).x() - gustNoise(e - osg::Vec3f(0, h, 0)).x()) / (2 * h);
+                const float swirl = mRainSpeed * (0.05f + 0.12f * std::sqrt(std::clamp(base, 0.f, 1.f))) * (1.2f - big);
+                target += osg::Vec3f(dndy, -dndx, 0.f) * swirl;
+                // relax towards it: fine drops follow the air within about a quarter second, big ones over 0.6 s
+                const float tau = 0.25f + 0.35f * big;
+                osg::Vec3f v = p->getVelocity();
+                v += (target - v) * std::min(1.f, step / tau);
+                p->setVelocity(v);
+                const float down = std::max(1.f, -v.z());
+                p->setAngle(osg::Vec3f(std::atan(v.y() / down), -std::atan(v.x() / down), 0.f));
+                // a quarter between fronts, up to 1.75 times inside them, as wetworld's streaks (the user's pick
+                // "stronger"); after WeatherAlphaOperator, which sets the weather's alpha every frame
+                const float alpha = std::min(
+                    1.f, p->getAlphaRange().maximum * (1.f + (0.25f + 1.5f * gust - 1.f) * sheets));
+                p->setAlphaRange(osgParticle::rangef(alpha, alpha));
+            }
+        }
+
+    private:
+        osg::Camera* mCamera;
+        const float& mBaseWindSpeed;
+        const float& mRainSpeed;
     };
 
     class WeatherAlphaOperator : public osgParticle::Operator
@@ -430,6 +570,7 @@ namespace MWRender
         osg::ref_ptr<osgParticle::ModularProgram> program = new osgParticle::ModularProgram;
         program->addOperator(new WrapAroundOperator(mCamera, rainRange));
         program->addOperator(new WeatherAlphaOperator(mPrecipitationAlpha, true));
+        program->addOperator(new RainGustOperator(mCamera, mBaseWindSpeed, mRainSpeed));
         program->setParticleSystem(mRainParticleSystem);
         mRainNode->addChild(program);
 

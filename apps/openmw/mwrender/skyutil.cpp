@@ -1089,6 +1089,10 @@ namespace MWRender
     {
         particle->setVelocity(mVelocity);
         particle->setAngle(mAngles);
+        // each drop its own size, 6 to 14 units long: the rain operator gives big drops a faster, straighter fall
+        mSeed = mSeed * 1664525u + 1013904223u;
+        const float size = 6.f + 8.f * static_cast<float>(mSeed >> 8) / static_cast<float>(1u << 24);
+        particle->setSizeRange(osgParticle::rangef(size, size));
     }
 
     void RainShooter::setVelocity(const osg::Vec3f& velocity)
