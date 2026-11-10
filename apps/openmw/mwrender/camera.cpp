@@ -152,19 +152,19 @@ namespace MWRender
 
     osg::Vec3d Camera::keepOffSurface(osg::Vec3d pos)
     {
-        // A swimming eye bobs a few units over the water and a unit or so under it. At each crossing everything that
+        // A swimming eye bobs between about 6 units over the water and 1 under it. At each crossing everything that
         // draws or sounds differently under the water (fog, the water's underside, post-processing, the listener)
-        // flipped, and within a unit or two of it the surface showed edge-on as a glaring band. The eye keeps at
-        // least 1 unit above the surface until it is 2 under, and at least 1 unit under it until it is 2 above.
+        // flipped, and within 2 units of it the surface draws as a flat murk or a glaring band. The eye keeps 2.5
+        // units above the surface until it is 4 under (a dive), and 2.5 under it until it is 1 above (surfacing).
         if (!mWaterLevel)
             return pos;
         const double depth = *mWaterLevel - pos.z();
-        if (mEyeUnderwater ? depth < -2.0 : depth > 2.0)
+        if (mEyeUnderwater ? depth < -1.0 : depth > 4.0)
             mEyeUnderwater = !mEyeUnderwater;
         if (mEyeUnderwater)
-            pos.z() = std::min(pos.z(), static_cast<double>(*mWaterLevel) - 1.0);
+            pos.z() = std::min(pos.z(), static_cast<double>(*mWaterLevel) - 2.5);
         else
-            pos.z() = std::max(pos.z(), static_cast<double>(*mWaterLevel) + 1.0);
+            pos.z() = std::max(pos.z(), static_cast<double>(*mWaterLevel) + 2.5);
         return pos;
     }
 
