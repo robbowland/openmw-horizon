@@ -1001,6 +1001,7 @@ namespace MWRender
             mUpdateProjectionMatrix = false;
             updateProjectionMatrix();
         }
+        mCamera->setWaterLevel(mWater->isVisible() ? std::optional<float>(mWater->getHeight()) : std::nullopt);
         mCamera->update(dt, paused);
 
         float fogStart = mFog->getFogStart(false);

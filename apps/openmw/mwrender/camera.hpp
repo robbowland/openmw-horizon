@@ -113,6 +113,9 @@ namespace MWRender
         const osg::Matrixf& getViewMatrix() const { return mViewMatrix; }
         const osg::Matrixf& getProjectionMatrix() const { return mProjectionMatrix; }
 
+        /// The water's surface the eye keeps off (none: no water in view)
+        void setWaterLevel(std::optional<float> level) { mWaterLevel = level; }
+
     private:
         MWWorld::Ptr mTrackingPtr;
         osg::ref_ptr<const osg::Node> mTrackingNode;
@@ -140,6 +143,9 @@ namespace MWRender
         float mExtraPitch = 0, mExtraYaw = 0, mExtraRoll = 0;
         bool mLockPitch = false, mLockYaw = false;
         osg::Vec3d mPosition;
+        std::optional<float> mWaterLevel;
+        bool mEyeUnderwater = false;
+        osg::Vec3d keepOffSurface(osg::Vec3d pos);
         osg::Matrixf mViewMatrix;
         osg::Matrixf mProjectionMatrix;
 

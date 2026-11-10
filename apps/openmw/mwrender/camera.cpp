@@ -1,5 +1,7 @@
 #include "camera.hpp"
 
+#include <algorithm>
+
 #include <osg/Camera>
 
 #include <components/misc/mathutil.hpp>
@@ -122,7 +124,7 @@ namespace MWRender
             // is used in other parts of the code.
             // TODO: detach camera from OSG animation and get rid of this hack.
             osg::Vec3d recalculatedTrackedPosition = calculateTrackedPosition();
-            pos = calculateFirstPersonPosition(recalculatedTrackedPosition);
+            pos = keepOffSurface(calculateFirstPersonPosition(recalculatedTrackedPosition));
         }
         cam->setViewMatrixAsLookAt(pos, pos + forward, up);
         mViewMatrix = cam->getViewMatrix();
@@ -144,6 +146,25 @@ namespace MWRender
         if (!paused)
             updateFocalPointOffset(duration);
         updatePosition();
+        mPosition = keepOffSurface(mPosition);
+    }
+
+    osg::Vec3d Camera::keepOffSurface(osg::Vec3d pos)
+    {
+        // A swimming eye bobs a few units over the water and a unit or so under it. At each crossing everything that
+        // draws or sounds differently under the water (fog, the water's underside, post-processing, the listener)
+        // flipped, and within a unit or two of it the surface showed edge-on as a glaring band. The eye keeps at
+        // least 1 unit above the surface until it is 2 under, and at least 1 unit under it until it is 2 above.
+        if (!mWaterLevel)
+            return pos;
+        const double depth = *mWaterLevel - pos.z();
+        if (mEyeUnderwater ? depth < -2.0 : depth > 2.0)
+            mEyeUnderwater = !mEyeUnderwater;
+        if (mEyeUnderwater)
+            pos.z() = std::min(pos.z(), static_cast<double>(*mWaterLevel) - 1.0);
+        else
+            pos.z() = std::max(pos.z(), static_cast<double>(*mWaterLevel) + 1.0);
+        return pos;
     }
 
     osg::Vec3d Camera::calculateFirstPersonPosition(const osg::Vec3d& trackedPosition) const
