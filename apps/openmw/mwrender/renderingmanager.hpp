@@ -403,8 +403,6 @@ namespace MWRender
         bool mOcclusionDebug = false;
 
         osg::ref_ptr<SceneUtil::StateUpdater> mStateUpdater;
-        // Whether the camera is under the water, kept with hysteresis (updateAmbient)
-        bool mCameraUnderwater = false;
         osg::ref_ptr<SceneUtil::SharedUniformStateUpdater> mSharedUniformStateUpdater;
         osg::ref_ptr<SceneUtil::PerViewUniformStateUpdater> mPerViewUniformStateUpdater;
 

@@ -185,7 +185,6 @@ namespace SceneUtil
         stateset->addUniform(new osg::Uniform("waterHeight", mWaterHeight));
         stateset->addUniform(new osg::Uniform("waterEnabled", mWaterEnabled));
         stateset->addUniform(new osg::Uniform("waterSurface", false));
-        stateset->addUniform(new osg::Uniform("cameraUnderwater", mCameraUnderwater));
     }
 
     void StateUpdater::apply(osg::StateSet* stateset, osg::NodeVisitor*)
@@ -201,7 +200,6 @@ namespace SceneUtil
 
         stateset->getUniform("waterHeight")->set(mWaterHeight);
         stateset->getUniform("waterEnabled")->set(mWaterEnabled);
-        stateset->getUniform("cameraUnderwater")->set(mCameraUnderwater);
     }
 
     void StateUpdater::setAmbientColor(const osg::Vec4f& col)
@@ -247,11 +245,6 @@ namespace SceneUtil
     void StateUpdater::setWaterEnabled(bool enabled)
     {
         mWaterEnabled = enabled;
-    }
-
-    void StateUpdater::setCameraUnderwater(bool underwater)
-    {
-        mCameraUnderwater = underwater;
     }
 
     void StateUpdater::setWireframe(bool wireframe)

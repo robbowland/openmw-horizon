@@ -20,7 +20,6 @@ uniform Fog fog;
 uniform float waterHeight;
 uniform bool waterEnabled;
 uniform bool waterSurface;
-uniform bool cameraUnderwater; // the renderer's state, with hysteresis at the surface
 uniform bool isReflection;
 uniform mat4 osg_ViewMatrixInverse;
 uniform DirectionalLight sun;
@@ -42,10 +41,7 @@ void computeFog(vec3 pos, float euclideanDist, float linearDist, float near, flo
 
     if (waterEnabled) {
         vec3 cameraPos = osg_ViewMatrixInverse[3].xyz;
-        // near the surface the renderer's state decides (hysteresis: a bobbing camera keeps one side); elsewhere the
-        // position, as before (a reflection camera is mirrored under the water)
-        float surfaceDistance = cameraPos.z - waterHeight;
-        cameraBelowWater = abs(surfaceDistance) < 3.0 ? cameraUnderwater : surfaceDistance < 0.0;
+        cameraBelowWater = cameraPos.z < waterHeight;
         if (!cameraBelowWater && !isReflection && !waterSurface) {
             vec3 worldPos = (osg_ViewMatrixInverse * vec4(pos, 1)).xyz;
 
