@@ -1,8 +1,10 @@
 #include "manager.hpp"
 
 #include <cassert>
+#include <cstdlib>
 #include <stdexcept>
 
+#include <components/debug/debuglog.hpp>
 #include <components/files/conversion.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/vfs/recursivedirectoryiterator.hpp>
@@ -132,6 +134,9 @@ namespace VFS
         const auto it = mIndex.find(normalizedPath);
         if (it == mIndex.end())
             return nullptr;
+        static const bool trace = std::getenv("OPENMW_VFS_TRACE") != nullptr; // logs every file opened (loading QA)
+        if (trace)
+            Log(Debug::Info) << "VFS_OPEN " << normalizedPath;
         return it->second->open();
     }
 }
