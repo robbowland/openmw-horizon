@@ -128,6 +128,8 @@ namespace SceneUtil
 
         void setWaterEnabled(bool enabled);
 
+        void setCameraUnderwater(bool underwater);
+
     private:
         osg::Vec4f mAmbientColor;
         osg::Vec4f mFogColor;
@@ -139,6 +141,7 @@ namespace SceneUtil
         bool mWireframe = false;
         float mWaterHeight = 0.f;
         bool mWaterEnabled = false;
+        bool mCameraUnderwater = false;
     };
 }
 

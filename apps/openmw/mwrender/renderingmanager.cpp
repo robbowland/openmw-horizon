@@ -1011,7 +1011,15 @@ namespace MWRender
         float fogUnderwaterEnd = mFog->getFogEnd(true);
         osg::Vec4f fogUnderwaterColor = mFog->getFogColor(true);
 
-        bool isUnderwater = mWater->isUnderwater(mCamera->getPosition());
+        // The camera crosses the water's surface with the sound listener's hysteresis (World::updateSoundListener): a
+        // swimming camera bobs between a few units over the water and a unit or so under it, and the fog, the clear
+        // colour, the post-processing's underwater flag and the weather particles would flip at every bob. It goes
+        // under 2 units below the surface and comes back up 1 unit above it.
+        const float surfaceMargin = mCameraUnderwater ? -1.f : 2.f;
+        const bool isUnderwater = mWater->isUnderwater(mCamera->getPosition() + osg::Vec3f(0, 0, surfaceMargin));
+        mCameraUnderwater = isUnderwater;
+        mSky->setCameraUnderwater(isUnderwater);
+        mStateUpdater->setCameraUnderwater(isUnderwater);
 
         mStateUpdater->setFogColor(fogColor);
         mStateUpdater->setFogStart(fogStart);

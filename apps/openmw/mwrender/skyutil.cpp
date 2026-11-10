@@ -689,7 +689,9 @@ namespace MWRender
     bool UnderwaterSwitchCallback::isUnderwater()
     {
         osg::Vec3f viewPoint = mCameraRelativeTransform->getLastViewPoint();
-        return mEnabled && viewPoint.z() < mWaterLevel;
+        // the renderer's surface hysteresis: under 2 units below the surface, back up 1 unit above it
+        const float margin = mCameraUnderwater ? -1.f : 2.f;
+        return mEnabled && viewPoint.z() + margin < mWaterLevel;
     }
 
     void UnderwaterSwitchCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
@@ -707,6 +709,11 @@ namespace MWRender
     void UnderwaterSwitchCallback::setWaterLevel(float waterLevel)
     {
         mWaterLevel = waterLevel;
+    }
+
+    void UnderwaterSwitchCallback::setCameraUnderwater(bool underwater)
+    {
+        mCameraUnderwater = underwater;
     }
 
     const float CelestialBody::mDistance = 1000.0f;

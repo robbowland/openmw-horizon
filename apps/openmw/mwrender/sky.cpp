@@ -1078,6 +1078,11 @@ namespace MWRender
         mUnderwaterSwitch->setWaterLevel(height);
     }
 
+    void SkyManager::setCameraUnderwater(bool underwater)
+    {
+        mUnderwaterSwitch->setCameraUnderwater(underwater);
+    }
+
     void SkyManager::listAssetsToPreload(
         std::vector<VFS::Path::Normalized>& models, std::vector<VFS::Path::Normalized>& textures)
     {

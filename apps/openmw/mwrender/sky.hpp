@@ -94,6 +94,9 @@ namespace MWRender
         /// Set height of water plane (used to remove underwater weather particles)
         void setWaterHeight(float height);
 
+        /// The renderer's underwater state of the camera (kept with hysteresis at the surface)
+        void setCameraUnderwater(bool underwater);
+
         void listAssetsToPreload(
             std::vector<VFS::Path::Normalized>& models, std::vector<VFS::Path::Normalized>& textures);
 

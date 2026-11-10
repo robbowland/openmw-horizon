@@ -234,11 +234,13 @@ namespace MWRender
         void operator()(osg::Node* node, osg::NodeVisitor* nv);
         void setEnabled(bool enabled);
         void setWaterLevel(float waterLevel);
+        void setCameraUnderwater(bool underwater);
 
     private:
         osg::ref_ptr<CameraRelativeTransform> mCameraRelativeTransform;
         bool mEnabled;
         float mWaterLevel;
+        bool mCameraUnderwater = false;
     };
 
     /// A base class for the sun and moons.
