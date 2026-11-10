@@ -124,8 +124,9 @@ namespace MWRender
             // is used in other parts of the code.
             // TODO: detach camera from OSG animation and get rid of this hack.
             osg::Vec3d recalculatedTrackedPosition = calculateTrackedPosition();
-            pos = keepOffSurface(calculateFirstPersonPosition(recalculatedTrackedPosition));
+            pos = calculateFirstPersonPosition(recalculatedTrackedPosition);
         }
+        pos = keepOffSurface(pos); // also a static camera, whose position scripts set after update()
         cam->setViewMatrixAsLookAt(pos, pos + forward, up);
         mViewMatrix = cam->getViewMatrix();
         mProjectionMatrix = cam->getProjectionMatrix();
