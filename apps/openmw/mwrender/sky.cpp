@@ -158,8 +158,8 @@ namespace
     constexpr double sGustLength = 4000.0;
     constexpr double sGustSpeed = 300.0;
     // A drop's alpha in a sheet: sSheetLow times between fronts, up to sSheetHigh inside one (wetworld --sheet-swing)
-    constexpr float sSheetLow = 0.25f;
-    constexpr float sSheetHigh = 1.75f;
+    constexpr float sSheetLow = 0.55f;
+    constexpr float sSheetHigh = 1.45f;
 
     // 0 between gusts, 1 in the strongest (as groundcoverBend and wetworld's RainGust)
     float gustAt(const osg::Vec2f& xy, double time, float windSpeed)
@@ -244,8 +244,8 @@ namespace
                 p->setVelocity(v);
                 const float down = std::max(1.f, -v.z());
                 p->setAngle(osg::Vec3f(std::atan(v.y() / down), -std::atan(v.x() / down), 0.f));
-                // a quarter between fronts, up to 1.75 times inside them, as wetworld's streaks (the user's pick
-                // "stronger"); after WeatherAlphaOperator, which sets the weather's alpha every frame
+                // softer since 2026-11-12 (0.55 to 1.45; was a quarter to 1.75, the user's pick
+                // "stronger" of 2026-11-08); after WeatherAlphaOperator, which sets the weather's alpha every frame
                 const float alpha = std::min(
                     1.f, p->getAlphaRange().maximum * (1.f + (sSheetLow + (sSheetHigh - sSheetLow) * gust - 1.f) * sheets));
                 p->setAlphaRange(osgParticle::rangef(alpha, alpha));
