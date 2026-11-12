@@ -151,13 +151,24 @@ namespace
 
     const osg::Vec2f sWindTo = osg::Vec2f(-0.53f, 0.848f) / osg::Vec2f(-0.53f, 0.848f).length();
 
+    // The gust field's size (local): a noise cell is sGustLength units along the wind and twice that across, the fronts
+    // travelling downwind at sGustSpeed. TURBOGRASS drew them 2000 long; the user found the rain sheets that close
+    // together too regular ("the pattern is very noticeable", 2026-11-12). Must match the core shader overlay's grass
+    // and wetworld (both --gust-scale), so the grass, the streaks and the drops meet the same fronts.
+    constexpr double sGustLength = 4000.0;
+    constexpr double sGustSpeed = 300.0;
+    // A drop's alpha in a sheet: sSheetLow times between fronts, up to sSheetHigh inside one (wetworld --sheet-swing)
+    constexpr float sSheetLow = 0.25f;
+    constexpr float sSheetHigh = 1.75f;
+
     // 0 between gusts, 1 in the strongest (as groundcoverBend and wetworld's RainGust)
     float gustAt(const osg::Vec2f& xy, double time, float windSpeed)
     {
         const osg::Vec2f side(-sWindTo.y(), sWindTo.x());
         const float w = std::sqrt(std::clamp(windSpeed, 0.f, 1.f));
         const float storm = std::clamp((windSpeed - 0.2f) / 0.3f, 0.f, 1.f);
-        const osg::Vec3f g(static_cast<float>((xy * sWindTo) / 2000.0 - time * (300.0 / 2000.0)), (xy * side) / 4000.f,
+        const osg::Vec3f g(static_cast<float>((xy * sWindTo) / sGustLength - time * (sGustSpeed / sGustLength)),
+            static_cast<float>((xy * side) / (2.0 * sGustLength)),
             static_cast<float>(time * 0.05));
         const osg::Vec2f n = gustNoise(g);
         const auto smooth = [](float a, float b, float x) {
@@ -236,7 +247,7 @@ namespace
                 // a quarter between fronts, up to 1.75 times inside them, as wetworld's streaks (the user's pick
                 // "stronger"); after WeatherAlphaOperator, which sets the weather's alpha every frame
                 const float alpha = std::min(
-                    1.f, p->getAlphaRange().maximum * (1.f + (0.25f + 1.5f * gust - 1.f) * sheets));
+                    1.f, p->getAlphaRange().maximum * (1.f + (sSheetLow + (sSheetHigh - sSheetLow) * gust - 1.f) * sheets));
                 p->setAlphaRange(osgParticle::rangef(alpha, alpha));
             }
         }
