@@ -10,6 +10,7 @@
 #include <limits>
 #include <vector>
 
+#include <components/debug/debuglog.hpp>
 #include <components/esm/util.hpp>
 #include <components/loadinglistener/reporter.hpp>
 #include <components/misc/constants.hpp>
@@ -583,7 +584,16 @@ namespace Terrain
         const auto work = [&](bool alone) {
             for (unsigned int i = next++; i < count && !abort; i = next++)
             {
-                buildRenderingNode(vd->getEntry(i), vd, cellWorldSize, grid, true);
+                // a chunk that cannot be built (a file that failed to open) is skipped: from a helper thread its
+                // exception would reach future::get() and end the game (2026-11-12: "Too many open files")
+                try
+                {
+                    buildRenderingNode(vd->getEntry(i), vd, cellWorldSize, grid, true);
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Error) << "Failed to preload a terrain chunk: " << e.what();
+                }
                 reporter.addProgress(1);
                 if (alone && mPreloadThreads > 1 && reporter.isWaited())
                     return;
