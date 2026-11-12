@@ -25,6 +25,9 @@ extern "C" __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x
 #include <filesystem>
 
 #if (defined(__APPLE__) || defined(__linux) || defined(__unix) || defined(__posix))
+#include <algorithm>
+#include <climits>
+#include <sys/resource.h>
 #include <unistd.h>
 #endif
 
@@ -209,6 +212,34 @@ namespace
     };
 }
 
+namespace
+{
+    // Local: a game started from Finder or the launcher gets macOS's default soft limit of 256 open files (a shell
+    // usually has far more). The distant-object, distant-light and far-grass builders each keep up to 100 plugins open
+    // (ESM::ReadersCache) on several preload threads at once, so with 1,000+ plugins they ran out, logged "Too many
+    // open files" and the game aborted (2026-11-12). Raise the soft limit to the hard one (macOS caps it at OPEN_MAX).
+    void raiseOpenFileLimit()
+    {
+#if (defined(__APPLE__) || defined(__linux) || defined(__unix) || defined(__posix))
+        rlimit limit{};
+        if (getrlimit(RLIMIT_NOFILE, &limit) != 0)
+            return;
+        rlim_t wanted = limit.rlim_max;
+#if defined(__APPLE__) && defined(OPEN_MAX)
+        wanted = std::min<rlim_t>(wanted, OPEN_MAX);
+#endif
+        if (limit.rlim_cur >= wanted)
+            return;
+        const rlim_t before = limit.rlim_cur;
+        limit.rlim_cur = wanted;
+        if (setrlimit(RLIMIT_NOFILE, &limit) == 0)
+            Log(Debug::Info) << "Open file limit raised from " << before << " to " << wanted;
+        else
+            Log(Debug::Warning) << "Could not raise the open file limit from " << before;
+#endif
+    }
+}
+
 int runApplication(int argc, char* argv[])
 {
     Platform::init();
@@ -227,6 +258,8 @@ int runApplication(int argc, char* argv[])
     {
         if (!Misc::checkRequiredOSGPluginsArePresent())
             return 1;
+
+        raiseOpenFileLimit();
 
         engine->go();
     }
