@@ -58,6 +58,7 @@ namespace Settings
         SettingValue<bool> mWeatherParticleOcclusion{ mIndex, "Shaders", "weather particle occlusion" };
         SettingValue<bool> mRainCover{ mIndex, "Shaders", "rain cover" };
         SettingValue<bool> mRainCoverFollowsWind{ mIndex, "Shaders", "rain cover follows wind" };
+        SettingValue<bool> mRainCoverTerrain{ mIndex, "Shaders", "rain cover terrain" };
         SettingValue<float> mWeatherParticleOcclusionSmallFeatureCullingPixelSize{ mIndex, "Shaders",
             "weather particle occlusion small feature culling pixel size" };
     };

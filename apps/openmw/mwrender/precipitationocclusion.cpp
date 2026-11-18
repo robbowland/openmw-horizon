@@ -114,7 +114,9 @@ namespace MWRender
         mCamera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
         mCamera->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
         mCamera->setNodeMask(Mask_RenderToTexture);
-        mCamera->setCullMask(Mask_Scene | Mask_Object | Mask_Static);
+        // The land too (rain cover terrain): a post-process shader can then find the hollows where rain collects.
+        mCamera->setCullMask(Mask_Scene | Mask_Object | Mask_Static
+            | (Settings::shaders().mRainCoverTerrain ? Mask_Terrain : 0u));
         mCamera->setViewport(0, 0, rttSize, rttSize);
         mCamera->attach(osg::Camera::DEPTH_BUFFER, mDepthTexture);
         mCamera->addChild(mSceneNode);
