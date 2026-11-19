@@ -76,9 +76,15 @@ namespace MWRender
         std::shared_ptr<WeaponAnimationTime> mWeaponAnimationTime;
 
         bool mSoundsDisabled;
+        // local: the player's shadow body (drawn into shadow maps and reflections only, no lights) and, on the player's
+        // own animation, that body, told of equipment changes
+        bool mShadowOnly = false;
+        NpcAnimation* mEquipmentFollower = nullptr;
 
         bool mAccurateAiming;
         float mAimingFactor;
+        // local: how far the first-person arms follow the neck's bend with the view, 0 sheathed .. 1 drawn (eased)
+        float mDrawnViewFactor = 1.f;
 
         void updateNpcBase();
 
@@ -100,6 +106,8 @@ namespace MWRender
         void setRenderBin();
 
         osg::ref_ptr<RotateController> mFirstPersonNeckController;
+        // local: turn the shoulders back against the neck's bend while nothing is drawn
+        std::array<osg::ref_ptr<RotateController>, 2> mFirstPersonClavicleControllers;
 
         static bool isFemalePart(const ESM::BodyPart* bodypart);
         static NpcType getNpcType(const MWWorld::Ptr& ptr);
@@ -140,6 +148,15 @@ namespace MWRender
 
         bool getWeaponsShown() const override { return mShowWeapons; }
         void showWeapons(bool showWeapon) override;
+
+        /// Local: the player's shadow body. Drawn only where the first-person body is not (shadow maps,
+        /// reflections), without the lights of carried torches. Call once, after construction.
+        void setShadowOnly();
+        /// Local: as a shadow body, takes the pose, stance and turns of the player's own animation; shown only while
+        /// that is in first person.
+        void followAsShadow(const NpcAnimation& body, float duration);
+        /// Local: equipment changes reach this one too.
+        void setEquipmentFollower(NpcAnimation* follower) { mEquipmentFollower = follower; }
 
         bool updateCarriedLeftVisible(ESM::RefId weaptype) const override;
         bool getCarriedLeftShown() const override { return mShowCarriedLeft; }

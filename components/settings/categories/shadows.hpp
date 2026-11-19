@@ -39,6 +39,7 @@ namespace Settings
         SettingValue<bool> mUseFrontFaceCulling{ mIndex, "Shadows", "use front face culling" };
         SettingValue<bool> mActorShadows{ mIndex, "Shadows", "actor shadows" };
         SettingValue<bool> mPlayerShadows{ mIndex, "Shadows", "player shadows" };
+        SettingValue<bool> mPlayerShadowsInFirstPerson{ mIndex, "Shadows", "player shadows in first person" };
         SettingValue<bool> mTerrainShadows{ mIndex, "Shadows", "terrain shadows" };
         SettingValue<bool> mDistantTerrainShadows{ mIndex, "Shadows", "distant terrain shadows" };
         SettingValue<float> mDistantSkyOcclusion{ mIndex, "Shadows", "distant sky occlusion",

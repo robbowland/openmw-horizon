@@ -72,6 +72,8 @@ namespace Settings
         SettingValue<int> mOcclusionMaxTriangles{ mIndex, "Camera", "occlusion max triangles",
             makeClampSanitizerInt(0, 500000) };
         SettingValue<bool> mActorRaycastCulling{ mIndex, "Camera", "actor raycast culling" };
+        SettingValue<bool> mFirstPersonSheathedArmsFollowView{ mIndex, "Camera",
+            "first person sheathed arms follow view" };
     };
 }
 

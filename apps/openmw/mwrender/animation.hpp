@@ -501,6 +501,11 @@ namespace MWRender
 
         virtual osg::Vec3f runAnimation(float duration);
 
+        /// Local: plays the groups another animation of the same actor plays, each at the same point between its
+        /// start and stop keys, with the same priorities, masks and body turns. Its text keys are not handled. The
+        /// player's shadow body follows the first-person body with it.
+        void mirrorStates(const Animation& source);
+
         /// A blood stain where a hit landed (world position), in the given colour, riding the nearest bone.
         void addWound(const osg::Vec3f& position, const osg::Vec3f& color, float radius);
         /// Local: the ground underfoot (openmw-footsteps tells it each step): dirt gathered per step there (nullopt:

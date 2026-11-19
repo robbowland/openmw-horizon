@@ -653,6 +653,18 @@ namespace MWRender
         Animation::removeFromScene();
     }
 
+    void ActorAnimation::removeHiddenItemLights()
+    {
+        for (const auto& [item, light] : mItemLights)
+        {
+            if (mLightListCallback)
+                mLightListCallback->getIgnoredLightSources().erase(light.get());
+            while (light->getNumParents() > 0)
+                light->getParent(0)->removeChild(light);
+        }
+        mItemLights.clear();
+    }
+
     void ActorAnimation::removeFromSceneImpl()
     {
         for (const auto& [k, v] : mItemLights)

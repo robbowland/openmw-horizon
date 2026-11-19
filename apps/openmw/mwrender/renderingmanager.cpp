@@ -159,7 +159,7 @@ namespace
         if (Settings::shadows().mActorShadows)
             mask |= MWRender::Mask_Actor;
         if (Settings::shadows().mPlayerShadows)
-            mask |= MWRender::Mask_Player;
+            mask |= MWRender::Mask_Player | MWRender::Mask_ShadowBody;
         return mask;
     }
 
@@ -286,7 +286,7 @@ namespace MWRender
         mShadowManager->setLampStaticCasterMask(Mask_Scene | Mask_Object | Mask_Static);
         // the near sun map's cache: the world; people drawn over it every frame
         mShadowManager->setNearCacheMasks(Mask_Scene | Mask_Terrain | Mask_Object | Mask_Static | Mask_Groundcover,
-            Mask_Scene | Mask_Actor | Mask_Player);
+            Mask_Scene | Mask_Actor | Mask_Player | Mask_ShadowBody);
         mLampShadows = std::make_unique<LampShadows>(mRootNode, sceneRoot, mShadowManager.get());
 
         Shader::ShaderManager::DefineMap globalDefines = Shader::getDefaultDefines();
@@ -966,6 +966,9 @@ namespace MWRender
         }
         updateLampShadowsEnabled();
 
+        if (mPlayerShadowBody && mPlayerAnimation)
+            mPlayerShadowBody->followAsShadow(*mPlayerAnimation, paused ? 0.f : dt);
+
         if (mHeightShadows && mPlayerAnimation)
         {
             const osg::Vec4f& sun = mSunLight->getPosition();
@@ -1073,6 +1076,8 @@ namespace MWRender
         {
             setupPlayer(ptr);
             mPlayerAnimation->updatePtr(ptr);
+            if (mPlayerShadowBody)
+                mPlayerShadowBody->updatePtr(ptr);
         }
         mCamera->attachTo(ptr);
     }
@@ -1378,7 +1383,7 @@ namespace MWRender
 
         unsigned int mask = ~0u;
         mask &= ~(Mask_RenderToTexture | Mask_Sky | Mask_Debug | Mask_Effect | Mask_Water | Mask_SimpleWater
-            | Mask_Groundcover);
+            | Mask_Groundcover | Mask_ShadowBody);
         if (ignorePlayer)
             mask &= ~(Mask_Player);
         if (ignoreActors)
@@ -1503,8 +1508,19 @@ namespace MWRender
 
     void RenderingManager::renderPlayer(const MWWorld::Ptr& player)
     {
+        if (mPlayerAnimation)
+            mPlayerAnimation->setEquipmentFollower(nullptr);
+        mPlayerShadowBody.reset();
         mPlayerAnimation = std::make_unique<NpcAnimation>(player, player.getRefData().getBaseNode(), mResourceSystem, 0,
             NpcAnimation::VM_Normal, mFirstPersonFieldOfView);
+        if (Settings::shadows().mEnableShadows && Settings::shadows().mPlayerShadows
+            && Settings::shadows().mPlayerShadowsInFirstPerson)
+        {
+            mPlayerShadowBody = std::make_unique<NpcAnimation>(
+                player, player.getRefData().getBaseNode(), mResourceSystem, true, NpcAnimation::VM_Normal);
+            mPlayerShadowBody->setShadowOnly();
+            mPlayerAnimation->setEquipmentFollower(mPlayerShadowBody.get());
+        }
 
         mCamera->setAnimation(mPlayerAnimation.get());
         mCamera->attachTo(player);
@@ -1520,6 +1536,8 @@ namespace MWRender
         if (anim)
         {
             anim->rebuild();
+            if (anim == mPlayerAnimation.get() && mPlayerShadowBody)
+                mPlayerShadowBody->rebuild();
             if (mCamera->getTrackingPtr() == ptr)
             {
                 mCamera->attachTo(ptr);

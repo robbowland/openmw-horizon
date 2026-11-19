@@ -56,6 +56,10 @@ namespace MWRender
         Mask_Lighting = (1 << 19),
 
         Mask_Groundcover = (1 << 20),
+
+        // local: the player's third-person body in first person, drawn only where the first-person body is not
+        // (shadow maps, water reflections)
+        Mask_ShadowBody = (1 << 21),
     };
 
     // Defines masks to remove when using ToggleWorld command

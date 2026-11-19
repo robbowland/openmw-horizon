@@ -397,6 +397,8 @@ namespace MWRender
         std::unique_ptr<Terrain::TerrainOccluder> mTerrainOccluder;
         osg::ref_ptr<PostProcessor> mPostProcessor;
         std::unique_ptr<NpcAnimation> mPlayerAnimation;
+        // local: the player's third-person body in first person, for shadows and reflections only
+        std::unique_ptr<NpcAnimation> mPlayerShadowBody;
         osg::ref_ptr<SceneUtil::PositionAttitudeTransform> mPlayerNode;
         std::unique_ptr<Camera> mCamera;
         osg::ref_ptr<Debug::DebugDrawer> mDebugDraw;

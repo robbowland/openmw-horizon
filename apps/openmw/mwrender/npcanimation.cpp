@@ -12,6 +12,11 @@
 
 #include <components/debug/debuglog.hpp>
 
+#include <cstdlib>
+#include <string_view>
+
+#include <osg/FrameStamp>
+
 #include <components/misc/constants.hpp>
 #include <components/misc/rng.hpp>
 
@@ -478,6 +483,42 @@ namespace MWRender
     /// in the scene's opaque bin with the depth test, instead of after it with the depth cleared: grass, water and
     /// whatever else stands in front of the legs covers them, as it does an NPC's. The arms, torso and weapon stay on
     /// top so they never cut into a wall.
+    // local: the player's shadow body is drawn where the first-person body is not: shadow maps and reflections cull
+    // without Mask_FirstPerson, the main view with it.
+    // QA: OPENMW_SHADOW_BODY_DEBUG=count logs the passes that draw it every 60 frames (shadow maps: no sky in their
+    // mask; reflections: sky); =show also draws it in the main view.
+    class ShadowBodyCullCallback : public SceneUtil::NodeCallback<ShadowBodyCullCallback, osg::Node*, osgUtil::CullVisitor*>
+    {
+    public:
+        void operator()(osg::Node* node, osgUtil::CullVisitor* cv)
+        {
+            static const char* const debug = std::getenv("OPENMW_SHADOW_BODY_DEBUG");
+            const unsigned int mask = cv->getTraversalMask();
+            const bool mainView = (mask & Mask_FirstPerson) != 0;
+            if (debug != nullptr)
+            {
+                ++(mainView ? mMain : ((mask & Mask_Sky) ? mReflections : mShadows));
+                const unsigned int frame = cv->getFrameStamp() ? cv->getFrameStamp()->getFrameNumber() : 0;
+                if (frame >= mLogFrame + 60)
+                {
+                    Log(Debug::Info) << "Shadow body drawn, frames " << mLogFrame << "-" << frame << ": shadow maps "
+                                     << mShadows << ", reflections " << mReflections << ", main view " << mMain;
+                    mShadows = mReflections = mMain = 0;
+                    mLogFrame = frame;
+                }
+            }
+            if (mainView && (debug == nullptr || std::string_view(debug) != "show"))
+                return;
+            traverse(node, cv);
+        }
+
+    private:
+        unsigned int mShadows = 0;
+        unsigned int mReflections = 0;
+        unsigned int mMain = 0;
+        unsigned int mLogFrame = 0;
+    };
+
     class FirstPersonWorldPartCallback
         : public SceneUtil::NodeCallback<FirstPersonWorldPartCallback, osg::Node*, osgUtil::CullVisitor*>
     {
@@ -706,6 +747,11 @@ namespace MWRender
                 mFirstPersonFieldOfView, MWBase::Environment::get().getWorld()->getRenderingManager()));
             mObjectRoot->addCullCallback(new FirstPersonOpaqueCopyCallback);
         }
+        else if (mShadowOnly)
+        {
+            mObjectRoot->setNodeMask(Mask_ShadowBody);
+            mObjectRoot->addCullCallback(new ShadowBodyCullCallback);
+        }
 
         mWeaponAnimationTime->updateStartTime();
     }
@@ -827,7 +873,7 @@ namespace MWRender
                 const ESM::Light* light = part.get<ESM::Light>()->mBase;
                 addOrReplaceIndividualPart(ESM::PRT_Shield, MWWorld::InventoryStore::Slot_CarriedLeft, 1,
                     Misc::ResourceHelpers::correctMeshPath(light->mModel.getNormalized()), false, nullptr, true);
-                if (mObjectParts[ESM::PRT_Shield])
+                if (mObjectParts[ESM::PRT_Shield] && !mShadowOnly)
                     addExtraLight(mObjectParts[ESM::PRT_Shield]->getNode()->asGroup(), SceneUtil::LightCommon(*light));
             }
         }
@@ -880,10 +926,26 @@ namespace MWRender
                 mAimingFactor = std::max(0.f, mAimingFactor - timepassed * 0.5f);
 
             float rotateFactor = 0.75f + 0.25f * mAimingFactor;
+            const float neckPitch = mPtr.getRefData().getPosition().rot[0] * rotateFactor;
 
-            mFirstPersonNeckController->setRotate(
-                osg::Quat(mPtr.getRefData().getPosition().rot[0] * rotateFactor, osg::Vec3f(-1, 0, 0)));
+            mFirstPersonNeckController->setRotate(osg::Quat(neckPitch, osg::Vec3f(-1, 0, 0)));
             mFirstPersonNeckController->setOffset(mFirstPersonOffset);
+
+            // local: the neck bends with the view (the head and the collar of what is worn move out of the way)
+            // and, with nothing drawn, the shoulders turn back by as much, so a full first-person body keeps its
+            // arms with the body, where they are seen looking down, instead of swinging them behind the hips
+            static const bool sheathedFollows = Settings::camera().mFirstPersonSheathedArmsFollowView;
+            const bool drawn = sheathedFollows || !mPtr.getClass().isActor()
+                || mPtr.getClass().getCreatureStats(mPtr).getDrawState() != MWMechanics::DrawState::Nothing;
+            const float easeRate = timepassed / 0.3f;
+            mDrawnViewFactor = drawn ? std::min(1.f, mDrawnViewFactor + easeRate)
+                                     : std::max(0.f, mDrawnViewFactor - easeRate);
+            for (const osg::ref_ptr<RotateController>& clavicle : mFirstPersonClavicleControllers)
+            {
+                if (clavicle)
+                    clavicle->setRotate(
+                        osg::Quat(neckPitch * (1.f - mDrawnViewFactor), osg::Vec3f(1, 0, 0)));
+            }
         }
 
         WeaponAnimation::configureControllers(mPtr.getRefData().getPosition().rot[0] + getBodyPitchRadians());
@@ -1082,6 +1144,7 @@ namespace MWRender
         Animation::addControllers();
 
         mFirstPersonNeckController = nullptr;
+        mFirstPersonClavicleControllers = {};
         WeaponAnimation::deleteControllers();
 
         if (mViewMode == VM_FirstPerson)
@@ -1097,6 +1160,17 @@ namespace MWRender
                     mFirstPersonNeckController = new RotateController(mObjectRoot.get());
                     node->addUpdateCallback(mFirstPersonNeckController);
                     mActiveControllers.emplace_back(node, mFirstPersonNeckController);
+
+                    const std::array<std::string_view, 2> clavicles{ "bip01 l clavicle", "bip01 r clavicle" };
+                    for (std::size_t i = 0; i < clavicles.size(); ++i)
+                    {
+                        const auto clavicle = mNodeMap.find(clavicles[i]);
+                        if (clavicle == mNodeMap.end())
+                            continue;
+                        mFirstPersonClavicleControllers[i] = new RotateController(mObjectRoot.get());
+                        clavicle->second->addUpdateCallback(mFirstPersonClavicleControllers[i]);
+                        mActiveControllers.emplace_back(clavicle->second.get(), mFirstPersonClavicleControllers[i]);
+                    }
                 }
             }
             // local: the first-person body's legs (FBA; vanilla first person has none)
@@ -1196,7 +1270,7 @@ namespace MWRender
             {
                 if (mesh.empty())
                     reserveIndividualPart(ESM::PRT_Shield, MWWorld::InventoryStore::Slot_CarriedLeft, 1);
-                if (iter->getType() == ESM::Light::sRecordId && mObjectParts[ESM::PRT_Shield])
+                if (iter->getType() == ESM::Light::sRecordId && mObjectParts[ESM::PRT_Shield] && !mShadowOnly)
                     addExtraLight(mObjectParts[ESM::PRT_Shield]->getNode()->asGroup(),
                         SceneUtil::LightCommon(*iter->get<ESM::Light>()->mBase));
             }
@@ -1296,6 +1370,49 @@ namespace MWRender
         }
 
         updateParts();
+
+        if (mEquipmentFollower)
+            mEquipmentFollower->equipmentChanged();
+    }
+
+    void NpcAnimation::setShadowOnly()
+    {
+        mShadowOnly = true;
+        removeHiddenItemLights();
+        rebuild();
+    }
+
+    void NpcAnimation::followAsShadow(const NpcAnimation& body, float duration)
+    {
+        if (!mObjectRoot)
+            return;
+        const bool show = body.mViewMode == VM_FirstPerson;
+        mObjectRoot->setNodeMask(show ? Mask_ShadowBody : 0u);
+        static const bool debug = std::getenv("OPENMW_SHADOW_BODY_DEBUG") != nullptr;
+        if (debug)
+        {
+            static unsigned int calls = 0;
+            if (++calls % 60 == 0)
+                Log(Debug::Info) << "Shadow body follow " << calls << ": shown " << show << ", states "
+                                 << body.mStates.size() << "/" << mStates.size() << ", bound "
+                                 << mObjectRoot->getBound().radius() << " at "
+                                 << mObjectRoot->getBound().center().z();
+        }
+        if (!show)
+            return;
+        if (mShowWeapons != body.mShowWeapons)
+            showWeapons(body.mShowWeapons);
+        if (mShowCarriedLeft != body.mShowCarriedLeft)
+            showCarriedLeft(body.mShowCarriedLeft);
+        // the turns first (runAnimation sets the spine and head from them), the times again after it
+        mirrorStates(body);
+        runAnimation(duration);
+        mirrorStates(body);
+        // QA (OPENMW_SHADOW_BODY_DEBUG=show): beside the first-person body, which is drawn over it
+        static const char* const showDebug = std::getenv("OPENMW_SHADOW_BODY_DEBUG");
+        if (showDebug != nullptr && std::string_view(showDebug) == "show" && getFootIkTransform())
+            getFootIkTransform()->setMatrix(
+                getFootIkTransform()->getMatrix() * osg::Matrix::translate(70.f, 0.f, 0.f));
     }
 
     void NpcAnimation::setVampire(bool vampire)

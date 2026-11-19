@@ -1826,6 +1826,74 @@ namespace MWRender
         return movement;
     }
 
+    void Animation::mirrorStates(const Animation& source)
+    {
+        if (!mObjectRoot || mAnimSources.empty())
+            return;
+        bool changed = false;
+        for (auto it = mStates.begin(); it != mStates.end();)
+        {
+            const auto found = source.mStates.find(it->first);
+            if (found == source.mStates.end() || found->second.mStartKey != it->second.mStartKey
+                || found->second.mStopKey != it->second.mStopKey)
+            {
+                animationEnded(it->second);
+                it = mStates.erase(it);
+                changed = true;
+            }
+            else
+                ++it;
+        }
+        for (const auto& [group, from] : source.mStates)
+        {
+            auto it = mStates.find(group);
+            if (it == mStates.end())
+            {
+                AnimState state;
+                bool found = false;
+                for (auto src = mAnimSources.rbegin(); src != mAnimSources.rend() && !found; ++src)
+                {
+                    if (reset(state, (*src)->getTextKeys(), group, from.mStartKey, from.mStopKey, 0.f, false))
+                    {
+                        state.mSource = *src;
+                        found = true;
+                    }
+                }
+                if (!found)
+                    continue;
+                state.mGroupname = group;
+                state.mStartKey = from.mStartKey;
+                state.mStopKey = from.mStopKey;
+                it = mStates.emplace(group, std::move(state)).first;
+                changed = true;
+            }
+            AnimState& state = it->second;
+            if (!(state.mPriority == from.mPriority) || state.mBlendMask != from.mBlendMask)
+                changed = true;
+            state.mPriority = from.mPriority;
+            state.mBlendMask = from.mBlendMask;
+            state.mSpeedMult = from.mSpeedMult;
+            state.mLoopCount = from.mLoopCount;
+            state.mLoopingEnabled = from.mLoopingEnabled;
+            state.mPlaying = from.mPlaying;
+            // the source's groups end it, not this
+            state.mAutoDisable = false;
+            const float span = from.mStopTime - from.mStartTime;
+            const float completion
+                = span > 0.f ? std::clamp((from.getTime() - from.mStartTime) / span, 0.f, 1.f) : 0.f;
+            state.setTime(state.mStartTime + completion * (state.mStopTime - state.mStartTime));
+        }
+        if (mAccumulate != source.mAccumulate)
+            setAccumulation(source.mAccumulate);
+        mHeadYawRadians = source.mHeadYawRadians;
+        mHeadPitchRadians = source.mHeadPitchRadians;
+        mUpperBodyYawRadians = source.mUpperBodyYawRadians;
+        mLegsYawRadians = source.mLegsYawRadians;
+        mBodyPitchRadians = source.mBodyPitchRadians;
+        if (changed)
+            resetActiveGroups();
+    }
+
     void Animation::setLoopingEnabled(std::string_view groupname, bool enabled)
     {
         AnimStateMap::iterator state(mStates.find(groupname));

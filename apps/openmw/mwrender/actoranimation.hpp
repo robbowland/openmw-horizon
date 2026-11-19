@@ -55,6 +55,10 @@ namespace MWRender
         bool setGroundAlignment(const SceneUtil::CreatureSlope::Params& params) override;
 
     protected:
+        // local: drops the lights of carried light items (the player's shadow body: the player's own animation has them)
+        void removeHiddenItemLights();
+        // local: the transform foot IK lowers the body on, if any
+        osg::MatrixTransform* getFootIkTransform() { return mFootIkTransform.get(); }
         // the player's first-person body (FBA): the body's drop goes on the hips alone (the upper body carries the
         // arms and weapon in view)
         bool mFootIkFirstPerson = false;
