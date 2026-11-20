@@ -417,6 +417,7 @@ namespace MWGui
         void setDisabledByLua(std::string_view windowId, bool disabled) override;
         bool isWindowVisible(std::string_view windowId) const override;
         std::vector<std::string_view> getAllWindowIds() const override;
+        void setWindowLayer(std::string_view windowId, std::string_view layer) override;
         std::vector<std::string_view> getAllowedWindowIds(GuiMode mode) const override;
 
     private:
@@ -488,6 +489,13 @@ namespace MWGui
 
         // Mapping windowId -> Window; used by Lua bindings.
         std::map<std::string_view, WindowBase*> mLuaIdToWindow;
+        // windows drawn on another layer (setWindowLayer): id -> their own layer and coordinates
+        struct WindowHome
+        {
+            std::string mLayer;
+            MyGUI::IntCoord mCoord;
+        };
+        std::map<std::string, WindowHome, std::less<>> mWindowHomes;
 
         Translation::Storage& mTranslationDataStorage;
 

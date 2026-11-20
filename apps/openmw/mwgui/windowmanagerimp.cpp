@@ -2714,6 +2714,37 @@ namespace MWGui
         return it->second->isVisible();
     }
 
+    void WindowManager::setWindowLayer(std::string_view windowId, std::string_view layer)
+    {
+        const auto window = mLuaIdToWindow.find(windowId);
+        if (window == mLuaIdToWindow.end())
+            throw std::logic_error("Invalid window name: " + std::string(windowId));
+        MyGUI::Widget* widget = window->second->mMainWidget;
+        MyGUI::LayerManager& layers = MyGUI::LayerManager::getInstance();
+        const auto home = mWindowHomes.find(windowId);
+        if (layer.empty())
+        {
+            if (home == mWindowHomes.end())
+                return;
+            layers.attachToLayerNode(home->second.mLayer, widget);
+            widget->setCoord(home->second.mCoord);
+            mWindowHomes.erase(home);
+            return;
+        }
+        const std::string layerName(layer);
+        if (!layers.isExist(layerName))
+            throw std::logic_error("Invalid layer name: " + layerName);
+        if (home == mWindowHomes.end())
+        {
+            const MyGUI::ILayer* own = widget->getLayer();
+            mWindowHomes.emplace(
+                std::string(windowId), WindowHome{ own ? own->getName() : std::string("Windows"), widget->getCoord() });
+        }
+        layers.attachToLayerNode(layerName, widget);
+        const MyGUI::IntSize size = layers.getByName(layerName)->getSize();
+        widget->setCoord(0, 0, size.width, size.height);
+    }
+
     std::vector<std::string_view> WindowManager::getAllWindowIds() const
     {
         std::vector<std::string_view> res;

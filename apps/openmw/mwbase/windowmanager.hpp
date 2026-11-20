@@ -417,6 +417,9 @@ namespace MWBase
         virtual void setDisabledByLua(std::string_view windowId, bool disabled) = 0;
         virtual bool isWindowVisible(std::string_view windowId) const = 0;
         virtual std::vector<std::string_view> getAllWindowIds() const = 0;
+        /// Draws an engine window (by its Lua id) on another UI layer, fitted to it (a render target: the journal on
+        /// a held book); an empty layer puts it back on its own layer where it was.
+        virtual void setWindowLayer(std::string_view windowId, std::string_view layer) = 0;
         virtual std::vector<std::string_view> getAllowedWindowIds(MWGui::GuiMode mode) const = 0;
     };
 }

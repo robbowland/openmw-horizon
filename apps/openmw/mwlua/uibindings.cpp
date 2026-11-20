@@ -546,6 +546,13 @@ namespace MWLua
                   luaManager->addAction(
                       [=, window = std::move(window)]() { windowManager->setDisabledByLua(window, disabled); });
               };
+        // Draws an engine window on another layer (a render target), fitted to it; nil puts it back.
+        api["_setWindowLayer"] = [windowManager, luaManager = context.mLuaManager](
+                                     std::string window, sol::optional<std::string> layer) {
+            luaManager->addAction([=, window = std::move(window), layer = layer.value_or(std::string())]() {
+                windowManager->setWindowLayer(window, layer);
+            }, "Set window layer");
+        };
         api["_isWindowVisible"]
             = [windowManager](std::string_view window) { return windowManager->isWindowVisible(window); };
 
