@@ -59,7 +59,11 @@ namespace MWRender
         tex->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
         tex->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
         resourceSystem->getSceneManager()->applyFilterSettings(tex);
+        overrideTexture(tex.get(), node);
+    }
 
+    void overrideTexture(osg::Texture2D* tex, osg::Node& node)
+    {
         osg::ref_ptr<osg::StateSet> stateset;
         if (const osg::StateSet* const src = node.getStateSet())
             stateset = new osg::StateSet(*src, osg::CopyOp::SHALLOW_COPY);

@@ -360,11 +360,13 @@ namespace MWLua
                         boneName = options->get_or<std::string>("boneName", ""),
                         particleTexture = options->get_or<std::string>("particleTextureOverride", ""),
                         useAmbientLight = options->get_or("useAmbientLight", true),
-                        autoTransform = options->get_or("autoTransform", true), transform] {
+                        autoTransform = options->get_or("autoTransform", true), transform,
+                        renderTarget = options->get_or<std::string>("renderTarget", ""),
+                        renderTargetNode = options->get_or<std::string>("renderTargetNode", "")] {
                         MWRender::Animation* anim = getMutableAnimationOrThrow(object);
 
                         anim->addEffect(model, effectId, loop, boneName, particleTexture, useAmbientLight,
-                            autoTransform, transform);
+                            autoTransform, transform, renderTarget, renderTargetNode);
                     },
                     "addVfxAction");
             }

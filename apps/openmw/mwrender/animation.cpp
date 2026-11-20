@@ -69,6 +69,8 @@
 #include "actorutil.hpp"
 #include "rotatecontroller.hpp"
 #include "util.hpp"
+
+#include <components/myguiplatform/myguirendermanager.hpp>
 #include "vismask.hpp"
 #include "windowlights.hpp"
 
@@ -2146,7 +2148,8 @@ namespace MWRender
     }
 
     void Animation::addEffect(std::string_view model, std::string_view effectId, bool loop, std::string_view bonename,
-        std::string_view texture, bool useAmbientLight, bool autoTransform, const std::optional<osg::Matrix>& transform)
+        std::string_view texture, bool useAmbientLight, bool autoTransform, const std::optional<osg::Matrix>& transform,
+        std::string_view renderTarget, std::string_view renderTargetNode)
     {
         if (!mObjectRoot.get())
             return;
@@ -2240,6 +2243,25 @@ namespace MWRender
         mHasMagicEffects = true;
 
         overrideFirstRootTexture(VFS::Path::toNormalized(texture), mResourceSystem, *node);
+
+        if (!renderTarget.empty())
+        {
+            MyGUIPlatform::LayerRenderTarget* target
+                = MyGUIPlatform::RenderManager::getInstance().getLayerTarget(renderTarget);
+            if (!target)
+                throw std::runtime_error("No UI render target " + std::string(renderTarget));
+            if (renderTargetNode.empty())
+                overrideTexture(target->getTexture(), *node);
+            else
+            {
+                SceneUtil::FindByNameVisitor findNodes{ std::string(renderTargetNode) };
+                node->accept(findNodes);
+                if (!findNodes.mFoundNode)
+                    throw std::runtime_error(
+                        "No node " + std::string(renderTargetNode) + " in " + std::string(model));
+                overrideTexture(target->getTexture(), *findNodes.mFoundNode);
+            }
+        }
     }
 
     void Animation::removeEffect(std::string_view effectId)

@@ -407,11 +407,14 @@ namespace MWRender
          * @param useAmbientLight attach white ambient light to the root VFX node of the scenegraph (Morrowind default)
          * @param autoTransform auto-calculate vfx transform
          * @param transform apply a relative transform
+         * @param renderTarget show this Lua UI render target's texture as the base texture (see ui.createRenderTarget)
+         * @param renderTargetNode only on nodes of this name (and below them); empty: the whole effect
          * @note Will not add an effect twice.
          */
         void addEffect(std::string_view model, std::string_view effectId, bool loop = false,
             std::string_view bonename = {}, std::string_view texture = {}, bool useAmbientLight = true,
-            bool autoTransform = true, const std::optional<osg::Matrix>& transform = std::nullopt);
+            bool autoTransform = true, const std::optional<osg::Matrix>& transform = std::nullopt,
+            std::string_view renderTarget = {}, std::string_view renderTargetNode = {});
 
         void removeEffect(std::string_view effectId);
         void removeEffects();
