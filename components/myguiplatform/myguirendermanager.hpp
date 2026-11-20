@@ -11,6 +11,7 @@
 #include <osg/ref_ptr>
 
 #include <array>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -85,6 +86,8 @@ namespace MyGUIPlatform
 
         /*internal:*/
         void collectDrawCalls();
+        /// Drawn only while its surface is shown (see the definition); once a frame.
+        void updateEnabled();
 
     private:
         RenderManager& mParent;
@@ -98,6 +101,8 @@ namespace MyGUIPlatform
         bool mUpdate = true;
 
         bool mInputEnabled = false;
+        bool mEnabled = true;
+        std::chrono::steady_clock::time_point mSurfaceSet;
         osg::observer_ptr<osg::Node> mSurface;
         osg::ref_ptr<osg::NodeCallback> mSurfaceCull;
         // the last triangle hit, in the surface's frame, with its texture coordinates

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <functional>
 
@@ -550,6 +551,7 @@ namespace MyGUIPlatform
                         mModelView = *cv->getModelViewMatrix();
                         mProjection = *cv->getProjectionMatrix();
                         mValid = true;
+                        mLastCull = std::chrono::steady_clock::now();
                     }
                 }
                 traverse(node, nv);
@@ -563,11 +565,19 @@ namespace MyGUIPlatform
                 return mValid;
             }
 
+            /// When the scene camera last drew the surface.
+            std::chrono::steady_clock::time_point lastCull() const
+            {
+                std::lock_guard lock(mMutex);
+                return mLastCull;
+            }
+
         private:
             mutable std::mutex mMutex;
             osg::Matrixd mModelView;
             osg::Matrixd mProjection;
             bool mValid = false;
+            std::chrono::steady_clock::time_point mLastCull;
         };
 
         // Barycentric coordinates of `point` (on the triangle's plane) in triangle (a, b, c); may be outside it.
@@ -589,6 +599,7 @@ namespace MyGUIPlatform
         if (osg::ref_ptr<osg::Node> previous; mSurface.lock(previous) && mSurfaceCull)
             previous->removeCullCallback(mSurfaceCull);
         mSurface = surface;
+        mSurfaceSet = std::chrono::steady_clock::now();
         mLastHit.reset();
         mSurfaceCull = new SurfaceCull;
         if (surface)
@@ -763,6 +774,25 @@ namespace MyGUIPlatform
         mCamera->setNodeMask(enabled ? ~0u : 0u);
     }
 
+    void LayerRenderTarget::updateEnabled()
+    {
+        // drawn only while its surface is: attached just now, or drawn by the scene camera a moment ago (a surface out
+        // of view, or none, costs nothing; coming back, the first frame shows the last image)
+        const auto now = std::chrono::steady_clock::now();
+        bool shown = false;
+        if (osg::ref_ptr<osg::Node> surface; mSurface.lock(surface) && mSurfaceCull)
+        {
+            const auto last = std::max(static_cast<SurfaceCull*>(mSurfaceCull.get())->lastCull(), mSurfaceSet);
+            shown = now - last < std::chrono::milliseconds(250);
+        }
+        if (shown == mEnabled)
+            return;
+        mEnabled = shown;
+        setEnabled(shown);
+        if (shown)
+            mUpdate = true; // the layer changed unseen meanwhile: rebuild it whole
+    }
+
     void LayerRenderTarget::begin()
     {
         mDrawable->clear();
@@ -799,6 +829,9 @@ namespace MyGUIPlatform
         unsigned long time = nowTime - lastLime;
 
         onFrameEvent(static_cast<float>(static_cast<double>(time) / 1000));
+
+        for (const auto& [name, target] : mLayerTargets)
+            target->updateEnabled();
 
         lastLime = nowTime;
     }
