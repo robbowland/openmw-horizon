@@ -1213,7 +1213,8 @@ namespace MWRender
         if (baseNode == nullptr)
             return {};
         osg::ComputeBoundsVisitor computeBounds;
-        computeBounds.setTraversalMask(~ignoreMask);
+        // local: the player's shadow body is not part of the object's size
+        computeBounds.setTraversalMask(~(ignoreMask | Mask_ShadowBody));
         baseNode->accept(computeBounds);
         return computeBounds.getBoundingBox();
     }
@@ -2053,7 +2054,10 @@ namespace MWRender
         }
 
         SceneUtil::CullSafeBoundsVisitor computeBounds;
-        computeBounds.setTraversalMask(~(MWRender::Mask_ParticleSystem | MWRender::Mask_Effect));
+        // local: nor the player's shadow body (shadow maps only): in first person Lua's getBoundingBox() would grow by
+        // the third-person body round the first-person one (taller, with a head), as horizon110 did
+        computeBounds.setTraversalMask(
+            ~(MWRender::Mask_ParticleSystem | MWRender::Mask_Effect | MWRender::Mask_ShadowBody));
         rootNode->accept(computeBounds);
 
         return computeBounds.mBoundingBox;
