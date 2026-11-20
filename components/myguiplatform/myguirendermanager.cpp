@@ -2,8 +2,16 @@
 
 #include <MyGUI_Timer.h>
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <functional>
+
+#include <osg/BlendFunc>
+#include <osg/Camera>
 #include <osg/Drawable>
 #include <osg/Texture2D>
+#include <osg/Viewport>
 
 #include <osgViewer/Viewer>
 
@@ -14,6 +22,7 @@
 #include <components/shader/shadermanager.hpp>
 
 #include "myguitexture.hpp"
+#include "rendertargetlayer.hpp"
 
 #define MYGUI_PLATFORM_LOG_SECTION "Platform"
 #define MYGUI_PLATFORM_LOG(level, text) MYGUI_LOGGING(MYGUI_PLATFORM_LOG_SECTION, level, text)
@@ -44,7 +53,8 @@ namespace MyGUIPlatform
 
     class Drawable : public osg::Drawable
     {
-        MyGUIPlatform::RenderManager* mParent;
+        std::function<void()> mCollect;
+        MyGUIPlatform::RenderManager* mUpdater;
         osg::ref_ptr<osg::StateSet> mStateSet;
 
     public:
@@ -69,17 +79,19 @@ namespace MyGUIPlatform
         class CollectDrawCalls : public SceneUtil::NodeCallback<CollectDrawCalls>
         {
         public:
-            CollectDrawCalls()
-                : mRenderManager(nullptr)
+            explicit CollectDrawCalls(std::function<void()> collect)
+                : mCollect(std::move(collect))
             {
             }
 
-            void setRenderManager(MyGUIPlatform::RenderManager* renderManager) { mRenderManager = renderManager; }
-
-            void operator()(osg::Node*, osg::NodeVisitor*) { mRenderManager->collectDrawCalls(); }
+            void operator()(osg::Node*, osg::NodeVisitor*)
+            {
+                if (mCollect)
+                    mCollect();
+            }
 
         private:
-            MyGUIPlatform::RenderManager* mRenderManager;
+            std::function<void()> mCollect;
         };
 
         // Stage 2: execute the draw calls. Run during the Draw traversal. May run in parallel with the update traversal
@@ -89,6 +101,8 @@ namespace MyGUIPlatform
             osg::State* state = renderInfo.getState();
 
             state->pushStateSet(mStateSet);
+            if (mOwnStateSet)
+                state->pushStateSet(mOwnStateSet);
             state->apply();
 
             state->disableAllVertexArrays();
@@ -153,6 +167,8 @@ namespace MyGUIPlatform
             glDisableClientState(GL_TEXTURE_COORD_ARRAY);
             glDisableClientState(GL_COLOR_ARRAY);
 
+            if (mOwnStateSet)
+                state->popStateSet();
             state->popStateSet();
 
             state->unbindVertexBufferObject();
@@ -161,20 +177,24 @@ namespace MyGUIPlatform
         }
 
     public:
-        Drawable(MyGUIPlatform::RenderManager* parent = nullptr)
-            : mParent(parent)
+        /// @param collect Fills the draw calls, in the cull traversal.
+        /// @param updater Runs MyGUI's frame update in the update traversal; only the screen's drawable has one.
+        Drawable(std::function<void()> collect = {}, MyGUIPlatform::RenderManager* updater = nullptr)
+            : mCollect(collect)
+            , mUpdater(updater)
             , mWriteTo(0)
             , mReadFrom(0)
         {
             setSupportsDisplayList(false);
 
-            osg::ref_ptr<CollectDrawCalls> collectDrawCalls = new CollectDrawCalls;
-            collectDrawCalls->setRenderManager(mParent);
-            setCullCallback(collectDrawCalls);
+            setCullCallback(new CollectDrawCalls(std::move(collect)));
 
-            osg::ref_ptr<FrameUpdate> frameUpdate = new FrameUpdate;
-            frameUpdate->setRenderManager(mParent);
-            setUpdateCallback(frameUpdate);
+            if (mUpdater)
+            {
+                osg::ref_ptr<FrameUpdate> frameUpdate = new FrameUpdate;
+                frameUpdate->setRenderManager(mUpdater);
+                setUpdateCallback(frameUpdate);
+            }
 
             mStateSet = new osg::StateSet;
             mStateSet->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
@@ -188,11 +208,13 @@ namespace MyGUIPlatform
         }
         Drawable(const Drawable& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY)
             : osg::Drawable(copy, copyop)
-            , mParent(copy.mParent)
+            , mCollect(copy.mCollect)
+            , mUpdater(copy.mUpdater)
             , mStateSet(copy.mStateSet)
             , mWriteTo(0)
             , mReadFrom(0)
             , mDummyTexture(copy.mDummyTexture)
+            , mOwnStateSet(copy.mOwnStateSet)
         {
         }
 
@@ -222,6 +244,13 @@ namespace MyGUIPlatform
 
         osg::StateSet* getDrawableStateSet() { return mStateSet; }
 
+        /// Draw with another drawable's state (the GUI program set on the screen's drawable).
+        void shareDrawableStateSet(osg::StateSet* stateSet) { mStateSet = stateSet; }
+
+        /// State applied over the shared state (a layer target's viewport: the GUI root's screen viewport would
+        /// otherwise reach the draw calls).
+        void setOwnStateSet(osg::StateSet* stateSet) { mOwnStateSet = stateSet; }
+
         META_Object(osgMyGUI, Drawable)
 
     private:
@@ -235,6 +264,7 @@ namespace MyGUIPlatform
         mutable int mReadFrom;
 
         osg::ref_ptr<osg::Texture2D> mDummyTexture;
+        osg::ref_ptr<osg::StateSet> mOwnStateSet;
     };
 
     class OSGVertexBuffer : public MyGUI::IVertexBuffer
@@ -361,6 +391,8 @@ namespace MyGUIPlatform
     {
         MYGUI_PLATFORM_LOG(Info, "* Shutdown: " << getClassTypeName());
 
+        mLayerTargets.clear();
+
         if (mGuiRoot.valid())
             mSceneRoot->removeChild(mGuiRoot.get());
         mGuiRoot = nullptr;
@@ -380,7 +412,7 @@ namespace MyGUIPlatform
 
         mUpdate = false;
 
-        mDrawable = new Drawable(this);
+        mDrawable = new Drawable([this] { collectDrawCalls(); }, this);
 
         osg::ref_ptr<osg::Camera> camera = new osg::Camera();
         camera->setReferenceFrame(osg::Transform::ABSOLUTE_RF);
@@ -404,6 +436,7 @@ namespace MyGUIPlatform
 
     void RenderManager::shutdown()
     {
+        mLayerTargets.clear();
         mGuiRoot->removeChildren(0, mGuiRoot->getNumChildren());
         mSceneRoot->removeChild(mGuiRoot);
     }
@@ -435,6 +468,11 @@ namespace MyGUIPlatform
 
     void RenderManager::doRender(MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, size_t count)
     {
+        addBatch(*mDrawable, buffer, texture, count);
+    }
+
+    void RenderManager::addBatch(Drawable& drawable, MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, size_t count)
+    {
         Drawable::Batch batch;
         batch.mVertexCount = count;
         batch.mVertexBuffer = static_cast<OSGVertexBuffer*>(buffer)->getVertexBuffer();
@@ -445,14 +483,146 @@ namespace MyGUIPlatform
         {
             batch.mTexture = osgtexture->getTexture();
             if (batch.mTexture->getDataVariance() == osg::Object::DYNAMIC)
-                mDrawable->setDataVariance(osg::Object::DYNAMIC); // only for this frame, reset in begin()
+                drawable.setDataVariance(osg::Object::DYNAMIC); // only for this frame, reset in begin()
             if (!mInjectState && osgtexture->getInjectState())
                 batch.mStateSet = osgtexture->getInjectState();
         }
         if (mInjectState)
             batch.mStateSet = mInjectState;
 
-        mDrawable->addBatch(batch);
+        drawable.addBatch(batch);
+    }
+
+    osg::StateSet* RenderManager::getDrawStateSet() const
+    {
+        return mDrawable->getDrawableStateSet();
+    }
+
+    LayerRenderTarget* RenderManager::createLayerTarget(
+        RenderTargetLayer& layer, const MyGUI::IntSize& units, float texelScale)
+    {
+        const auto it = mLayerTargets.find(layer.getName());
+        if (it != mLayerTargets.end())
+            return it->second.get();
+        auto target = std::make_unique<LayerRenderTarget>(*this, layer, units, texelScale);
+        LayerRenderTarget* result = target.get();
+        mLayerTargets.emplace(layer.getName(), std::move(target));
+        registerTexture(result->getTextureName(), result->getTexture(), nullptr);
+        return result;
+    }
+
+    LayerRenderTarget* RenderManager::getLayerTarget(std::string_view layerName) const
+    {
+        const auto it = mLayerTargets.find(layerName);
+        return it == mLayerTargets.end() ? nullptr : it->second.get();
+    }
+
+    // ---------------------------------------------------------------------------
+
+    LayerRenderTarget::LayerRenderTarget(
+        RenderManager& parent, RenderTargetLayer& layer, const MyGUI::IntSize& units, float texelScale)
+        : mParent(parent)
+        , mLayer(layer)
+        , mUnits(std::max(units.width, 1), std::max(units.height, 1))
+    {
+        const int width = std::max(1, static_cast<int>(std::lround(mUnits.width * texelScale)));
+        const int height = std::max(1, static_cast<int>(std::lround(mUnits.height * texelScale)));
+
+        // MyGUI computes the vertices in normalised device coordinates from these (as for the screen, with the
+        // layer's units as the view size), so the viewport alone scales them to the texture.
+        mInfo.maximumDepth = 1;
+        mInfo.hOffset = 0;
+        mInfo.vOffset = 0;
+        mInfo.aspectCoef = static_cast<float>(mUnits.height) / static_cast<float>(mUnits.width);
+        mInfo.pixScaleX = 1.f / static_cast<float>(mUnits.width);
+        mInfo.pixScaleY = 1.f / static_cast<float>(mUnits.height);
+
+        std::string name = "rendertarget/" + layer.getName();
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+        mTextureName = std::move(name);
+
+        mTexture = new osg::Texture2D;
+        mTexture->setTextureSize(width, height);
+        mTexture->setInternalFormat(GL_RGBA8);
+        mTexture->setSourceFormat(GL_RGBA);
+        mTexture->setSourceType(GL_UNSIGNED_BYTE);
+        mTexture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::LINEAR_MIPMAP_LINEAR);
+        mTexture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::LINEAR);
+        mTexture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
+        mTexture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
+        mTexture->setMaxAnisotropy(8.f);
+
+        mDrawable = new Drawable([this] { collectDrawCalls(); }, nullptr);
+        mDrawable->shareDrawableStateSet(parent.getDrawStateSet());
+        mDrawable->setCullingActive(false);
+
+        mCamera = new osg::Camera;
+        mCamera->setName("GUI layer target " + layer.getName());
+        mCamera->setReferenceFrame(osg::Transform::ABSOLUTE_RF);
+        mCamera->setProjectionResizePolicy(osg::Camera::FIXED);
+        // Row 0 of the texture is the layer's top (as an image's): MyGUI's vertices are flipped by the projection,
+        // which gui.vert applies (the screen's GUI camera has identity matrices).
+        mCamera->setProjectionMatrix(osg::Matrix::scale(1.0, -1.0, 1.0));
+        mCamera->setViewMatrix(osg::Matrix::identity());
+        mCamera->setRenderOrder(osg::Camera::PRE_RENDER);
+        mCamera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
+        mCamera->attach(osg::Camera::COLOR_BUFFER, mTexture.get(), 0, 0, true);
+        mCamera->setImplicitBufferAttachmentMask(0, 0);
+        mCamera->setClearMask(GL_COLOR_BUFFER_BIT);
+        mCamera->setClearColor(osg::Vec4(0.f, 0.f, 0.f, 0.f));
+        mCamera->setViewport(0, 0, width, height);
+        osg::ref_ptr<osg::StateSet> drawState = new osg::StateSet;
+        drawState->setAttribute(new osg::Viewport(0, 0, width, height),
+            osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED);
+        mDrawable->setOwnStateSet(drawState);
+        osg::StateSet* cameraState = mCamera->getOrCreateStateSet();
+        // The flip reverses the quads' winding.
+        cameraState->setMode(GL_CULL_FACE, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED);
+        // Alpha is coverage: straight over-blending for colour, but the texture's alpha adds up as on paper.
+        cameraState->setAttributeAndModes(
+            new osg::BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA),
+            osg::StateAttribute::ON);
+        mCamera->addChild(mDrawable.get());
+
+        layer.setViewSize(mUnits);
+        mParent.getSceneRoot()->addChild(mCamera.get());
+    }
+
+    LayerRenderTarget::~LayerRenderTarget()
+    {
+        if (osg::Group* root = mParent.getSceneRoot())
+            root->removeChild(mCamera.get());
+    }
+
+    osg::Texture2D* LayerRenderTarget::getTexture() const
+    {
+        return mTexture.get();
+    }
+
+    void LayerRenderTarget::setEnabled(bool enabled)
+    {
+        mCamera->setNodeMask(enabled ? ~0u : 0u);
+    }
+
+    void LayerRenderTarget::begin()
+    {
+        mDrawable->clear();
+        mDrawable->setDataVariance(osg::Object::STATIC);
+    }
+
+    void LayerRenderTarget::end() {}
+
+    void LayerRenderTarget::doRender(MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, size_t count)
+    {
+        mParent.addBatch(*mDrawable, buffer, texture, count);
+    }
+
+    void LayerRenderTarget::collectDrawCalls()
+    {
+        begin();
+        mLayer.renderOwn(this, mUpdate);
+        end();
+        mUpdate = false;
     }
 
     void RenderManager::setInjectState(osg::StateSet* stateSet)

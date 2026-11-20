@@ -1,6 +1,7 @@
 #include "uibindings.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -297,6 +298,35 @@ namespace MWLua
             layersMeta[sol::meta_function::ipairs] = pairs;
         }
         api["layers"] = layers;
+
+        // A layer drawn into a texture instead of the screen, for UI shown on a mesh in the world (a held map): its
+        // elements use `layer = name`; `texturePath` shows it in a Lua image, and addVfx's renderTarget on a mesh.
+        api["createRenderTarget"] = [context, windowManager](const sol::table& options) {
+            std::string name = options.get<std::string>("name");
+            const osg::Vec2f size = options.get<osg::Vec2f>("size");
+            if (name.empty() || size.x() < 1.f || size.y() < 1.f)
+                throw std::runtime_error("createRenderTarget needs a name and a size of at least 1x1");
+            const float texelScale = LuaUtil::getValueOrDefault(
+                LuaUtil::getFieldOrNil(options, "texelScale"), windowManager->getScalingFactor());
+            std::string after = LuaUtil::getValueOrDefault(
+                LuaUtil::getFieldOrNil(options, "after"), std::string("HUD"));
+            context.mLuaManager->addAction(
+                [name, size, texelScale, after = std::move(after)] {
+                    const size_t index = LuaUi::Layer::indexOf(after);
+                    if (index == LuaUi::Layer::count())
+                        throw std::logic_error(std::format("Couldn't insert after non-existent layer {}", after));
+                    LuaUi::Layer::insertRenderTarget(index + 1, name, size, texelScale);
+                },
+                "Create UI render target");
+            std::string texturePath = "rendertarget/" + name;
+            std::transform(texturePath.begin(), texturePath.end(), texturePath.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            sol::table result(context.mLua->unsafeState(), sol::create);
+            result["name"] = name;
+            result["size"] = size;
+            result["texturePath"] = texturePath;
+            return LuaUtil::makeReadOnly(result);
+        };
 
         sol::table typeTable(lua, sol::create);
         for (const auto& it : LuaUi::widgetTypeToName())

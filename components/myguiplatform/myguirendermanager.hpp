@@ -5,6 +5,11 @@
 
 #include <osg/ref_ptr>
 
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+
 namespace Resource
 {
     class ImageManager;
@@ -34,6 +39,46 @@ namespace MyGUIPlatform
 
     class Drawable;
     class OSGTexture;
+    class RenderManager;
+    class RenderTargetLayer;
+
+    /// Draws one RenderTargetLayer into a texture, with its own pre-render camera and draw calls, instead of the
+    /// screen; the texture is registered as a GUI texture named `rendertarget/<layer name>` (lower case).
+    class LayerRenderTarget : public MyGUI::IRenderTarget
+    {
+    public:
+        /// @param units The layer's size in layer units.
+        /// @param texelScale Texture pixels per layer unit.
+        LayerRenderTarget(
+            RenderManager& parent, RenderTargetLayer& layer, const MyGUI::IntSize& units, float texelScale);
+        ~LayerRenderTarget();
+
+        void begin() override;
+        void end() override;
+        void doRender(MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, size_t count) override;
+        const MyGUI::RenderTargetInfo& getInfo() const override { return mInfo; }
+
+        osg::Texture2D* getTexture() const;
+        const MyGUI::IntSize& getUnits() const { return mUnits; }
+        const std::string& getTextureName() const { return mTextureName; }
+
+        /// Stops drawing (and so costs nothing) while disabled; the texture keeps its last image.
+        void setEnabled(bool enabled);
+
+        /*internal:*/
+        void collectDrawCalls();
+
+    private:
+        RenderManager& mParent;
+        RenderTargetLayer& mLayer;
+        MyGUI::IntSize mUnits;
+        MyGUI::RenderTargetInfo mInfo;
+        std::string mTextureName;
+        osg::ref_ptr<Drawable> mDrawable;
+        osg::ref_ptr<osg::Camera> mCamera;
+        osg::ref_ptr<osg::Texture2D> mTexture;
+        bool mUpdate = true;
+    };
 
     class RenderManager : public MyGUI::RenderManager, public MyGUI::IRenderTarget
     {
@@ -56,6 +101,8 @@ namespace MyGUIPlatform
         float mInvScalingFactor;
 
         osg::StateSet* mInjectState;
+
+        std::map<std::string, std::unique_ptr<LayerRenderTarget>, std::less<>> mLayerTargets;
 
     public:
         RenderManager(osgViewer::Viewer* viewer, osg::Group* sceneroot, Resource::ImageManager* imageManager,
@@ -121,9 +168,23 @@ namespace MyGUIPlatform
         void registerShader(const std::string& shaderName, const std::string& vertexProgramFile,
             const std::string& fragmentProgramFile) override;
 
+        /// Draws `layer` into a texture from now on (see LayerRenderTarget). One target per layer: a second call for
+        /// the same layer returns the first target.
+        LayerRenderTarget* createLayerTarget(RenderTargetLayer& layer, const MyGUI::IntSize& units, float texelScale);
+        /// The target drawing the layer named `layerName`, or nullptr.
+        LayerRenderTarget* getLayerTarget(std::string_view layerName) const;
+
         /*internal:*/
 
         void collectDrawCalls();
+
+        /// Adds a draw call for `buffer` to `drawable` (the screen's or a layer target's).
+        void addBatch(Drawable& drawable, MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, size_t count);
+
+        /// The GUI program and its uniforms, shared by the layer targets' draw calls.
+        osg::StateSet* getDrawStateSet() const;
+
+        osg::Group* getSceneRoot() const { return mSceneRoot.get(); }
     };
 
 }
