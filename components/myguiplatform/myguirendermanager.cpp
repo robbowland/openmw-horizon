@@ -516,6 +516,14 @@ namespace MyGUIPlatform
         return result;
     }
 
+    bool RenderManager::hasInputTargets() const
+    {
+        for (const auto& [name, target] : mLayerTargets)
+            if (target->getInputEnabled())
+                return true;
+        return false;
+    }
+
     LayerRenderTarget* RenderManager::getLayerTarget(std::string_view layerName) const
     {
         const auto it = mLayerTargets.find(layerName);

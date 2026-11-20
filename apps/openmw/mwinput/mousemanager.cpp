@@ -1,5 +1,7 @@
 #include "mousemanager.hpp"
 
+#include <components/myguiplatform/myguirendermanager.hpp>
+
 #include <MyGUI_Button.h>
 #include <MyGUI_InputManager.h>
 #include <MyGUI_RenderManager.h>
@@ -159,7 +161,13 @@ namespace MWInput
         if (mGuiCursorEnabled)
         {
             if (MyGUI::Widget* widget = MyGUI::InputManager::getInstance().getMouseFocusWidget())
-                LuaUi::dispatchMouseWheel(widget, mGuiCursorX, mGuiCursorY, arg.preciseX, arg.preciseY);
+            {
+                // in the focused widget's layer coordinates, as MyGUI's own mouse events are (a scaled layer, or a
+                // layer drawn onto a mesh, does not use the screen's)
+                const MyGUI::IntPoint position = MyGUI::InputManager::getInstance().getMousePositionByLayer();
+                LuaUi::dispatchMouseWheel(widget, static_cast<float>(position.left), static_cast<float>(position.top),
+                    arg.preciseX, arg.preciseY);
+            }
         }
     }
 
@@ -222,6 +230,13 @@ namespace MWInput
     void MouseManager::update(float dt)
     {
         SDL_GetRelativeMouseState(&mMouseMoveX, &mMouseMoveY);
+
+        // A layer drawn onto a held mesh moves under a still cursor: hover follows it (not mid-drag, where the
+        // sway would jitter what is dragged).
+        if (mGuiCursorEnabled && MyGUIPlatform::RenderManager::getInstance().hasInputTargets()
+            && !MyGUI::InputManager::getInstance().isCaptureMouse())
+            MyGUI::InputManager::getInstance().injectMouseMove(
+                static_cast<int>(mGuiCursorX), static_cast<int>(mGuiCursorY), mMouseWheel);
 
         if (!mMouseLookEnabled)
             return;

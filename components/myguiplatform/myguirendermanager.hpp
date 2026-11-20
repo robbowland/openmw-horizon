@@ -202,6 +202,8 @@ namespace MyGUIPlatform
         LayerRenderTarget* createLayerTarget(RenderTargetLayer& layer, const MyGUI::IntSize& units, float texelScale);
         /// The target drawing the layer named `layerName`, or nullptr.
         LayerRenderTarget* getLayerTarget(std::string_view layerName) const;
+        /// Whether any layer target takes screen input (through the mesh showing it).
+        bool hasInputTargets() const;
 
         /*internal:*/
 
