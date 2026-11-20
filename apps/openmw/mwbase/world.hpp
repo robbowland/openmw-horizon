@@ -525,6 +525,9 @@ namespace MWBase
         // Allow NPCs to use torches?
         virtual bool useTorches() const = 0;
 
+        // local: may NPCs light a lantern (a shielded light)? Dark, rain or not ([Game] lanterns in rain)
+        virtual bool useLanterns() const = 0;
+
         virtual const osg::Vec4f& getSunLightPosition() const = 0;
         virtual float getSunVisibility() const = 0;
         virtual float getSunPercentage() const = 0;

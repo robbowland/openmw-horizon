@@ -1125,9 +1125,12 @@ namespace MWWorld
 
     bool WeatherManager::useTorches(float hour) const
     {
-        bool isDark = hour < mSunriseTime || hour > mTimeSettings.mNightStart;
+        return isDark(hour) && mUseTorches;
+    }
 
-        return isDark && mUseTorches;
+    bool WeatherManager::isDark(float hour) const
+    {
+        return hour < mSunriseTime || hour > mTimeSettings.mNightStart;
     }
 
     float WeatherManager::getSunPercentage(float hour) const

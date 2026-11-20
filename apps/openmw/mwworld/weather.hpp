@@ -447,6 +447,8 @@ namespace MWWorld
         float getRainfall() const { return mRainfall; }
 
         bool useTorches(float hour) const;
+        // local: dark, whatever the weather (a lantern's flame is shielded from the rain)
+        bool isDark(float hour) const;
 
         float getSunPercentage(float hour) const;
 

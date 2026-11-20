@@ -3209,6 +3209,15 @@ namespace MWWorld
         }
     }
 
+    bool World::useLanterns() const
+    {
+        if (useTorches())
+            return true;
+        static const bool lanternsInRain = Settings::game().mLanternsInRain;
+        MWWorld::CellStore* cell = mPlayer->getPlayer().getCell();
+        return lanternsInRain && cell->isExterior() && mWeatherManager->isDark(getTimeStamp().getHour());
+    }
+
     const osg::Vec4f& World::getSunLightPosition() const
     {
         return mRendering->getSunLightPosition();

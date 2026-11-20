@@ -1095,7 +1095,14 @@ namespace MWMechanics
             stats.setTimeToStartDrowning(fHoldBreathTime);
     }
 
-    static void updateEquippedLight(const MWWorld::Ptr& ptr, float duration, bool mayEquip)
+    // local: a lantern's flame is shielded (its model's name says lantern), a torch's is not
+    static bool isShieldedLight(const MWWorld::ConstPtr& light)
+    {
+        const VFS::Path::Normalized model = light.getClass().getCorrectedModel(light);
+        return model.value().find("lantern") != std::string::npos;
+    }
+
+    static void updateEquippedLight(const MWWorld::Ptr& ptr, float duration, bool mayEquip, bool mayEquipShielded)
     {
         const bool isPlayer = (ptr == getPlayer());
 
@@ -1109,10 +1116,19 @@ namespace MWMechanics
          */
         if (!isPlayer)
         {
+            // local: in rain and snow at night only a shielded light (a lantern) is lit; a torch is put away
+            const bool shieldedOnly = !mayEquip && mayEquipShielded;
             auto torchIter = std::find_if(std::begin(inventoryStore), std::end(inventoryStore), [&](auto entry) {
-                return entry.getType() == ESM::Light::sRecordId && entry.getClass().canBeEquipped(entry, ptr).first;
+                return entry.getType() == ESM::Light::sRecordId && entry.getClass().canBeEquipped(entry, ptr).first
+                    && (!shieldedOnly || isShieldedLight(entry));
             });
-            if (mayEquip)
+            if (shieldedOnly && heldIter != inventoryStore.end() && heldIter->getType() == ESM::Light::sRecordId
+                && !isShieldedLight(*heldIter))
+            {
+                inventoryStore.unequipSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+                heldIter = inventoryStore.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+            }
+            if (mayEquip || (shieldedOnly && torchIter != inventoryStore.end()))
             {
                 if (torchIter != inventoryStore.end())
                 {
@@ -1748,6 +1764,7 @@ namespace MWMechanics
             // show torches only when there are darkness and no precipitations
             MWBase::World* const world = MWBase::Environment::get().getWorld();
             const bool showTorches = world->useTorches();
+            const bool showLanterns = world->useLanterns();
 
             // Build camera frustum once per frame for actor visibility culling.
             // Near/far planes are excluded — distance-based processing range handles those.
@@ -1896,7 +1913,7 @@ namespace MWMechanics
                         updateDrowning(actor.getPtr(), duration, ctrl.isKnockedOut(), isPlayer);
                     }
                     if (mTimerUpdateEquippedLight == 0 && actor.getPtr().getClass().hasInventoryStore(actor.getPtr()))
-                        updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showTorches);
+                        updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showTorches, showLanterns);
 
                     if (luaControls != nullptr && isConscious(actor.getPtr()))
                         updateLuaControls(actor.getPtr(), isPlayer, *luaControls);
