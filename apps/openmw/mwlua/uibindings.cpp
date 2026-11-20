@@ -11,6 +11,7 @@
 #include <components/lua_ui/content.hpp>
 #include <components/lua_ui/element.hpp>
 #include <components/lua_ui/layers.hpp>
+#include <components/myguiplatform/myguirendermanager.hpp>
 #include <components/lua_ui/registerscriptsettings.hpp>
 #include <components/lua_ui/resources.hpp>
 #include <components/lua_ui/util.hpp>
@@ -326,6 +327,41 @@ namespace MWLua
             result["size"] = size;
             result["texturePath"] = texturePath;
             return LuaUtil::makeReadOnly(result);
+        };
+        // The layer point (layer units) a screen point (0 to 1 from the top left) falls on, through the mesh
+        // showing the target, passed to `callback` (nil when off it); asked on the main thread.
+        api["asyncRenderTargetPoint"]
+            = [context](std::string name, const osg::Vec2f& screen, const sol::table& callback) {
+                  context.mLuaManager->addAction(
+                      [context, name = std::move(name), screen, callback = LuaUtil::Callback::fromLua(callback)] {
+                          MyGUIPlatform::RenderManager& manager = MyGUIPlatform::RenderManager::getInstance();
+                          MyGUIPlatform::LayerRenderTarget* target = manager.getLayerTarget(name);
+                          std::optional<MyGUI::IntPoint> point;
+                          if (target)
+                          {
+                              const MyGUI::IntSize& view = manager.getViewSize();
+                              point = target->pick(static_cast<int>(screen.x() * view.width),
+                                  static_cast<int>(screen.y() * view.height), false);
+                          }
+                          sol::state_view lua = context.mLua->unsafeState();
+                          context.mLuaManager->queueCallback(callback,
+                              point ? sol::main_object(lua, sol::in_place,
+                                          osg::Vec2f(static_cast<float>(point->left), static_cast<float>(point->top)))
+                                    : sol::main_object(lua, sol::in_place, sol::lua_nil));
+                      },
+                      "Render target point");
+              };
+        // Whether the mouse reaches a render target's widgets through the mesh showing it (off by default).
+        api["setRenderTargetInput"] = [context](std::string name, bool enabled) {
+            context.mLuaManager->addAction(
+                [name = std::move(name), enabled] {
+                    MyGUIPlatform::LayerRenderTarget* target
+                        = MyGUIPlatform::RenderManager::getInstance().getLayerTarget(name);
+                    if (!target)
+                        throw std::logic_error(std::format("No UI render target {}", name));
+                    target->setInputEnabled(enabled);
+                },
+                "Render target input");
         };
 
         sol::table typeTable(lua, sol::create);

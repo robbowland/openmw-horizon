@@ -3,10 +3,18 @@
 
 #include <MyGUI_RenderManager.h>
 
+#include <osg/Matrixd>
+#include <osg/Vec2f>
+#include <osg/Vec3d>
+#include <osg/observer_ptr>
+#include <osg/NodeCallback>
 #include <osg/ref_ptr>
 
+#include <array>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -27,6 +35,7 @@ namespace osgViewer
 
 namespace osg
 {
+    class Node;
     class Group;
     class Camera;
     class RenderInfo;
@@ -65,6 +74,15 @@ namespace MyGUIPlatform
         /// Stops drawing (and so costs nothing) while disabled; the texture keeps its last image.
         void setEnabled(bool enabled);
 
+        /// The mesh the layer is shown on (addVfx renderTarget): the screen's points are traced onto it.
+        void setSurface(osg::Node* surface);
+        /// Screen input reaches the layer's widgets where the surface is under the cursor.
+        void setInputEnabled(bool enabled) { mInputEnabled = enabled; }
+        bool getInputEnabled() const { return mInputEnabled; }
+        /// The layer point under the GUI point (x, y) when the surface is under it; with `extrapolate` also off it,
+        /// on the plane of the last hit (a drag carried past the edge).
+        std::optional<MyGUI::IntPoint> pick(int x, int y, bool extrapolate) const;
+
         /*internal:*/
         void collectDrawCalls();
 
@@ -78,6 +96,17 @@ namespace MyGUIPlatform
         osg::ref_ptr<osg::Camera> mCamera;
         osg::ref_ptr<osg::Texture2D> mTexture;
         bool mUpdate = true;
+
+        bool mInputEnabled = false;
+        osg::observer_ptr<osg::Node> mSurface;
+        osg::ref_ptr<osg::NodeCallback> mSurfaceCull;
+        // the last triangle hit, in the surface's frame, with its texture coordinates
+        struct Triangle
+        {
+            std::array<osg::Vec3d, 3> mVertices;
+            std::array<osg::Vec2f, 3> mUvs;
+        };
+        mutable std::optional<Triangle> mLastHit;
     };
 
     class RenderManager : public MyGUI::RenderManager, public MyGUI::IRenderTarget

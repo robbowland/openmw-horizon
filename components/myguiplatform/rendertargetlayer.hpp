@@ -21,11 +21,19 @@ namespace MyGUIPlatform
         /// Draws the layer's widgets into `target`, its LayerRenderTarget.
         void renderOwn(MyGUI::IRenderTarget* target, bool update);
 
+        /// The widget under a screen point: the point traced onto the surface showing the layer (none off it, or
+        /// while the target takes no input).
         MyGUI::ILayerItem* getLayerItemByPoint(int left, int top) const override;
+        /// A screen point in layer coordinates, carried past the surface's edge (a drag).
+        MyGUI::IntPoint getPosition(int left, int top) const override;
 
         void resizeView(const MyGUI::IntSize& viewSize) override;
 
         void setViewSize(const MyGUI::IntSize& size) { mViewSize = size; }
+        void setTarget(const LayerRenderTarget* target) { mTarget = target; }
+
+    private:
+        const LayerRenderTarget* mTarget = nullptr;
     };
 }
 

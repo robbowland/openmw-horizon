@@ -40,6 +40,7 @@ namespace LuaUi
         auto targetLayer = dynamic_cast<MyGUIPlatform::RenderTargetLayer*>(layer);
         if (!targetLayer)
             throw std::logic_error("RenderTargetLayer is not registered");
+        targetLayer->setPick(true);
         const MyGUI::IntSize units(static_cast<int>(std::lround(size.x())), static_cast<int>(std::lround(size.y())));
         MyGUIPlatform::RenderManager::getInstance().createLayerTarget(*targetLayer, units, texelScale);
     }

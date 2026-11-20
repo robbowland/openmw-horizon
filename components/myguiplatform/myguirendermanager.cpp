@@ -8,6 +8,10 @@
 #include <functional>
 
 #include <osg/BlendFunc>
+#include <osg/Geometry>
+#include <osgUtil/CullVisitor>
+#include <osgUtil/IntersectionVisitor>
+#include <osgUtil/LineSegmentIntersector>
 #include <osg/Camera>
 #include <osg/Drawable>
 #include <osg/Texture2D>
@@ -17,6 +21,7 @@
 
 #include <osgGA/GUIEventHandler>
 
+#include <components/misc/constants.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/shader/shadermanager.hpp>
@@ -519,6 +524,149 @@ namespace MyGUIPlatform
 
     // ---------------------------------------------------------------------------
 
+    namespace
+    {
+        /// Records the surface's model-view and projection matrices in the scene camera's cull (first-person meshes
+        /// have their own field of view and offset, so a world ray from the camera would miss them).
+        class SurfaceCull : public osg::NodeCallback
+        {
+        public:
+            void operator()(osg::Node* node, osg::NodeVisitor* nv) override
+            {
+                if (auto* cv = dynamic_cast<osgUtil::CullVisitor*>(nv))
+                {
+                    const osg::Camera* camera = cv->getCurrentCamera();
+                    if (camera && camera->getName() == Constants::SceneCamera)
+                    {
+                        std::lock_guard lock(mMutex);
+                        mModelView = *cv->getModelViewMatrix();
+                        mProjection = *cv->getProjectionMatrix();
+                        mValid = true;
+                    }
+                }
+                traverse(node, nv);
+            }
+
+            bool get(osg::Matrixd& modelView, osg::Matrixd& projection) const
+            {
+                std::lock_guard lock(mMutex);
+                modelView = mModelView;
+                projection = mProjection;
+                return mValid;
+            }
+
+        private:
+            mutable std::mutex mMutex;
+            osg::Matrixd mModelView;
+            osg::Matrixd mProjection;
+            bool mValid = false;
+        };
+
+        // Barycentric coordinates of `point` (on the triangle's plane) in triangle (a, b, c); may be outside it.
+        osg::Vec3d barycentric(const osg::Vec3d& point, const osg::Vec3d& a, const osg::Vec3d& b, const osg::Vec3d& c)
+        {
+            const osg::Vec3d v0 = b - a, v1 = c - a, v2 = point - a;
+            const double d00 = v0 * v0, d01 = v0 * v1, d11 = v1 * v1, d20 = v2 * v0, d21 = v2 * v1;
+            const double denominator = d00 * d11 - d01 * d01;
+            if (denominator == 0.0)
+                return osg::Vec3d(1.0, 0.0, 0.0);
+            const double v = (d11 * d20 - d01 * d21) / denominator;
+            const double w = (d00 * d21 - d01 * d20) / denominator;
+            return osg::Vec3d(1.0 - v - w, v, w);
+        }
+    }
+
+    void LayerRenderTarget::setSurface(osg::Node* surface)
+    {
+        if (osg::ref_ptr<osg::Node> previous; mSurface.lock(previous) && mSurfaceCull)
+            previous->removeCullCallback(mSurfaceCull);
+        mSurface = surface;
+        mLastHit.reset();
+        mSurfaceCull = new SurfaceCull;
+        if (surface)
+            surface->addCullCallback(mSurfaceCull);
+    }
+
+    std::optional<MyGUI::IntPoint> LayerRenderTarget::pick(int x, int y, bool extrapolate) const
+    {
+        osg::ref_ptr<osg::Node> surface;
+        if (!mSurface.lock(surface) || !mSurfaceCull)
+            return std::nullopt;
+        osg::Group* group = surface->asGroup();
+        if (!group)
+            return std::nullopt;
+        osg::Matrixd modelView, projection;
+        if (!static_cast<const SurfaceCull*>(mSurfaceCull.get())->get(modelView, projection))
+            return std::nullopt;
+        osg::Matrixd inverseView, inverseProjection;
+        if (!inverseView.invert(modelView) || !inverseProjection.invert(projection))
+            return std::nullopt;
+
+        // The ray from the eye through the cursor, in the surface's frame (any depth gives a point on it; the eye is
+        // the view's origin, so reversed or infinite depth ranges do not matter).
+        const MyGUI::IntSize& view = mParent.getViewSize();
+        const double nx = 2.0 * (x + 0.5) / view.width - 1.0;
+        const double ny = 1.0 - 2.0 * (y + 0.5) / view.height;
+        const osg::Vec3d eyePoint = osg::Vec3d(nx, ny, 0.5) * inverseProjection;
+        const osg::Vec3d origin = osg::Vec3d(0.0, 0.0, 0.0) * inverseView;
+        osg::Vec3d direction = eyePoint * inverseView - origin;
+        if (direction.normalize() == 0.0)
+            return std::nullopt;
+
+        const auto toLayer = [this](const osg::Vec2f& uv) {
+            return MyGUI::IntPoint(static_cast<int>(std::floor(uv.x() * mUnits.width)),
+                static_cast<int>(std::floor(uv.y() * mUnits.height)));
+        };
+
+        osg::ref_ptr<osgUtil::LineSegmentIntersector> intersector
+            = new osgUtil::LineSegmentIntersector(osgUtil::Intersector::MODEL, origin, origin + direction * 1.0e5);
+        osgUtil::IntersectionVisitor visitor(intersector.get());
+        for (unsigned int i = 0; i < group->getNumChildren(); ++i)
+            group->getChild(i)->accept(visitor);
+        if (intersector->containsIntersections())
+        {
+            const osgUtil::LineSegmentIntersector::Intersection& hit = intersector->getFirstIntersection();
+            const osg::Geometry* geometry = hit.drawable.valid() ? hit.drawable->asGeometry() : nullptr;
+            const auto* vertices
+                = geometry ? dynamic_cast<const osg::Vec3Array*>(geometry->getVertexArray()) : nullptr;
+            const auto* uvs = geometry ? dynamic_cast<const osg::Vec2Array*>(geometry->getTexCoordArray(0)) : nullptr;
+            if (vertices && uvs && hit.indexList.size() == 3 && hit.ratioList.size() == 3)
+            {
+                Triangle triangle;
+                osg::Vec2f uv;
+                for (size_t i = 0; i < 3; ++i)
+                {
+                    const unsigned int index = hit.indexList[i];
+                    osg::Vec3d vertex = (*vertices)[index];
+                    if (hit.matrix.valid())
+                        vertex = vertex * (*hit.matrix);
+                    triangle.mVertices[i] = vertex;
+                    triangle.mUvs[i] = (*uvs)[index];
+                    uv += (*uvs)[index] * static_cast<float>(hit.ratioList[i]);
+                }
+                mLastHit = triangle;
+                return toLayer(uv);
+            }
+        }
+        if (!extrapolate || !mLastHit)
+            return std::nullopt;
+
+        // Off the surface: the ray against the last hit's plane, with its texture mapping carried on.
+        const Triangle& triangle = *mLastHit;
+        osg::Vec3d normal = (triangle.mVertices[1] - triangle.mVertices[0]) ^ (triangle.mVertices[2] - triangle.mVertices[0]);
+        const double facing = normal * direction;
+        if (std::abs(facing) < 1.0e-9)
+            return std::nullopt;
+        const double distance = (normal * (triangle.mVertices[0] - origin)) / facing;
+        if (distance <= 0.0)
+            return std::nullopt;
+        const osg::Vec3d weights
+            = barycentric(origin + direction * distance, triangle.mVertices[0], triangle.mVertices[1], triangle.mVertices[2]);
+        const osg::Vec2f uv = triangle.mUvs[0] * static_cast<float>(weights.x())
+            + triangle.mUvs[1] * static_cast<float>(weights.y()) + triangle.mUvs[2] * static_cast<float>(weights.z());
+        return toLayer(uv);
+    }
+
     LayerRenderTarget::LayerRenderTarget(
         RenderManager& parent, RenderTargetLayer& layer, const MyGUI::IntSize& units, float texelScale)
         : mParent(parent)
@@ -585,11 +733,14 @@ namespace MyGUIPlatform
         mCamera->addChild(mDrawable.get());
 
         layer.setViewSize(mUnits);
+        layer.setTarget(this);
         mParent.getSceneRoot()->addChild(mCamera.get());
     }
 
     LayerRenderTarget::~LayerRenderTarget()
     {
+        setSurface(nullptr);
+        mLayer.setTarget(nullptr);
         if (osg::Group* root = mParent.getSceneRoot())
             root->removeChild(mCamera.get());
     }

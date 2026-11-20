@@ -2251,7 +2251,10 @@ namespace MWRender
             if (!target)
                 throw std::runtime_error("No UI render target " + std::string(renderTarget));
             if (renderTargetNode.empty())
+            {
                 overrideTexture(target->getTexture(), *node);
+                target->setSurface(node);
+            }
             else
             {
                 SceneUtil::FindByNameVisitor findNodes{ std::string(renderTargetNode) };
@@ -2260,6 +2263,7 @@ namespace MWRender
                     throw std::runtime_error(
                         "No node " + std::string(renderTargetNode) + " in " + std::string(model));
                 overrideTexture(target->getTexture(), *findNodes.mFoundNode);
+                target->setSurface(findNodes.mFoundNode);
             }
         }
     }
