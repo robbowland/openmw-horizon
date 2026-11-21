@@ -2,6 +2,8 @@
 
 #include <glm/vec3.hpp>
 
+#include <components/misc/convert.hpp>
+
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwmechanics/aicombat.hpp"
@@ -126,7 +128,8 @@ namespace MWLua
                 return LObject(getId(target));
         });
         aiPackage["sideWithTarget"] = sol::readonly_property([](const AiPackage& p) { return p.sideWithTarget(); });
-        aiPackage["destPosition"] = sol::readonly_property([](const AiPackage& p) { return p.getDestination(); });
+        aiPackage["destPosition"] = sol::readonly_property(
+            [](const AiPackage& p) -> glm::vec3 { return Misc::Convert::toGlm(p.getDestination()); });
         aiPackage["distance"] = sol::readonly_property([](const AiPackage& p) { return p.getDistance(); });
         aiPackage["duration"] = sol::readonly_property([](const AiPackage& p) { return p.getDuration(); });
         aiPackage["idle"]
