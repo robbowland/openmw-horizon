@@ -42,7 +42,7 @@ namespace LuaUi
 
         /// Inserts a layer drawn into a texture (`rendertarget/<name>`, lower case) of `size` layer units at
         /// `texelScale` pixels per unit, instead of the screen. Inserting the same name again does nothing.
-        static void insertRenderTarget(size_t index, std::string_view name, const osg::Vec2f& size, float texelScale);
+        static void insertRenderTarget(size_t index, std::string_view name, const glm::vec2& size, float texelScale);
 
     private:
         static MyGUI::ILayer* at(size_t index)

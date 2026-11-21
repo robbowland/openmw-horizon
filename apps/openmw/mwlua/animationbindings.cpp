@@ -309,10 +309,11 @@ namespace MWLua
 
         // local: a blood stain on the actor where a hit landed (They Bleed calls it with the hit position and the blood's
         // colour); it rides the nearest bone and fades over about forty minutes
-        api["addWound"] = [context](const SelfObject& object, const osg::Vec3f& position, const Misc::Color& color,
+        api["addWound"] = [context](const SelfObject& object, const glm::vec3& positionIn, const Misc::Color& color,
                               sol::optional<float> radius) {
             context.mLuaManager->addAction(
-                [object = Object(object), position, color = osg::Vec3f(color.r(), color.g(), color.b()),
+                [object = Object(object), position = Misc::Convert::toOsg(positionIn),
+                    color = osg::Vec3f(color.r(), color.g(), color.b()),
                     radius = radius.value_or(9.f)] {
                     if (MWRender::Animation* anim = getShownAnimation(object))
                         anim->addWound(position, color, radius);

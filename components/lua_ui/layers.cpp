@@ -30,7 +30,7 @@ namespace LuaUi
         }
     }
 
-    void Layer::insertRenderTarget(size_t index, std::string_view name, const osg::Vec2f& size, float texelScale)
+    void Layer::insertRenderTarget(size_t index, std::string_view name, const glm::vec2& size, float texelScale)
     {
         if (index > count())
             throw std::logic_error("Invalid layer index");
@@ -41,7 +41,7 @@ namespace LuaUi
         if (!targetLayer)
             throw std::logic_error("RenderTargetLayer is not registered");
         targetLayer->setPick(true);
-        const MyGUI::IntSize units(static_cast<int>(std::lround(size.x())), static_cast<int>(std::lround(size.y())));
+        const MyGUI::IntSize units(static_cast<int>(std::lround(size.x)), static_cast<int>(std::lround(size.y)));
         MyGUIPlatform::RenderManager::getInstance().createLayerTarget(*targetLayer, units, texelScale);
     }
 }

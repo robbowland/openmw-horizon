@@ -310,8 +310,8 @@ namespace MWLua
         // elements use `layer = name`; `texturePath` shows it in a Lua image, and addVfx's renderTarget on a mesh.
         api["createRenderTarget"] = [context, windowManager](const sol::table& options) {
             std::string name = options.get<std::string>("name");
-            const osg::Vec2f size = options.get<osg::Vec2f>("size");
-            if (name.empty() || size.x() < 1.f || size.y() < 1.f)
+            const glm::vec2 size = options.get<glm::vec2>("size");
+            if (name.empty() || size.x < 1.f || size.y < 1.f)
                 throw std::runtime_error("createRenderTarget needs a name and a size of at least 1x1");
             const float texelScale = LuaUtil::getValueOrDefault(
                 LuaUtil::getFieldOrNil(options, "texelScale"), windowManager->getScalingFactor());
@@ -337,7 +337,7 @@ namespace MWLua
         // The layer point (layer units) a screen point (0 to 1 from the top left) falls on, through the mesh
         // showing the target, passed to `callback` (nil when off it); asked on the main thread.
         api["asyncRenderTargetPoint"]
-            = [context](std::string name, const osg::Vec2f& screen, const sol::table& callback) {
+            = [context](std::string name, const glm::vec2& screen, const sol::table& callback) {
                   context.mLuaManager->addAction(
                       [context, name = std::move(name), screen, callback = LuaUtil::Callback::fromLua(callback)] {
                           MyGUIPlatform::RenderManager& manager = MyGUIPlatform::RenderManager::getInstance();
@@ -346,13 +346,13 @@ namespace MWLua
                           if (target)
                           {
                               const MyGUI::IntSize& view = manager.getViewSize();
-                              point = target->pick(static_cast<int>(screen.x() * view.width),
-                                  static_cast<int>(screen.y() * view.height), false);
+                              point = target->pick(static_cast<int>(screen.x * view.width),
+                                  static_cast<int>(screen.y * view.height), false);
                           }
                           sol::state_view lua = context.mLua->unsafeState();
                           context.mLuaManager->queueCallback(callback,
                               point ? sol::main_object(lua, sol::in_place,
-                                          osg::Vec2f(static_cast<float>(point->left), static_cast<float>(point->top)))
+                                          glm::vec2(static_cast<float>(point->left), static_cast<float>(point->top)))
                                     : sol::main_object(lua, sol::in_place, sol::lua_nil));
                       },
                       "Render target point");
@@ -403,12 +403,12 @@ namespace MWLua
             // The player's paper doll for Lua windows: an upright copy of the inventory window's doll, rendered at
             // the pixel size `size` covers on screen (the GUI is scaled) and redrawn whenever that doll is
             // (equipment changes).
-            api["inventoryPreview"] = [luaManager = context.mLuaManager, windowManager](const osg::Vec2f& size) {
+            api["inventoryPreview"] = [luaManager = context.mLuaManager, windowManager](const glm::vec2& size) {
                 const float scale = windowManager->getScalingFactor();
                 const int width = std::clamp(
-                    static_cast<int>(std::round(size.x() * scale)), 1, MWRender::InventoryPreview::sTextureWidth);
+                    static_cast<int>(std::round(size.x * scale)), 1, MWRender::InventoryPreview::sTextureWidth);
                 const int height = std::clamp(
-                    static_cast<int>(std::round(size.y() * scale)), 1, MWRender::InventoryPreview::sTextureHeight);
+                    static_cast<int>(std::round(size.y * scale)), 1, MWRender::InventoryPreview::sTextureHeight);
                 luaManager->addAction(
                     [width, height] {
                         MWBase::Environment::get().getWindowManager()->getInventoryWindow()->requestLuaPreview(
@@ -417,17 +417,17 @@ namespace MWLua
                     "Inventory preview");
                 LuaUi::TextureData data;
                 data.mPath = VFS::Path::Normalized(MWGui::InventoryWindow::sLuaPreviewTexture);
-                data.mSize = osg::Vec2f(static_cast<float>(width), static_cast<float>(height));
+                data.mSize = glm::vec2(static_cast<float>(width), static_cast<float>(height));
                 return luaManager->uiResourceManager()->registerTexture(std::move(data));
             };
             // The worn item at `position` (0 to 1 from the doll's top left corner), passed to `callback` (nil when
             // none); asks on the main thread after the Lua update, as the doll's scene is not Lua's to traverse.
-            api["asyncInventoryPreviewItemAt"] = [context](const sol::table& callback, const osg::Vec2f& position) {
+            api["asyncInventoryPreviewItemAt"] = [context](const sol::table& callback, const glm::vec2& position) {
                 context.mLuaManager->addAction(
                     [context, callback = LuaUtil::Callback::fromLua(callback), position] {
                         const MWWorld::Ptr item
                             = MWBase::Environment::get().getWindowManager()->getInventoryWindow()->getLuaPreviewItemAt(
-                                position.x(), position.y());
+                                position.x, position.y);
                         sol::state_view lua = context.mLua->unsafeState();
                         context.mLuaManager->queueCallback(callback,
                             item.isEmpty() ? sol::main_object(lua, sol::in_place, sol::lua_nil)
