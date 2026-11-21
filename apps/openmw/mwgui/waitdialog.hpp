@@ -82,7 +82,7 @@ namespace MWGui
 
         void setCanRest(bool canRest);
 
-        void startWaiting(int hoursToWait);
+        void startWaiting(int hoursToWait, bool autosave = true);
         void stopWaiting();
     };
 

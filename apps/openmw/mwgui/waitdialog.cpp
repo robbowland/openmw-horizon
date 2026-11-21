@@ -179,9 +179,9 @@ namespace MWGui
         startWaiting(mManualHours);
     }
 
-    void WaitDialog::startWaiting(int hoursToWait)
+    void WaitDialog::startWaiting(int hoursToWait, bool autosave)
     {
-        if (Settings::saves().mAutosave) // autosaves when enabled
+        if (autosave && Settings::saves().mAutosave) // autosaves when enabled
             MWBase::Environment::get().getStateManager()->quickSave("Autosave");
 
         MWBase::World* world = MWBase::Environment::get().getWorld();
@@ -227,7 +227,8 @@ namespace MWGui
     void WaitDialog::waitHours(int hours)
     {
         mSleeping = false; // waiting only: no healing, no sleep encounters, no level-up
-        startWaiting(hours);
+        // and no autosave: a wait anywhere is not a bed, so a game's own rules for saving (Wake Up's) stand
+        startWaiting(hours, false);
     }
 
     void WaitDialog::onCancelButtonClicked(MyGUI::Widget* /*sender*/)
