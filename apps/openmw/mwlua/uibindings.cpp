@@ -553,6 +553,13 @@ namespace MWLua
                 windowManager->setWindowLayer(window, layer);
             }, "Set window layer");
         };
+        // Waits `hours` (1 to 24) as the wait menu does, without sleeping and without showing it; refused as the
+        // menu is (the menu's messages). A held watch's alarm set to the waking time.
+        api["_waitHours"] = [windowManager, luaManager = context.mLuaManager](int hours) {
+            if (hours < 1 || hours > 24)
+                throw std::runtime_error("_waitHours: hours must be 1 to 24");
+            luaManager->addAction([=]() { windowManager->waitHours(hours); }, "Wait hours");
+        };
         api["_isWindowVisible"]
             = [windowManager](std::string_view window) { return windowManager->isWindowVisible(window); };
 

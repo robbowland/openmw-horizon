@@ -418,6 +418,7 @@ namespace MWGui
         bool isWindowVisible(std::string_view windowId) const override;
         std::vector<std::string_view> getAllWindowIds() const override;
         void setWindowLayer(std::string_view windowId, std::string_view layer) override;
+        void waitHours(int hours) override;
         std::vector<std::string_view> getAllowedWindowIds(GuiMode mode) const override;
 
     private:

@@ -39,6 +39,8 @@ namespace MWGui
         bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
 
         bool getSleeping() { return mTimeAdvancer.isRunning() && mSleeping; }
+        /// Waits (never sleeps) `hours` at once, the menu not shown (WindowManager::waitHours).
+        void waitHours(int hours);
         void wakeUp();
         void autosave();
 

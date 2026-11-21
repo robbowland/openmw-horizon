@@ -224,6 +224,12 @@ namespace MWGui
         mProgressBar.setProgress(0, hoursToWait);
     }
 
+    void WaitDialog::waitHours(int hours)
+    {
+        mSleeping = false; // waiting only: no healing, no sleep encounters, no level-up
+        startWaiting(hours);
+    }
+
     void WaitDialog::onCancelButtonClicked(MyGUI::Widget* /*sender*/)
     {
         MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Rest);

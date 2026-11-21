@@ -2714,6 +2714,15 @@ namespace MWGui
         return it->second->isVisible();
     }
 
+    void WindowManager::waitHours(int hours)
+    {
+        // the wait menu's own checks first: it closes itself, with the reason, when waiting is refused
+        pushGuiMode(GM_Rest);
+        if (!containsMode(GM_Rest))
+            return;
+        mWaitDialog->waitHours(hours);
+    }
+
     void WindowManager::setWindowLayer(std::string_view windowId, std::string_view layer)
     {
         const auto window = mLuaIdToWindow.find(windowId);

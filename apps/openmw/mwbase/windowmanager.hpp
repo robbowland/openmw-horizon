@@ -420,6 +420,9 @@ namespace MWBase
         /// Draws an engine window (by its Lua id) on another UI layer, fitted to it (a render target: the journal on
         /// a held book); an empty layer puts it back on its own layer where it was.
         virtual void setWindowLayer(std::string_view windowId, std::string_view layer) = 0;
+        /// Waits `hours` (1 to 24) as the wait menu does, without sleeping and without showing it (a held watch's
+        /// alarm set to the waking time): refused as the menu is (in the air, underwater, enemies near).
+        virtual void waitHours(int hours) = 0;
         virtual std::vector<std::string_view> getAllowedWindowIds(MWGui::GuiMode mode) const = 0;
     };
 }
