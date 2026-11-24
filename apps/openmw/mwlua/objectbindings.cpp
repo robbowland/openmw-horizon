@@ -548,7 +548,8 @@ namespace MWLua
                     {
                         DelayedRemovalFn delayedRemovalFn = *removeFn(ptr, count);
                         context.mLuaManager->addAction(
-                            [object, cell, pos, rot, count, delayedRemovalFn, placeOnGround, alignToGround] {
+                            [object, cell, pos, rot, count, delayedRemovalFn = std::move(delayedRemovalFn),
+                                placeOnGround, alignToGround] {
                                 MWWorld::Ptr oldPtr = object.ptr();
                                 oldPtr.getCellRef().setCount(count);
                                 MWWorld::Ptr newPtr = oldPtr.getClass().moveToCell(oldPtr, *cell);
