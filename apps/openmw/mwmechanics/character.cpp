@@ -2099,8 +2099,12 @@ namespace MWMechanics
             {
                 float targetMovementAngle
                     = vec.y() >= 0 ? std::atan2(-vec.x(), vec.y()) : std::atan2(vec.x(), -vec.y());
+                // Hysteresis: start strafing past 65 degrees, walk turned again under 55. A single 60-degree line
+                // flicked combat actors between the walk and the strafe clips every few frames while they sidestepped
+                // and turned to face their target (measured: forward/side switches clustered at 50-79 degrees).
+                const float strafeFrom = osg::DegreesToRadians(movementSettings.mIsStrafing ? 55.0f : 65.0f);
                 movementSettings.mIsStrafing = (stats.getDrawState() != MWMechanics::DrawState::Nothing || inwater)
-                    && std::abs(targetMovementAngle) > osg::DegreesToRadians(60.0f);
+                    && std::abs(targetMovementAngle) > strafeFrom;
                 if (movementSettings.mIsStrafing)
                     targetMovementAngle = 0;
                 float delta = targetMovementAngle - stats.getSideMovementAngle();
