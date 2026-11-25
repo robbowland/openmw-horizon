@@ -1788,8 +1788,18 @@ namespace MWMechanics
                         startPoint *= (minHitTime - maxAttackTime) / (stopTime - maxAttackTime);
                 }
 
+                // Instead of jumping ahead (a weak attack skipped up to a quarter second of the swing, the weapon
+                // hand leaping 30-50 units across a 0.05 s blend), play that stretch faster from the wind-up's top: the
+                // hit lands at the same moment and the weapon travels its own arc.
+                float releaseSpeed = weapSpeed;
+                if (startPoint > 0.f && startPoint < 0.95f)
+                {
+                    releaseSpeed = weapSpeed / (1.f - startPoint);
+                    startPoint = 0.f;
+                }
+
                 mAnimation->disable(mCurrentWeapon);
-                playBlendedAnimation(mCurrentWeapon, priorityWeapon, MWRender::BlendMask_All, false, weapSpeed,
+                playBlendedAnimation(mCurrentWeapon, priorityWeapon, MWRender::BlendMask_All, false, releaseSpeed,
                     mAttackType + " max attack", mAttackType + ' ' + stopKey, startPoint, 0);
 
                 if (mAttackType == "shoot")
