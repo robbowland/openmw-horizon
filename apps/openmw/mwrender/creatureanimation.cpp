@@ -48,6 +48,7 @@ namespace MWRender
     {
         Animation::addControllers();
         addFootIkController();
+        addPostureController();
     }
 
     osg::Vec3f CreatureAnimation::runAnimation(float duration)
@@ -286,6 +287,7 @@ namespace MWRender
         if (mObjectRoot)
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
         addFootIkController();
+        addPostureController();
     }
 
     osg::Vec3f CreatureWeaponAnimation::runAnimation(float duration)

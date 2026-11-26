@@ -15,6 +15,7 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwmechanics/character.hpp"
+#include "../mwrender/actoranimation.hpp"
 
 #include "context.hpp"
 #include "luamanagerimp.hpp"
@@ -319,6 +320,21 @@ namespace MWLua
                         anim->addWound(position, color, radius);
                 },
                 "addWoundAction");
+        };
+        // local: a posture or gesture over whatever plays: the bone turned in the actor's model space, `degrees` a
+        // vector of degrees about the model's x (pitch), y (roll) and z (yaw) axes, eased in over about `seconds`
+        // (default 0.3; 0: at once); nil eases it back out (Stranger in a Strange Land: race posture and habits)
+        api["setBoneTurn"] = [context](const SelfObject& object, std::string_view bone,
+                                 sol::optional<glm::vec3> degrees, sol::optional<float> seconds) {
+            std::optional<osg::Vec3f> turn;
+            if (degrees)
+                turn = Misc::Convert::toOsg(*degrees);
+            context.mLuaManager->addAction(
+                [object = Object(object), bone = std::string(bone), turn, seconds = seconds.value_or(0.3f)] {
+                    if (auto* anim = dynamic_cast<MWRender::ActorAnimation*>(getShownAnimation(object)))
+                        anim->setBoneTurn(bone, turn, seconds);
+                },
+                "setBoneTurnAction");
         };
         // local: the ground underfoot (openmw-footsteps, each step): {dirt = per-step rate (nil: unknown), mud = 0-1,
         // texture = its texture (the dirt takes its colour)}

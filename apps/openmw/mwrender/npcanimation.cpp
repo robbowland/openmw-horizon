@@ -1176,12 +1176,14 @@ namespace MWRender
             // local: the first-person body's legs (FBA; vanilla first person has none)
             mFootIkFirstPerson = true;
             addFootIkController();
+            addPostureController();
         }
         else if (mViewMode == VM_Normal)
         {
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
             mFootIkFirstPerson = false;
             addFootIkController();
+            addPostureController();
         }
     }
 

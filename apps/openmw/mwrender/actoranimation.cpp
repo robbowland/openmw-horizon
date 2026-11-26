@@ -25,6 +25,7 @@
 #include <components/sceneutil/visitor.hpp>
 
 #include <components/misc/resourcehelpers.hpp>
+#include <components/misc/strings/lower.hpp>
 
 #include <components/settings/values.hpp>
 
@@ -780,6 +781,62 @@ namespace MWRender
             mFootIkHitNormal.assign(legs.size(), osg::Vec3f(0.f, 0.f, 1.f));
             mFootIkProbes.assign(legs.size(), osg::Vec3f());
             mFootIkProbed = false;
+        }
+    }
+
+    void ActorAnimation::addPostureController()
+    {
+        mPosture = nullptr;
+        if (!mPostureState || mPostureState->mTurns.empty())
+            return;
+        auto root = getNodeMap().find("bip01");
+        if (root == getNodeMap().end())
+            return;
+        std::map<std::string, osg::ref_ptr<osg::MatrixTransform>> bones;
+        for (const auto& [name, turn] : mPostureState->mTurns)
+        {
+            auto found = getNodeMap().find(name);
+            if (found != getNodeMap().end())
+                bones[name] = found->second;
+        }
+        if (bones.empty())
+            return;
+        mPosture = new PostureController(mObjectRoot.get(), mPostureState, bones);
+        root->second->addUpdateCallback(mPosture);
+        mActiveControllers.emplace_back(root->second, mPosture);
+    }
+
+    void ActorAnimation::setBoneTurn(std::string_view bone, const std::optional<osg::Vec3f>& degrees, float seconds)
+    {
+        if (!mPostureState)
+            mPostureState = std::make_shared<PostureState>();
+        std::string name = Misc::StringUtils::lowerCase(bone);
+        const bool known = mPostureState->mTurns.count(name) > 0;
+        PostureState::Turn& turn = mPostureState->mTurns[name];
+        turn.mSeconds = std::max(seconds, 0.f);
+        if (degrees)
+        {
+            const osg::Vec3f r = *degrees * static_cast<float>(osg::PI / 180.0);
+            turn.mTarget = osg::Quat(r.x(), osg::Vec3f(1.f, 0.f, 0.f), r.y(), osg::Vec3f(0.f, 1.f, 0.f), r.z(),
+                osg::Vec3f(0.f, 0.f, 1.f));
+        }
+        else
+            turn.mTarget = osg::Quat();
+        if (turn.mSeconds <= 0.f)
+            turn.mCurrent = turn.mTarget;
+        // a new bone needs the controller rebuilt to reach it
+        if (!known || !mPosture)
+        {
+            if (mPosture)
+            {
+                auto root = getNodeMap().find("bip01");
+                if (root != getNodeMap().end())
+                    root->second->removeUpdateCallback(mPosture);
+                mActiveControllers.erase(std::remove_if(mActiveControllers.begin(), mActiveControllers.end(),
+                                             [this](const auto& c) { return c.second == mPosture; }),
+                    mActiveControllers.end());
+            }
+            addPostureController();
         }
     }
 

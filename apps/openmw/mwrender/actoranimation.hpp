@@ -3,6 +3,7 @@
 
 #include <array>
 #include <map>
+#include <optional>
 #include <vector>
 
 #include <osg/MatrixTransform>
@@ -16,6 +17,7 @@
 
 #include "animation.hpp"
 #include "footikcontroller.hpp"
+#include "posturecontroller.hpp"
 
 namespace osg
 {
@@ -71,6 +73,13 @@ namespace MWRender
         // frame after the animation has run, and addFootIkController from addControllers.
         void updateFootIk(float duration);
         void addFootIkController();
+        // local: the posture layer (bone turns from Lua over whatever plays); call from addControllers after foot IK
+        void addPostureController();
+
+    public:
+        /// local: turn a bone in the actor's model space over its animation, `degrees` about the model's x (pitch),
+        /// y (roll) and z (yaw) axes, eased in over about `seconds`; no value eases it back out.
+        void setBoneTurn(std::string_view bone, const std::optional<osg::Vec3f>& degrees, float seconds);
 
     public:
         /// The inventory doll and other previews: no foot IK (they are not in the world).
@@ -128,6 +137,8 @@ namespace MWRender
         osg::ref_ptr<osg::Group> mFootIkParent;
         osg::ref_ptr<osg::MatrixTransform> mFootIkTransform; // lowers the body
         osg::ref_ptr<FootIkController> mFootIk;
+        std::shared_ptr<PostureState> mPostureState;
+        osg::ref_ptr<PostureController> mPosture;
         FootIkKind mFootIkKind = FootIkKind::None;
         std::vector<osg::Vec3f> mFootIkHints; // each leg's bend, from its animation
         std::vector<float> mFootIkGround; // ground under each foot, from the body's ground plane, smoothed
