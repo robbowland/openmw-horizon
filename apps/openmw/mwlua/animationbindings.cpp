@@ -323,7 +323,8 @@ namespace MWLua
         };
         // local: a posture or gesture over whatever plays: the bone turned in the actor's model space, `degrees` a
         // vector of degrees about the model's x (pitch), y (roll) and z (yaw) axes, eased in over about `seconds`
-        // (default 0.3; 0: at once); nil eases it back out (Stranger in a Strange Land: race posture and habits)
+        // (default 0.3; 0: at once); nil eases it back out (Stranger in a Strange Land: race posture and habits).
+        // Pitch: positive bends forward (the chin down), negative leans back (the chest out, the chin up): QA 2026-11-26
         api["setBoneTurn"] = [context](const SelfObject& object, std::string_view bone,
                                  sol::optional<glm::vec3> degrees, sol::optional<float> seconds) {
             std::optional<osg::Vec3f> turn;
