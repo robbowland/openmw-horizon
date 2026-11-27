@@ -473,6 +473,21 @@ namespace MWMechanics
                     mAnimation->showWeapons(true);
             }
         }
+        // A stagger interrupts an NPC's or creature's swing under way, as a knockdown does. Left running (Morrowind's
+        // rule), the swing went on beneath the stagger, could land its blow from an actor seen reeling, and ended the
+        // stagger when it finished (the attack-end cancel in updateWeaponState): a fifth to a third of staggers in an
+        // Arena fight were cut 0.2-0.5 s in. The player keeps Morrowind's rule.
+        else if (isRecovery() && mPtr != getPlayer()
+            && (mUpperBodyState == UpperBodyState::AttackWindUp || mUpperBodyState == UpperBodyState::AttackRelease
+                || mUpperBodyState == UpperBodyState::AttackEnd))
+        {
+            if (!mCurrentWeapon.empty())
+                mAnimation->disable(mCurrentWeapon);
+            mUpperBodyState = UpperBodyState::WeaponEquipped;
+            setAttackingOrSpell(false);
+            if (isWeaponType(mWeaponTypeId))
+                mAnimation->showWeapons(true);
+        }
 
         if (!mAnimation->hasAnimation(mCurrentHit))
         {
