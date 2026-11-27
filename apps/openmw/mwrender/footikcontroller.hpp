@@ -43,6 +43,12 @@ namespace MWRender
 
         std::vector<Leg>& getLegs() { return mLegs; }
         void setActive(bool active) { mActive = active; }
+        bool isActive() const { return mActive; }
+        float getHipDrop() const { return mHipDrop; }
+        /// Take over another controller's leg state (lifts, holds, tilts, what was learnt of the animation) when it is
+        /// rebuilt on the same bones: a fresh one dropped the feet to the bare animation for a frame, several times a
+        /// second in a fight (QA trace 2026-11-26).
+        void takeOver(const FootIkController& previous);
         /// First person: the body's drop goes on the hips (thighs) alone, so the upper body (arms, weapon) stays.
         void setHipDrop(float drop) { mHipDrop = drop; }
 

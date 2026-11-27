@@ -10,6 +10,35 @@ namespace MWRender
     {
     }
 
+    void FootIkController::takeOver(const FootIkController& previous)
+    {
+        mActive = previous.mActive;
+        mHipDrop = previous.mHipDrop;
+        if (previous.mLegs.size() != mLegs.size())
+            return;
+        for (std::size_t i = 0; i < mLegs.size(); ++i)
+        {
+            Leg& leg = mLegs[i];
+            const Leg& old = previous.mLegs[i];
+            if (old.mFront != leg.mFront)
+                continue;
+            // the same leg (legs come left, right, hind before front): a skeleton rebuilt with new bones keeps them
+            leg.mLift = old.mLift;
+            leg.mLiftTarget = old.mLiftTarget;
+            leg.mSlide = old.mSlide;
+            leg.mTilt = old.mTilt;
+            leg.mAnimatedAnkle = old.mAnimatedAnkle;
+            leg.mAnimatedValid = old.mAnimatedValid;
+            leg.mRestHeight = old.mRestHeight;
+            // the hip drop sits on the thigh bone itself
+            if (old.mThigh == leg.mThigh)
+            {
+                leg.mHipOffset = old.mHipOffset;
+                leg.mHipWritten = old.mHipWritten;
+            }
+        }
+    }
+
     osg::Matrix FootIkController::modelMatrix(const osg::Node* node, const osg::Node* modelRoot)
     {
         osg::Matrix matrix;

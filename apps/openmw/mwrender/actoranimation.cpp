@@ -695,6 +695,9 @@ namespace MWRender
 
     void ActorAnimation::addFootIkController()
     {
+        // (kept across a rebuild that found no legs for a moment: the next takes over from the last there was)
+        if (mFootIk)
+            mFootIkLast = mFootIk;
         mFootIk = nullptr;
         if (!mFootIkTransform)
             return;
@@ -771,6 +774,9 @@ namespace MWRender
             for (std::size_t i = 0; i < legs.size(); ++i)
                 legs[i].mBendHint = mFootIkHints[i];
         mFootIk = new FootIkController(mObjectRoot.get(), legs);
+        if (mFootIkLast)
+            mFootIk->takeOver(*mFootIkLast);
+        mFootIkLast = mFootIk;
         root->second->addUpdateCallback(mFootIk);
         mActiveControllers.emplace_back(root->second, mFootIk);
         if (mFootIkGround.size() != legs.size())
@@ -1049,9 +1055,12 @@ namespace MWRender
             leg.mLift = moved ? leg.mLiftTarget
                               : leg.mLift + (leg.mLiftTarget - leg.mLift) * (1.f - std::exp(-duration / 0.07f));
             // Foot locking (after Unreal's foot placement): a foot planted (low, and its animated ankle moving under
-            // 60 units a second in the world, x size; fully lifted from 160) is held where it planted, so it does
-            // not slide when the walk and the animation disagree; it lets go when it lifts or would be pulled more
-            // than 12 units, easing back over about 0.08 s.
+            // 60 units a second in the world, x size; fully lifted from 160) for 0.08 s is held where it planted, so
+            // it does not slide when the walk and the animation disagree; it lets go when it lifts or would be pulled
+            // more than 12 units. Let go, it keeps the speed it had and eases back on a critically damped spring
+            // (about 0.2 s): an ease that starts at full speed jerked the feet four times a second in a fight, where
+            // the actor's speed crosses the threshold all the time (QA trace 2026-11-26: 370 releases in 140 s, the
+            // foot thrown 150 units a second in one frame).
             if (mFootIkKind == FootIkKind::Upright && leg.mAnimatedValid)
             {
                 if (mFootIkLocked.size() != count)
@@ -1060,6 +1069,8 @@ namespace MWRender
                     mFootIkLock.assign(count, osg::Vec3f());
                     mFootIkAnkleWorld.assign(count, osg::Vec3f());
                     mFootIkSlide.assign(count, osg::Vec2f());
+                    mFootIkSlideSpeed.assign(count, osg::Vec2f());
+                    mFootIkPlantTime.assign(count, 0.f);
                 }
                 const osg::Vec3f ankle = leg.mAnimatedAnkle * mFootIkToWorld;
                 osg::Vec3f step = ankle - mFootIkAnkleWorld[i];
@@ -1069,12 +1080,17 @@ namespace MWRender
                 const float still
                     = 1.f - std::clamp((speed - 60.f * scale) / (100.f * scale), 0.f, 1.f);
                 const float plant = planted[i] * still;
+                mFootIkPlantTime[i] = plant > 0.9f ? mFootIkPlantTime[i] + duration : 0.f;
                 if (moved)
                     mFootIkLocked[i] = 0;
-                else if (!mFootIkLocked[i] && plant > 0.9f)
+                else if (!mFootIkLocked[i] && mFootIkPlantTime[i] >= 0.08f && mFootIkSlide[i].length() < 1.5f * scale
+                    && mFootIkSlideSpeed[i].length() < 20.f * scale)
                 {
+                    // once the eased foot has nearly settled (a moving foot stopped dead jerks), held where it is
+                    // shown (a foot still easing back would snap to the bare animation)
                     mFootIkLocked[i] = 1;
-                    mFootIkLock[i] = ankle;
+                    mFootIkLock[i] = ankle
+                        + mFootIkToWorld.getRotate() * osg::Vec3f(mFootIkSlide[i].x(), mFootIkSlide[i].y(), 0.f);
                 }
                 osg::Vec3f pull;
                 if (mFootIkLocked[i])
@@ -1089,11 +1105,33 @@ namespace MWRender
                 }
                 const osg::Vec3f pullModel = toModel * pull;
                 const osg::Vec2f target(pullModel.x(), pullModel.y());
-                // held exactly while locked; eased back once let go
-                if (mFootIkLocked[i])
+                // held exactly while locked (its rate kept); let go, a critically damped spring from that rate
+                // (the exact step: x' = (x + (v + w x) t) e^-wt, v' = (v - w (v + w x) t) e^-wt)
+                const osg::Vec2f before = mFootIkSlide[i];
+                if (moved)
+                {
                     mFootIkSlide[i] = target;
-                else
-                    mFootIkSlide[i] += (target - mFootIkSlide[i]) * (1.f - std::exp(-duration / 0.08f));
+                    mFootIkSlideSpeed[i] = osg::Vec2f();
+                }
+                else if (mFootIkLocked[i])
+                {
+                    mFootIkSlide[i] = target;
+                    osg::Vec2f rate = duration > 0.f ? (target - before) / duration : osg::Vec2f();
+                    const float most = 200.f * scale; // a pull that jumps (a lock taken) is not a speed
+                    if (rate.length() > most)
+                        rate *= most / rate.length();
+                    mFootIkSlideSpeed[i] = rate;
+                }
+                else if (duration > 0.f)
+                {
+                    constexpr float w = 20.f;
+                    const osg::Vec2f x = before - target;
+                    const osg::Vec2f v = mFootIkSlideSpeed[i];
+                    const osg::Vec2f k = v + x * w;
+                    const float e = std::exp(-w * duration);
+                    mFootIkSlide[i] = target + (x + k * duration) * e;
+                    mFootIkSlideSpeed[i] = (v - k * (w * duration)) * e;
+                }
                 leg.mSlide = mFootIkSlide[i] * mFootIkWeight;
             }
             else
@@ -1127,11 +1165,13 @@ namespace MWRender
         if (trace != nullptr && mPtr.getCellRef().getRefId() == ESM::RefId::stringRefId(trace))
         {
             Log log(Debug::Info);
-            log << "FootIkTrace " << mFootIkAge << " z " << origin.z() << " drop " << mFootIkDrop;
+            log << "FootIkTrace " << mFootIkAge << " z " << origin.z() << " drop " << mFootIkDrop << " w "
+                << mFootIkWeight << " g " << (world->isOnGround(mPtr) ? 1 : 0) << " yaw " << yaw;
             for (std::size_t i = 0; i < count; ++i)
             {
                 log << " | " << mFootIkGround[i] << " " << legs[i].mLift << " "
-                    << legs[i].mAnimatedAnkle.z() - legs[i].mRestHeight;
+                    << legs[i].mAnimatedAnkle.z() - legs[i].mRestHeight << " p " << planted[i] << " s "
+                    << legs[i].mSlide.length();
                 // foot locking: locked, the animated ankle and where the foot is held (world x y)
                 if (i < mFootIkLocked.size())
                 {

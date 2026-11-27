@@ -137,6 +137,7 @@ namespace MWRender
         osg::ref_ptr<osg::Group> mFootIkParent;
         osg::ref_ptr<osg::MatrixTransform> mFootIkTransform; // lowers the body
         osg::ref_ptr<FootIkController> mFootIk;
+        osg::ref_ptr<FootIkController> mFootIkLast; // the last one built: a rebuilt one takes over its legs
         std::shared_ptr<PostureState> mPostureState;
         osg::ref_ptr<PostureController> mPosture;
         FootIkKind mFootIkKind = FootIkKind::None;
@@ -157,6 +158,8 @@ namespace MWRender
         std::vector<osg::Vec3f> mFootIkLock; // world
         std::vector<osg::Vec3f> mFootIkAnkleWorld; // the animated ankle last frame, world
         std::vector<osg::Vec2f> mFootIkSlide; // model space, eased
+        std::vector<osg::Vec2f> mFootIkSlideSpeed; // its rate of change (units a second): kept when a lock lets go
+        std::vector<float> mFootIkPlantTime; // how long each foot has been planted and still, up to the lock
         float mFootIkProbeYaw = 0.f;
         float mFootIkWeight = 0.f;
         float mFootIkDrop = 0.f; // the lowering now applied
