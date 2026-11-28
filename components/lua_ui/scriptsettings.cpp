@@ -3,6 +3,9 @@
 #include <map>
 #include <sol/sol.hpp>
 
+#include <components/debug/debuglog.hpp>
+#include <components/lua/luastate.hpp>
+
 #include "adapter.hpp"
 #include "element.hpp"
 #include "registerscriptsettings.hpp"
@@ -57,7 +60,25 @@ namespace LuaUi
         auto element = options.get_or<std::shared_ptr<Element>>("element", nullptr);
         if (!element)
         {
-            auto layout = options.get<sol::table>("layout");
+            // A page can be built when it is first shown: its options' render function sets its layout. The settings
+            // menu builds every mod's groups this way, rather than all of them whenever the game starts or loads.
+            sol::object render = options["render"];
+            if (render.is<sol::function>())
+            {
+                try
+                {
+                    LuaUtil::call(render.as<sol::protected_function>());
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Error) << "Failed to render a script settings page: " << e.what();
+                    return;
+                }
+            }
+            sol::object layoutObject = options["layout"];
+            if (!layoutObject.is<sol::table>())
+                return;
+            auto layout = layoutObject.as<sol::table>();
             element = Element::make(std::move(layout), true, std::nullopt);
             element->create();
             options["element"] = std::move(element);

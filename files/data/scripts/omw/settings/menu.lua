@@ -281,6 +281,18 @@ end
 
 local function renderPage(page, options)
     local l10n = core.l10n(page.l10n)
+    options.name = l10n(page.name)
+    options.searchHints = generateSearchHints(page)
+    if not options.element and not options.rendered then
+        -- Build the groups when the page is first shown (the engine calls render, then reads the layout): building
+        -- every mod's groups whenever the game starts or a save loads cost seconds with a few hundred mods.
+        options.layout = nil
+        options.render = function()
+            options.rendered = true
+            renderPage(page, options)
+        end
+        return
+    end
     local sortedGroups = {}
     for _, group in pairs(groups[page.key]) do
         table.insert(sortedGroups, group)
@@ -348,8 +360,6 @@ local function renderPage(page, options)
             bigSpacer,
         },
     }
-    options.name = l10n(page.name)
-    options.searchHints = generateSearchHints(page)
     if options.element then
         options.element.layout = layout
         options.element:update()
@@ -375,6 +385,7 @@ local function onSettingChanged(global)
             return
         end
 
+        if not groupElement then return end -- its page is not built yet: it reads the value when it is
         local value = common.getSection(global, group.key):getCopy(settingKey)
         local settingsContent = groupElement.layout.content.settings.content
         auxUi.deepDestroy(settingsContent[settingKey]) -- support setting renderers which return UI elements
@@ -407,6 +418,7 @@ local function onGroupRegistered(global, key)
             local value = common.getSection(global, group.key):getCopy(settingKey)
 
             local element = groupElements[group.page][group.key]
+            if not element then return end -- its page is not built yet: it reads the argument when it is
             local settingsContent = element.layout.content.settings.content
             settingsContent[settingKey] = renderSetting(group, group.settings[settingKey], value, global)
             element:update()
