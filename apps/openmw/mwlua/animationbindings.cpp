@@ -337,6 +337,25 @@ namespace MWLua
                 },
                 "setBoneTurnAction");
         };
+        // local: how a creature moves sideways: "auto" (turns to the way it moves only without side-step clips),
+        // "turn" (always: an orbit, its head on its target) or "step" (side-steps facing its target, given the clips)
+        api["setSideStepStyle"] = [context](const SelfObject& object, std::string_view style) {
+            MWRender::Animation::SideStepStyle value;
+            if (style == "auto")
+                value = MWRender::Animation::SideStepStyle::Auto;
+            else if (style == "turn")
+                value = MWRender::Animation::SideStepStyle::Turn;
+            else if (style == "step")
+                value = MWRender::Animation::SideStepStyle::Step;
+            else
+                throw std::runtime_error("setSideStepStyle: expected \"auto\", \"turn\" or \"step\"");
+            context.mLuaManager->addAction(
+                [object = Object(object), value] {
+                    if (MWRender::Animation* anim = getShownAnimation(object))
+                        anim->setSideStepStyle(value);
+                },
+                "setSideStepStyleAction");
+        };
         // local: the ground underfoot (openmw-footsteps, each step): {dirt = per-step rate (nil: unknown), mud = 0-1,
         // texture = its texture (the dirt takes its colour)}
         api["setGround"] = [context](const SelfObject& object, const sol::table& options) {

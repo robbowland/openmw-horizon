@@ -2119,8 +2119,10 @@ namespace MWMechanics
             // of the 1,025 creature clip sets in a large load order have none). It turns to the way it moves instead:
             // the root takes the turn and the forward clip plays, the spine takes part of it back towards the facing,
             // and the head keeps its target (head tracking's window follows the upper body).
+            const MWRender::Animation::SideStepStyle sideStepStyle = mAnimation->getSideStepStyle();
             const bool creatureTurns = !isBiped && turnToMovementDirection && !isPlayer
-                && !mAnimation->hasAnimation("walkleft") && !mAnimation->hasAnimation("runleft");
+                && (sideStepStyle == MWRender::Animation::SideStepStyle::Turn
+                    || (!mAnimation->hasAnimation("walkleft") && !mAnimation->hasAnimation("runleft")));
             if ((!isBiped && !creatureTurns) || !turnToMovementDirection || isFirstPersonPlayer)
             {
                 movementSettings.mIsStrafing = std::abs(vec.x()) > std::abs(vec.y()) * 2;

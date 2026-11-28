@@ -111,6 +111,16 @@ namespace MWRender
     class Animation
     {
     public:
+        // How a creature moves sideways (horizon): Auto turns to the way it moves only without side-step clips; Turn
+        // always (an orbit, the head on its target); Step side-steps facing its target when it has the clips. Set from
+        // Lua (animation.setSideStepStyle) so combat AI can vary creatures; reset with the animation.
+        enum class SideStepStyle
+        {
+            Auto,
+            Turn,
+            Step,
+        };
+
         using BlendMask = MWRender::BlendMask;
         using BoneGroup = MWRender::BoneGroup;
         using AnimPriority = MWRender::AnimPriority;
@@ -280,6 +290,7 @@ namespace MWRender
         osg::ref_ptr<RotateController> mSpineController;
         osg::ref_ptr<RotateController> mRootController;
         float mHeadYawRadians;
+        SideStepStyle mSideStepStyle{ SideStepStyle::Auto };
         float mHeadPitchRadians;
         float mUpperBodyYawRadians;
         float mLegsYawRadians;
@@ -562,6 +573,9 @@ namespace MWRender
         virtual void setHeadYaw(float yawRadians);
         virtual float getHeadPitch() const;
         virtual float getHeadYaw() const;
+
+        void setSideStepStyle(SideStepStyle style) { mSideStepStyle = style; }
+        SideStepStyle getSideStepStyle() const { return mSideStepStyle; }
 
         virtual void setUpperBodyYawRadians(float v) { mUpperBodyYawRadians = v; }
         virtual void setLegsYawRadians(float v) { mLegsYawRadians = v; }
