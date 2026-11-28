@@ -2169,6 +2169,20 @@ namespace MWMechanics
                 mAnimation->setUpperBodyYawRadians(mAnimation->getUpperBodyYawRadians() + mAnimation->getHeadYaw() / 2);
 
             speed = cls.getCurrentSpeed(mPtr);
+            // A creature with its own side-step clips steps sideways at their pace: side-steps cover less ground per
+            // stride than walking forward (generated ones 0.4-0.6 of it), and played fast enough for full speed the
+            // legs blurred. It moves sideways at forward speed times the clips' root speed over the forward walk's.
+            if (!isBiped && movementSettings.mIsStrafing && cls.getType() == ESM::Creature::sRecordId)
+            {
+                if (mCreatureSideStepPace < 0.f)
+                {
+                    const float forward = mAnimation->getVelocity("walkforward");
+                    const float side = std::min(mAnimation->getVelocity("walkleft"), mAnimation->getVelocity("walkright"));
+                    mCreatureSideStepPace = (forward > 1.f && side > 1.f) ? std::min(1.f, side / forward) : 0.f;
+                }
+                if (mCreatureSideStepPace > 0.f)
+                    speed *= mCreatureSideStepPace;
+            }
             vec.x() *= speed;
             vec.y() *= speed;
 

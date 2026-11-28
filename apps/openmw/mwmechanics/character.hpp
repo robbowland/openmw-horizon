@@ -198,6 +198,9 @@ namespace MWMechanics
         bool mCastingScriptedSpell{ false };
 
         bool mIsMovingBackward{ false };
+        // A creature's side-step pace against its forward walk (its side clips' root speed over the forward clip's),
+        // measured once: < 0 not yet, 0 no side clips
+        float mCreatureSideStepPace{ -1.f };
         osg::Vec2f mSmoothedSpeed;
 
         std::string_view getMovementBasedAttackType() const;
