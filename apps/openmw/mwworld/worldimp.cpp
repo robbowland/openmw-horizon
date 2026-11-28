@@ -2203,7 +2203,7 @@ namespace MWWorld
 
     bool World::isSwimming(const MWWorld::ConstPtr& object) const
     {
-        return isUnderwater(object, mSwimHeightScale);
+        return isUnderwater(object, object.getClass().getSwimHeightScale(object));
     }
 
     bool World::isWading(const MWWorld::ConstPtr& object) const

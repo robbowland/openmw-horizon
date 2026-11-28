@@ -676,6 +676,19 @@ namespace MWClass
         return animation != nullptr && animation->hasAnimation("swimwalkforward");
     }
 
+    float Creature::getSwimHeightScale(const MWWorld::ConstPtr& ptr) const
+    {
+        const float scale = Actor::getSwimHeightScale(ptr);
+        // fSwimHeightScale (0.9) is a person's: water nearly to the top of the head before they swim, head out
+        // after. A land animal swimming through its swim clips leaves the bottom once the water reaches its chest and
+        // floats with its head and the top of its back out: 0.7 of its height, head up (a nix-hound waded on tiptoe
+        // in water over its back, and swam only where it lost the bottom).
+        if (!isFlagBitSet(ptr, static_cast<ESM::Creature::Flags>(ESM::Creature::Swims | ESM::Creature::Bipedal))
+            && canSwim(ptr))
+            return scale * (0.7f / 0.9f);
+        return scale;
+    }
+
     bool Creature::canWalk(const MWWorld::ConstPtr& ptr) const
     {
         return isFlagBitSet(ptr, static_cast<ESM::Creature::Flags>(ESM::Creature::Walks | ESM::Creature::Bipedal));

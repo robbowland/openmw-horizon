@@ -4,6 +4,7 @@
 
 #include <components/esm/defs.hpp>
 #include <components/esm3/loadench.hpp>
+#include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadsoun.hpp>
 #include <components/misc/resourcehelpers.hpp>
@@ -431,6 +432,15 @@ namespace MWWorld
     bool Class::canSwim(const ConstPtr& ptr) const
     {
         return false;
+    }
+
+    float Class::getSwimHeightScale(const ConstPtr& ptr) const
+    {
+        return MWBase::Environment::get()
+            .getESMStore()
+            ->get<ESM::GameSetting>()
+            .find("fSwimHeightScale")
+            ->mValue.getFloat();
     }
 
     bool Class::canWalk(const ConstPtr& ptr) const

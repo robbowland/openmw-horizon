@@ -344,6 +344,10 @@ namespace MWWorld
         virtual bool isBipedal(const MWWorld::ConstPtr& ptr) const;
         virtual bool canFly(const MWWorld::ConstPtr& ptr) const;
         virtual bool canSwim(const MWWorld::ConstPtr& ptr) const;
+
+        /// How much of its height water must cover before the actor swims, and how low it then floats (default:
+        /// the fSwimHeightScale GMST).
+        virtual float getSwimHeightScale(const MWWorld::ConstPtr& ptr) const;
         virtual bool canWalk(const MWWorld::ConstPtr& ptr) const;
         bool isPureWaterCreature(const MWWorld::ConstPtr& ptr) const;
         bool isPureFlyingCreature(const MWWorld::ConstPtr& ptr) const;

@@ -887,11 +887,7 @@ namespace MWPhysics
         , mCollisionObject(actor.getCollisionObject())
         , mSwimLevel(waterlevel
               - (actor.getRenderingHalfExtents().z() * 2
-                  * MWBase::Environment::get()
-                        .getESMStore()
-                        ->get<ESM::GameSetting>()
-                        .find("fSwimHeightScale")
-                        ->mValue.getFloat()))
+                  * actor.getPtr().getClass().getSwimHeightScale(actor.getPtr())))
         , mSlowFall(slowFall)
         , mRotation()
         , mMovement(actor.velocity())
