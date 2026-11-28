@@ -683,10 +683,16 @@ namespace MWClass
         // after. A land animal swimming through its swim clips leaves the bottom once the water reaches its chest and
         // floats with its head and the top of its back out: 0.7 of its height, head up (a nix-hound waded on tiptoe
         // in water over its back, and swam only where it lost the bottom).
-        if (!isFlagBitSet(ptr, static_cast<ESM::Creature::Flags>(ESM::Creature::Swims | ESM::Creature::Bipedal))
-            && canSwim(ptr))
+        if (swimsAtSurface(ptr))
             return scale * (0.7f / 0.9f);
         return scale;
+    }
+
+    bool Creature::swimsAtSurface(const MWWorld::ConstPtr& ptr) const
+    {
+        // a land creature swimming only through its swim clips (no Swims or Bipedal flag): it paddles at the surface
+        return !isFlagBitSet(ptr, static_cast<ESM::Creature::Flags>(ESM::Creature::Swims | ESM::Creature::Bipedal))
+            && canSwim(ptr);
     }
 
     bool Creature::canWalk(const MWWorld::ConstPtr& ptr) const

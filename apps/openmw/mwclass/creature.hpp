@@ -119,6 +119,8 @@ namespace MWClass
         bool canSwim(const MWWorld::ConstPtr& ptr) const override;
 
         float getSwimHeightScale(const MWWorld::ConstPtr& ptr) const override;
+
+        bool swimsAtSurface(const MWWorld::ConstPtr& ptr) const override;
         bool canWalk(const MWWorld::ConstPtr& ptr) const override;
 
         float getSkill(const MWWorld::Ptr& ptr, ESM::RefId id) const override;

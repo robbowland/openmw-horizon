@@ -165,6 +165,14 @@ namespace MWPhysics
         {
             velocity = osg::Vec3f(0, 0, 1) * 25;
         }
+        else if (actor.mPosition.z() < swimlevel && actor.mSurfaceSwimmer && !actor.mFlying)
+        {
+            // A land animal swimming paddles along the surface: its pitch (the AI's aim at a target below it) is
+            // not a dive, and it floats back up to its swim level when below it (a wolf following the player into
+            // the sea sank 50 units along its pitch).
+            velocity = osg::Quat(actor.mRotation.y(), osg::Vec3f(0, 0, -1)) * actor.mMovement;
+            velocity.z() = std::min((swimlevel - actor.mPosition.z()) * 4.f, 100.f);
+        }
         else if (actor.mPosition.z() < swimlevel || actor.mFlying)
         {
             velocity = (osg::Quat(actor.mRotation.x(), osg::Vec3f(-1, 0, 0))

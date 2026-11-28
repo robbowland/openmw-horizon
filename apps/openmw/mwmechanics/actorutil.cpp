@@ -45,7 +45,9 @@ namespace MWMechanics
     bool canActorMoveByZAxis(const MWWorld::Ptr& actor)
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        return (actor.getClass().canSwim(actor) && world->isSwimming(actor)) || world->isFlying(actor);
+        // a land animal swimming paddles at the surface: it follows its target over the water, never down into it
+        return (actor.getClass().canSwim(actor) && world->isSwimming(actor) && !actor.getClass().swimsAtSurface(actor))
+            || world->isFlying(actor);
     }
 
     bool hasWaterWalking(const MWWorld::Ptr& actor)

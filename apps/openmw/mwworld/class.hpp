@@ -348,6 +348,9 @@ namespace MWWorld
         /// How much of its height water must cover before the actor swims, and how low it then floats (default:
         /// the fSwimHeightScale GMST).
         virtual float getSwimHeightScale(const MWWorld::ConstPtr& ptr) const;
+
+        /// Swims only at the surface: a land animal paddling, which neither dives nor climbs through water.
+        virtual bool swimsAtSurface(const MWWorld::ConstPtr& ptr) const { return false; }
         virtual bool canWalk(const MWWorld::ConstPtr& ptr) const;
         bool isPureWaterCreature(const MWWorld::ConstPtr& ptr) const;
         bool isPureFlyingCreature(const MWWorld::ConstPtr& ptr) const;
