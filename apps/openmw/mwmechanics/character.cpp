@@ -2115,7 +2115,13 @@ namespace MWMechanics
             bool canMove = cls.getMaxSpeed(mPtr) > 0;
             const bool turnToMovementDirection = Settings::game().mTurnToMovementDirection;
             const bool isBiped = mPtr.getClass().isBipedal(mPtr);
-            if (!isBiped || !turnToMovementDirection || isFirstPersonPlayer)
+            // A creature with no side-step clips has nothing to play moving sideways and slid in its idle pose (1,003
+            // of the 1,025 creature clip sets in a large load order have none). It turns to the way it moves instead:
+            // the root takes the turn and the forward clip plays, the spine takes part of it back towards the facing,
+            // and the head keeps its target (head tracking's window follows the upper body).
+            const bool creatureTurns = !isBiped && turnToMovementDirection && !isPlayer
+                && !mAnimation->hasAnimation("walkleft") && !mAnimation->hasAnimation("runleft");
+            if ((!isBiped && !creatureTurns) || !turnToMovementDirection || isFirstPersonPlayer)
             {
                 movementSettings.mIsStrafing = std::abs(vec.x()) > std::abs(vec.y()) * 2;
                 stats.setSideMovementAngle(0);
@@ -2128,8 +2134,12 @@ namespace MWMechanics
                 // flicked combat actors between the walk and the strafe clips every few frames while they sidestepped
                 // and turned to face their target (measured: forward/side switches clustered at 50-79 degrees).
                 const float strafeFrom = osg::DegreesToRadians(movementSettings.mIsStrafing ? 55.0f : 65.0f);
-                movementSettings.mIsStrafing = (stats.getDrawState() != MWMechanics::DrawState::Nothing || inwater)
+                movementSettings.mIsStrafing = !creatureTurns
+                    && (stats.getDrawState() != MWMechanics::DrawState::Nothing || inwater)
                     && std::abs(targetMovementAngle) > strafeFrom;
+                // a creature's attack is its whole body: it turns back to face its target to strike
+                if (creatureTurns && isAttackingOrSpell())
+                    targetMovementAngle = 0;
                 if (movementSettings.mIsStrafing)
                     targetMovementAngle = 0;
                 float delta = targetMovementAngle - stats.getSideMovementAngle();
@@ -2148,11 +2158,14 @@ namespace MWMechanics
             }
 
             mAnimation->setLegsYawRadians(stats.getSideMovementAngle());
-            if (stats.getDrawState() == MWMechanics::DrawState::Nothing || inwater)
+            if (creatureTurns)
+                // most of the turn stays in the body, so the forward gait reads as one; the front curves back
+                mAnimation->setUpperBodyYawRadians(stats.getSideMovementAngle() * 0.6f);
+            else if (stats.getDrawState() == MWMechanics::DrawState::Nothing || inwater)
                 mAnimation->setUpperBodyYawRadians(stats.getSideMovementAngle() / 2);
             else
                 mAnimation->setUpperBodyYawRadians(stats.getSideMovementAngle() / 4);
-            if (smoothMovement && !isPlayer && !inwater)
+            if (smoothMovement && !isPlayer && !inwater && !creatureTurns)
                 mAnimation->setUpperBodyYawRadians(mAnimation->getUpperBodyYawRadians() + mAnimation->getHeadYaw() / 2);
 
             speed = cls.getCurrentSpeed(mPtr);
