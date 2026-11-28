@@ -1,6 +1,7 @@
 #include "element.hpp"
 
 #include <MyGUI_Gui.h>
+#include <MyGUI_WidgetManager.h>
 
 #include "components/settings/values.hpp"
 #include "content.hpp"
@@ -271,6 +272,12 @@ namespace LuaUi
         element->destroy();
         sMenuElements.erase(element);
         sGameElements.erase(element);
+        // MyGUI deletes destroyed widgets at the next frame start, and checks each widget it is given against every
+        // widget still waiting. Erasing many elements in one frame made that quadratic: every settings page is
+        // rebuilt when a save is loaded in game (159k widgets, 3.9 s per load with a few hundred mods). Elements are
+        // erased from Lua's delayed actions and the interface clears, never from their own widgets' events, so their
+        // widgets can go at once.
+        MyGUI::WidgetManager::getInstance()._deleteDelayWidgets();
     }
 
     const std::vector<std::string_view>& Element::allLayoutProperties()
