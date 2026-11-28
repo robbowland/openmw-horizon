@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include <components/debug/debuglog.hpp>
+#include <components/loadinglistener/loadinglistener.hpp>
 
 #include <components/vfs/bsaarchive.hpp>
 #include <components/vfs/filesystemarchive.hpp>
@@ -20,7 +22,8 @@ namespace VFS
 {
 
     void registerArchives(VFS::Manager* vfs, const Files::Collections& collections,
-        const std::vector<std::string>& archives, bool useLooseFiles, const ToUTF8::StatelessUtf8Encoder* encoder)
+        const std::vector<std::string>& archives, bool useLooseFiles, const ToUTF8::StatelessUtf8Encoder* encoder,
+        Loading::Listener* listener)
     {
         const Files::PathContainer& dataDirs = collections.getPaths();
 
@@ -32,6 +35,8 @@ namespace VFS
                 const auto archivePath = collections.getPath(*archive);
                 Log(Debug::Info) << "Adding BSA archive " << archivePath;
                 vfs->addArchive(makeBsaArchive(archivePath, encoder));
+                if (listener != nullptr)
+                    listener->increaseProgress();
             }
             else
             {
@@ -52,31 +57,58 @@ namespace VFS
             }
             // Scanning the folders is most of the time with many data directories (local: 1,747 took 8 s on one
             // thread): scan them on several threads, then add them in their order. The first folder that fails in that
-            // order throws, as before.
+            // order throws, as before. The listener pumps the window's events and draws the loading logo, so it stays
+            // on this thread: the scanners only count the files they find, and this thread passes the count on.
+            struct FoundCounter final : Loading::Listener
+            {
+                std::atomic<std::size_t>& mFound;
+                explicit FoundCounter(std::atomic<std::size_t>& found)
+                    : mFound(found)
+                {
+                }
+                void increaseProgress(std::size_t increase = 1) override { mFound += increase; }
+            };
+            std::atomic<std::size_t> found{ 0 };
+            FoundCounter counter(found);
             std::vector<std::unique_ptr<FileSystemArchive>> scanned(dirs.size());
             std::vector<std::exception_ptr> errors(dirs.size());
             std::atomic<std::size_t> next{ 0 };
+            std::atomic<std::size_t> running{ 0 };
             const auto scan = [&] {
                 for (std::size_t i = next++; i < dirs.size(); i = next++)
                 {
                     try
                     {
-                        scanned[i] = std::make_unique<FileSystemArchive>(dirs[i]);
+                        scanned[i] = std::make_unique<FileSystemArchive>(dirs[i], &counter);
                     }
                     catch (...)
                     {
                         errors[i] = std::current_exception();
                     }
                 }
+                --running;
             };
             const std::size_t threads
                 = std::min<std::size_t>(std::clamp(std::thread::hardware_concurrency(), 1u, 8u), dirs.size());
             std::vector<std::thread> helpers;
-            for (std::size_t t = 1; t < threads; ++t)
+            running = threads;
+            for (std::size_t t = 0; t < threads; ++t)
                 helpers.emplace_back(scan);
-            scan();
+            std::size_t reported = 0;
+            while (listener != nullptr && running > 0)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                const std::size_t now = found;
+                if (now > reported)
+                {
+                    listener->increaseProgress(now - reported);
+                    reported = now;
+                }
+            }
             for (std::thread& helper : helpers)
                 helper.join();
+            if (listener != nullptr && found > reported)
+                listener->increaseProgress(found - reported);
             for (std::size_t i = 0; i < dirs.size(); ++i)
             {
                 if (errors[i])
