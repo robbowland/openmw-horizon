@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <future>
@@ -1361,6 +1362,27 @@ void OMW::Engine::go()
     Settings::Manager::saveUser(mCfgMgr.getUserConfigPath() / "settings.cfg");
     Settings::ShaderManager::get().save();
     mLuaManager->savePermanentStorage(mCfgMgr.getUserConfigPath());
+
+    if (std::getenv("OPENMW_FULL_TEARDOWN") == nullptr)
+        exitWithoutTeardown();
+}
+
+void OMW::Engine::exitWithoutTeardown()
+{
+    // Everything kept between runs is saved by now: the user settings, shader settings and Lua storage above, and the
+    // input bindings here (the input manager's destructor saved them). The rest of ~Engine only frees memory and OS
+    // resources, which the exit frees at once, and in a town it took 10-15 s: MyGUI checks each Lua UI widget it
+    // deletes against every widget still awaiting deletion (emptied once a frame, and no frame runs now), so deleting
+    // every mod's settings page was quadratic; then the world's animations, the terrain tree and the GL objects. The
+    // navmesh cache is SQLite in WAL mode: a write cut off by the exit is rolled back when it is next opened.
+    if (mScreenCaptureOperation != nullptr)
+        mScreenCaptureOperation->stop();
+    if (mInputManager != nullptr)
+        static_cast<MWBase::InputManager&>(*mInputManager).saveBindings();
+    SDL_SetRelativeMouseMode(SDL_FALSE);
+    Log(Debug::Info) << "Quitting peacefully.";
+    std::fflush(nullptr);
+    std::_Exit(0);
 }
 
 void OMW::Engine::setCompileAll(bool all)

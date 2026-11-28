@@ -208,6 +208,10 @@ namespace OMW
         void createWindow();
         void setWindowIcon();
 
+        /// After the main loop, with settings and Lua storage saved: save the input bindings and leave without
+        /// destroying the subsystems (OPENMW_FULL_TEARDOWN=1 keeps the teardown).
+        [[noreturn]] void exitWithoutTeardown();
+
     public:
         Engine(Files::ConfigurationManager& configurationManager);
         virtual ~Engine();
