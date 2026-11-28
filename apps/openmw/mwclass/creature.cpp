@@ -30,6 +30,7 @@
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwrender/animation.hpp"
 
 #include "../mwlua/localscripts.hpp"
 
@@ -666,7 +667,13 @@ namespace MWClass
 
     bool Creature::canSwim(const MWWorld::ConstPtr& ptr) const
     {
-        return isFlagBitSet(ptr, static_cast<ESM::Creature::Flags>(ESM::Creature::Swims | ESM::Creature::Bipedal));
+        if (isFlagBitSet(ptr, static_cast<ESM::Creature::Flags>(ESM::Creature::Swims | ESM::Creature::Bipedal)))
+            return true;
+        // A land creature given swim clips (horizon: Creature Side-Steps paddles those that swim by lore - nix-hounds,
+        // wolves, bears, guar...) swims too: the AI paths it into water and keeps it pursuing there. Records can't be
+        // changed per actor from Lua, and a patch plugin would shadow every mod's creature record.
+        const MWRender::Animation* animation = MWBase::Environment::get().getWorld()->getAnimation(ptr);
+        return animation != nullptr && animation->hasAnimation("swimwalkforward");
     }
 
     bool Creature::canWalk(const MWWorld::ConstPtr& ptr) const
