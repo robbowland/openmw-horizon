@@ -179,6 +179,9 @@ namespace MWWorld
 
         void updateNavigator();
 
+        // A cell change's discarded movement: every actor's queued movement and this frame's physics step.
+        void discardMovements();
+
         void updateNavigatorObject(
             const MWPhysics::Object& object, const DetourNavigator::UpdateGuard* navigatorUpdateGuard = nullptr);
 
@@ -355,7 +358,7 @@ namespace MWWorld
         ///< Move to interior cell.
         ///< @param changeEvent If false, do not trigger cell change flag or detect worldspace changes
 
-        void discardMovements() override;
+        void discardMovement(const MWWorld::Ptr& actor) override;
 
         void changeToCell(const ESM::RefId& cellId, const ESM::Position& position, bool adjustPlayerPos,
             bool changeEvent = true) override;

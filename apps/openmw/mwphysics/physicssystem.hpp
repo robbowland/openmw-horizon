@@ -249,6 +249,10 @@ namespace MWPhysics
         /// Clear the queued movements list without applying.
         void clearQueuedMovement();
 
+        /// Clear one actor's queued movement and leave it out of the next physics step: a cell change's discarded
+        /// movement for that actor alone.
+        void discardMovement(const MWWorld::Ptr& ptr);
+
         /// Return true if \a actor has been standing on \a object in this frame
         /// This will trigger whenever the object is directly below the actor.
         /// It doesn't matter if the actor is stationary or moving.

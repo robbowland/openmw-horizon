@@ -635,6 +635,16 @@ namespace MWPhysics
         }
     }
 
+    void PhysicsSystem::discardMovement(const MWWorld::Ptr& ptr)
+    {
+        const auto found = mActors.find(ptr.mRef);
+        if (found == mActors.end())
+            return;
+        found->second->setVelocity(osg::Vec3f());
+        found->second->setInertialForce(osg::Vec3f());
+        found->second->holdNextStep();
+    }
+
     void PhysicsSystem::prepareSimulation(bool willSimulate, std::vector<Simulation>& simulations)
     {
         assert(simulations.empty());
@@ -642,7 +652,7 @@ namespace MWPhysics
         const MWBase::World* world = MWBase::Environment::get().getWorld();
         for (const auto& [ref, physicActor] : mActors)
         {
-            if (!physicActor->isActive())
+            if (!physicActor->isActive() || physicActor->takeHoldNextStep())
                 continue;
 
             auto ptr = physicActor->getPtr();

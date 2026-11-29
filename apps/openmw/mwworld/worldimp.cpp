@@ -879,6 +879,11 @@ namespace MWWorld
         mDiscardMovements = true;
     }
 
+    void World::discardMovement(const MWWorld::Ptr& actor)
+    {
+        mPhysics->discardMovement(actor);
+    }
+
     void World::changeToInteriorCell(
         const std::string_view cellName, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent)
     {

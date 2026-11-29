@@ -1,6 +1,7 @@
 #ifndef OPENMW_MWPHYSICS_ACTOR_H
 #define OPENMW_MWPHYSICS_ACTOR_H
 
+#include <utility>
 #include <memory>
 #include <mutex>
 
@@ -150,6 +151,10 @@ namespace MWPhysics
 
         void setActive(bool value) { mActive = value; }
 
+        // Leave the actor out of the next physics step: its position, ground state and inertia stay as they are.
+        void holdNextStep() { mHoldNextStep = true; }
+        bool takeHoldNextStep() { return std::exchange(mHoldNextStep, false); }
+
         DetourNavigator::CollisionShapeType getCollisionShapeType() const { return mCollisionShapeType; }
 
     private:
@@ -181,6 +186,7 @@ namespace MWPhysics
         osg::Vec3f mScale;
         osg::Vec3f mPositionOffset;
         bool mSkipSimulation = true;
+        bool mHoldNextStep = false;
         mutable std::mutex mPositionMutex;
 
         unsigned int mStuckFrames;

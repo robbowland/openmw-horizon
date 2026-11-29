@@ -102,11 +102,12 @@ namespace MWLua
             world->getPlayer().setTeleported(true);
             // A move within the player's own cell is not a cell change: changeToCell would still rebuild the cell
             // grid, navigator bounds and paged references and show the loading screen (10 ms a frame outdoors for
-            // mods that move the player along a path every frame). Only its discarded movement is kept.
+            // mods that move the player along a path every frame), and it skips the physics step of every actor
+            // (NPCs stood still while the player climbed). Only the player's movement is discarded.
             if (ptr.getCell() != destCell)
                 world->changeToCell(destCell->getCell()->getId(), toPos(pos, rot), false, true);
             else
-                world->discardMovements();
+                world->discardMovement(ptr);
             MWWorld::Ptr newPtr = world->getPlayerPtr();
             world->moveObject(newPtr, pos);
             world->rotateObject(newPtr, rot);

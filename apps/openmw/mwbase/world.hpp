@@ -264,8 +264,9 @@ namespace MWBase
             = 0;
         ///< @param changeEvent If false, do not trigger cell change flag or detect worldspace changes
 
-        virtual void discardMovements() = 0;
-        ///< Drop every actor's queued movement and skip this frame's physics step, as a cell change does.
+        virtual void discardMovement(const MWWorld::Ptr& actor) = 0;
+        ///< Drop the actor's queued movement and leave it out of the next physics step, as a cell change does for
+        ///< every actor.
 
         virtual MWWorld::Ptr getFocusObject() = 0;
         ///< Return pointer to the object the player is looking at, if it is within activation range
