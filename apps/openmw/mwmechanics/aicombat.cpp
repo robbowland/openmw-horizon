@@ -32,6 +32,10 @@
 
 namespace
 {
+    // Seconds between navmesh checks of whether the combat target can be walked to, and seconds an actor holds at the
+    // closest walkable point to a target it can neither reach nor attack before it gives up (flees).
+    constexpr float sReachCheckPeriod = 1.f;
+    constexpr float sOutOfReachHoldTime = 20.f;
 
     // chooses an attack depending on probability to avoid uniformity
     std::string_view chooseBestAttack(const ESM::Weapon* weapon);
@@ -202,7 +206,13 @@ namespace MWMechanics
                     : target.getRefData().getPosition().asVec3();
                 const bool isTargetReached = pathTo(actor, destination, duration,
                     characterController.getSupportedMovementDirections(), targetReachedTolerance);
-                if (isTargetReached)
+                if (isTargetReached && storage.mOutOfReach)
+                {
+                    // holding at the closest walkable point: face the target
+                    const osg::Vec3f actorPos(actor.getRefData().getPosition().asVec3());
+                    zTurn(actor, getZAngleToPoint(actorPos, target.getRefData().getPosition().asVec3()));
+                }
+                else if (isTargetReached)
                     storage.mReadyToAttack = true;
 
                 storage.mCurrentAction->getCombatRange(isRangedCombat);
@@ -261,6 +271,8 @@ namespace MWMechanics
             updateFleeing(actor, target, duration, characterController.getSupportedMovementDirections(), storage);
         }
         storage.mActionCooldown -= duration;
+        storage.mReachCheckTimer -= duration;
+        storage.mOutOfReachFor = storage.mOutOfReach ? storage.mOutOfReachFor + duration : 0.f;
 
         if (storage.mReaction.update(duration) == Misc::TimerStatus::Waiting)
             return false;
@@ -362,10 +374,61 @@ namespace MWMechanics
             storage.mShouldApproach = true;
         }
 
+        // Whether the target can be walked to, asked of the navmesh. The path builder falls back to the pathgrid and
+        // then a straight line, so a path being built says nothing about it: with the target on a rock or a roof the
+        // actor walked a pathgrid route and then straight into the rock. A partial navmesh path means the target
+        // can't be walked to and ends at the closest walkable point: attack from there when the target is in range,
+        // else hold there facing it (a climb or a leap may start from the foot of the rock) and give up only after
+        // holding a while. Where the navmesh can't say (no navmesh, swimmers, flyers) the old rule below stands.
+        bool reachKnown = false;
+        if (storage.mCurrentAction->isAttackingOrSpell() && !actor.getClass().isPureWaterCreature(actor)
+            && !actor.getClass().isPureFlyingCreature(actor))
+        {
+            if (storage.mReachCheckTimer <= 0.f)
+            {
+                storage.mReachCheckTimer = sReachCheckPeriod;
+                const MWBase::World* world = MWBase::Environment::get().getWorld();
+                const auto agentBounds = world->getPathfindingAgentBounds(actor);
+                const DetourNavigator::Flags navigatorFlags = getNavigatorFlags(actor);
+                const DetourNavigator::AreaCosts areaCosts = getAreaCosts(actor, navigatorFlags);
+                std::vector<osg::Vec3f> path;
+                const DetourNavigator::Status status = DetourNavigator::findPath(*world->getNavigator(), agentBounds,
+                    vActorPos, vTargetPos, navigatorFlags, areaCosts, storage.mAttackRange, {},
+                    std::back_inserter(path));
+                storage.mReachKnown = false;
+                if (status == DetourNavigator::Status::Success)
+                {
+                    storage.mReachKnown = true;
+                    storage.mOutOfReach = false;
+                    storage.mUseCustomDestination = false;
+                }
+                else if (status == DetourNavigator::Status::PartialPath && !path.empty())
+                {
+                    storage.mReachKnown = true;
+                    storage.mCustomDestination = path.back();
+                    storage.mUseCustomDestination = true;
+                    storage.mOutOfReach = (path.back() - vTargetPos).length() > rangeAttack;
+                }
+            }
+            reachKnown = storage.mReachKnown;
+            if (reachKnown && storage.mOutOfReach && storage.mOutOfReachFor >= sOutOfReachHoldTime)
+            {
+                storage.mReachKnown = storage.mOutOfReach = false;
+                storage.mUseCustomDestination = false;
+                storage.stopAttack();
+                stats.setAttackingOrSpell(false);
+                currentAction = std::make_unique<ActionFlee>();
+                actionCooldown = currentAction->getActionCooldown();
+                storage.startFleeing();
+                MWBase::Environment::get().getDialogueManager()->say(actor, ESM::RefId::stringRefId("flee"));
+                return false;
+            }
+        }
+
         // If actor uses custom destination it has to try to rebuild path because environment can change
         // (door is opened between actor and target) or target position has changed and current custom destination
         // is not good enough to attack target.
-        if (storage.mCurrentAction->isAttackingOrSpell()
+        if (!reachKnown && storage.mCurrentAction->isAttackingOrSpell()
             && ((!storage.mReadyToAttack && !mPathFinder.isPathConstructed())
                 || (storage.mUseCustomDestination && (storage.mCustomDestination - vTargetPos).length() > rangeAttack)))
         {

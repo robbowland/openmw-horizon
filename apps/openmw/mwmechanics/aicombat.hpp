@@ -58,6 +58,13 @@ namespace MWMechanics
         bool mUseCustomDestination;
         osg::Vec3f mCustomDestination;
 
+        // The target can't be walked to (a partial navmesh path) and can't be attacked from the closest walkable
+        // point: the actor holds there (mCustomDestination) for mOutOfReachFor seconds before giving up.
+        bool mReachKnown = false; // the last navmesh check answered (full or partial path)
+        bool mOutOfReach = false;
+        float mOutOfReachFor = 0.f;
+        float mReachCheckTimer = 0.f;
+
         AiCombatStorage();
 
         void startCombatMove(bool isDistantCombat, float distToTarget, float rangeAttack, const MWWorld::Ptr& actor,
