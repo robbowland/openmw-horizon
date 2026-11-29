@@ -873,11 +873,16 @@ namespace MWWorld
         mRendering->skySetMoonColour(red);
     }
 
-    void World::changeToInteriorCell(
-        const std::string_view cellName, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent)
+    void World::discardMovements()
     {
         mPhysics->clearQueuedMovement();
         mDiscardMovements = true;
+    }
+
+    void World::changeToInteriorCell(
+        const std::string_view cellName, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent)
+    {
+        discardMovements();
 
         if (changeEvent && mCurrentWorldSpace != cellName)
         {
@@ -899,8 +904,7 @@ namespace MWWorld
         const MWWorld::Cell* destinationCell = getWorldModel().getCell(cellId).getCell();
         bool exteriorCell = destinationCell->isExterior();
 
-        mPhysics->clearQueuedMovement();
-        mDiscardMovements = true;
+        discardMovements();
 
         if (changeEvent && mCurrentWorldSpace != destinationCell->getNameId())
         {
