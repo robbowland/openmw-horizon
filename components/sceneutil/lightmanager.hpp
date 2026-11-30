@@ -245,9 +245,9 @@ namespace SceneUtil
         /// second tile for actors on its far side, and its static lamp shadow slot. While active every light list
         /// carries them (PointLightLampSlots): a program keeps the last values it was given.
         void setLampShadowSlots(
-            std::map<int, int> slots, std::map<int, int> secondSlots, std::map<int, int> staticSlots, bool active)
+            std::map<int, int> tileSlots, std::map<int, int> secondSlots, std::map<int, int> staticSlots, bool active)
         {
-            mLampShadowSlots = std::move(slots);
+            mLampShadowSlots = std::move(tileSlots);
             mLampSecondSlots = std::move(secondSlots);
             mLampStaticSlots = std::move(staticSlots);
             mLampShadowsActive = active;
