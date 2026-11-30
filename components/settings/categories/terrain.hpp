@@ -19,6 +19,7 @@ namespace Settings
         using WithIndex::WithIndex;
 
         SettingValue<bool> mDistantTerrain{ mIndex, "Terrain", "distant terrain" };
+        SettingValue<bool> mObjectBlending{ mIndex, "Terrain", "object blending" };
         SettingValue<float> mLodFactor{ mIndex, "Terrain", "lod factor", makeMaxStrictSanitizerFloat(0) };
         SettingValue<int> mVertexLodMod{ mIndex, "Terrain", "vertex lod mod" };
         SettingValue<int> mCompositeMapLevel{ mIndex, "Terrain", "composite map level", makeMaxSanitizerInt(-3) };

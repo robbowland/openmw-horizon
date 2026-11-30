@@ -20,7 +20,6 @@
 #include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/nodecallback.hpp>
-#include <components/settings/settings.hpp>
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/multiview.hpp>
@@ -168,7 +167,7 @@ namespace MWRender
 
         // Terrain blending: the objects' depth (and colour) copied before near terrain draws over them; the resolve
         // above copies them again, terrain included, for the water and the transparent objects.
-        if (Settings::Manager::getBool("object blending", "Terrain"))
+        if (Settings::terrain().mObjectBlending)
         {
             mTerrainDepthResolve = new OpaqueColorBinCallback;
             osg::ref_ptr<osgUtil::RenderBin> terrainDepthBin

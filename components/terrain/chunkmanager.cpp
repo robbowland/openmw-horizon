@@ -9,7 +9,7 @@
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/material.hpp>
-#include <components/settings/settings.hpp>
+#include <components/settings/values.hpp>
 
 #include "compositemaprenderer.hpp"
 #include "material.hpp"
@@ -200,7 +200,7 @@ namespace Terrain
         int tileCount = mStorage->getTextureTileCount(chunkSize, mWorldspace);
 
         // Terrain blending only on the near chunks drawn with their layers (not composite-mapped distant ones)
-        static const bool objectBlend = Settings::Manager::getBool("object blending", "Terrain");
+        static const bool objectBlend = Settings::terrain().mObjectBlending;
         return ::Terrain::createPasses(mSceneManager, layers, blendmapTextures, tileCount,
             static_cast<float>(tileCount), forCompositeMap, ESM::isEsm4Ext(mWorldspace),
             objectBlend && !forCompositeMap);
