@@ -27,8 +27,6 @@ What it adds:
 - **Speed**: faster loading and door transitions, quitting in about a second, render targets idle when unseen,
   settings pages built when shown.
 
-> Drafted by Claude Code in a working session with @robbowland.
-
 ---
 
 OpenMW
