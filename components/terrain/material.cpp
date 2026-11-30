@@ -224,7 +224,12 @@ namespace Terrain
                 // This pass needs normals-buffer blending.
                 stateset->setAttribute(new osg::Enablei(GL_BLEND, 1));
                 if (objectBlend)
+                {
+                    // In the stage's own bins, after the depth copy in RenderBin_TerrainDepth; nested in an ancestor's
+                    // bin they would draw before it
                     stateset->setRenderBinDetails(firstLayer ? ObjectBlendFirstBin : ObjectBlendLayerBin, "RenderBin");
+                    stateset->setNestRenderBins(false);
+                }
                 else
                     stateset->setRenderBinDetails(firstLayer ? 0 : 1, "RenderBin");
                 if (!firstLayer)

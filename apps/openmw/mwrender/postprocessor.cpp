@@ -179,6 +179,7 @@ namespace MWRender
             osg::ref_ptr<osg::Node> terrainDepthNode = new osg::Node;
             terrainDepthNode->setCullingActive(false);
             terrainDepthNode->getOrCreateStateSet()->setRenderBinDetails(RenderBin_TerrainDepth, "TerrainDepth");
+            terrainDepthNode->getOrCreateStateSet()->setNestRenderBins(false);
             rootNode->addChild(terrainDepthNode);
         }
 
