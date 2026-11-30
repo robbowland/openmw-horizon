@@ -1,6 +1,8 @@
 #include "weatherbindings.hpp"
 
+#include <array>
 #include <format>
+#include <optional>
 #include <type_traits>
 
 #include <osg/Vec4f>
@@ -21,6 +23,7 @@
 #include "../mwworld/weather.hpp"
 
 #include "context.hpp"
+#include "luamanagerimp.hpp"
 #include "object.hpp"
 #include "recordstore.hpp"
 #include "types/usertypeutil.hpp"
@@ -464,6 +467,60 @@ namespace MWLua
                     = sol::readonly_property([](const MWWorld::Weather& w) { return &w.mLandFogDepth; });
             }
         }
+    }
+
+    // local (horizon135): a global script changes a weather's colours for the rest of the game. The weather store goes
+    // back to the content's records on every new game and load (WeatherStore::reset), so a script applies its changes
+    // again from onInit and onLoad, and reads the originals there. The table is read here, on the Lua thread, and the
+    // change applied on the main thread, which reads the colours every frame.
+    void addWorldWeatherBindings(sol::table& api, const Context& context)
+    {
+        using Slots = std::array<std::optional<osg::Vec4f>, 4>; // sunrise, day, sunset, night
+        static constexpr std::array<std::string_view, 4> slotNames{ "sunrise", "day", "sunset", "night" };
+        static constexpr std::array<std::string_view, 4> fieldNames{ "skyColor", "fogColor", "ambientColor", "sunColor" };
+
+        api["setWeatherColors"] = [context](std::string_view weatherId, const sol::table& colors) {
+            const ESM::RefId id = ESM::RefId::deserializeText(weatherId);
+            MWBase::Environment::get().getWorld()->getAllWeather().find(id); // an unknown weather is the caller's error
+            std::array<Slots, 4> fields;
+            for (size_t f = 0; f < fieldNames.size(); ++f)
+            {
+                const auto table = colors[fieldNames[f]].get<sol::optional<sol::table>>();
+                if (!table)
+                    continue;
+                for (size_t s = 0; s < slotNames.size(); ++s)
+                {
+                    osg::Vec4f value;
+                    if (addPropertyFromTable(*table, slotNames[s], value))
+                        fields[f][s] = value;
+                }
+            }
+            std::optional<osg::Vec4f> sunDisc;
+            if (osg::Vec4f value; addPropertyFromTable(colors, "sunDiscSunsetColor", value))
+                sunDisc = value;
+
+            context.mLuaManager->addAction([id, fields, sunDisc] {
+                MWWorld::Weather* weather = MWBase::Environment::get().getWorld()->getAllWeather().search(id);
+                if (weather == nullptr)
+                    return;
+                const std::array<MWWorld::TimeOfDayInterpolator<osg::Vec4f>*, 4> targets{ &weather->mSkyColor,
+                    &weather->mFogColor, &weather->mAmbientColor, &weather->mSunColor };
+                for (size_t f = 0; f < targets.size(); ++f)
+                {
+                    const Slots& slots = fields[f];
+                    if (slots[0])
+                        targets[f]->setSunriseValue(*slots[0]);
+                    if (slots[1])
+                        targets[f]->setDayValue(*slots[1]);
+                    if (slots[2])
+                        targets[f]->setSunsetValue(*slots[2]);
+                    if (slots[3])
+                        targets[f]->setNightValue(*slots[3]);
+                }
+                if (sunDisc)
+                    weather->mSunDiscSunsetColor = *sunDisc;
+            });
+        };
     }
 
     sol::table initCoreWeatherBindings(const Context& context)

@@ -26,6 +26,7 @@ namespace MWLua
     struct Context;
 
     sol::table initCoreWeatherBindings(const Context&);
+    void addWorldWeatherBindings(sol::table& api, const Context&);
 
     MWWorld::Weather tableToWeather(const sol::table&);
 

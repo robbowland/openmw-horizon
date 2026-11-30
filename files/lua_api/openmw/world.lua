@@ -170,6 +170,16 @@
 -- @param #number ratio
 
 ---
+-- Change a weather's colours for the rest of the game (horizon). Every new game and load restores the content's
+-- records, so apply changes again from onInit and onLoad (and read the originals from `core.weather.records` there).
+-- Takes effect from the next frame.
+-- @function [parent=#world] setWeatherColors
+-- @param #string weatherId The weather's record id
+-- @param #table colors Any of `skyColor`, `fogColor`, `ambientColor`, `sunColor` (each a table with any of `sunrise`,
+-- `day`, `sunset`, `night`, as @{openmw.util#Color}) and `sunDiscSunsetColor` (@{openmw.util#Color})
+-- @usage world.setWeatherColors('clear', { sunColor = { sunset = util.color.rgb(1, 0.5, 0.3) } })
+
+---
 -- Whether the world is paused.
 -- @function [parent=#world] isWorldPaused
 -- @return #boolean

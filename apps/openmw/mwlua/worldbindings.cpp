@@ -36,6 +36,7 @@
 #include "../mwworld/worldmodel.hpp"
 
 #include "luamanagerimp.hpp"
+#include "weatherbindings.hpp"
 
 #include "animationbindings.hpp"
 #include "context.hpp"
@@ -163,6 +164,7 @@ namespace MWLua
         addCoreTimeBindings(api, context);
         addWorldTimeBindings(api, context);
         addCellGetters(api, context);
+        addWorldWeatherBindings(api, context);
         api["mwscript"] = initMWScriptBindings(context);
 
         ObjectLists* objectLists = context.mObjectLists;
