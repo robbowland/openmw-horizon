@@ -13,8 +13,10 @@ namespace MWRender
         // what is drawn before the first discard
         RenderBin_AlphaTested = 1,
         // Terrain blending ([Terrain] object blending): the scene's depth copied just before near terrain draws in
-        // Terrain::ObjectBlendFirstBin and ObjectBlendLayerBin (7 and 8)
-        RenderBin_TerrainDepth = 6,
+        // Terrain::ObjectBlendFirstBin and ObjectBlendLayerBin (6 and 7); groundcover after both, so the land never
+        // fades over the grass's buried lower halves
+        RenderBin_TerrainDepth = 5,
+        RenderBin_GroundcoverAfterTerrain = 8,
         RenderBin_OpaqueResolve = 9,
         RenderBin_DepthSorted = 10, // osg::StateSet::TRANSPARENT_BIN
         RenderBin_OcclusionQuery = 11,

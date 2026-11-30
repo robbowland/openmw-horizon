@@ -535,7 +535,16 @@ namespace MWRender
         osg::ref_ptr<osg::AlphaFunc> alpha = new osg::AlphaFunc(osg::AlphaFunc::GEQUAL, 128.f / 255.f);
         mStateset->setAttributeAndModes(alpha.get(), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         mStateset->setAttributeAndModes(new osg::BlendFunc, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
-        mStateset->setRenderBinDetails(RenderBin_AlphaTested, "RenderBin", osg::StateSet::OVERRIDE_RENDERBIN_DETAILS);
+        if (Settings::terrain().mObjectBlending)
+        {
+            // drawn after the blended land (in the stage's own bins, as the land is), so the land never fades over
+            // the grass's buried lower halves
+            mStateset->setRenderBinDetails(
+                RenderBin_GroundcoverAfterTerrain, "RenderBin", osg::StateSet::OVERRIDE_RENDERBIN_DETAILS);
+            mStateset->setNestRenderBins(false);
+        }
+        else
+            mStateset->setRenderBinDetails(RenderBin_AlphaTested, "RenderBin", osg::StateSet::OVERRIDE_RENDERBIN_DETAILS);
         mStateset->setAttribute(new osg::VertexAttribDivisor(6, 1));
         mStateset->setAttribute(new osg::VertexAttribDivisor(7, 1));
 
