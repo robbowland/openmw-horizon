@@ -688,6 +688,22 @@ namespace MWRender
             // Keep link to original mesh to keep it in cache
             SceneUtil::addTemplateRef(*group, temp);
 
+            // local (horizon136): the model's height above its origin and its radius, for the wind (shaders sway a
+            // tall, wide plant, a bush or a palm, as a woody one, not as a grass blade); measured before instancing
+            // replaces the drawables' bounds
+            osg::ComputeBoundsVisitor shape;
+            node->accept(shape);
+            const osg::BoundingBox& modelBox = shape.getBoundingBox();
+            const float modelRadius = std::max(std::max(std::abs(modelBox.xMin()), std::abs(modelBox.xMax())),
+                std::max(std::abs(modelBox.yMin()), std::abs(modelBox.yMax())));
+            // (the clone shares the template's state set: the uniform goes on a copy)
+            osg::ref_ptr<osg::StateSet> stateset = node->getStateSet() != nullptr
+                ? new osg::StateSet(*node->getStateSet(), osg::CopyOp::SHALLOW_COPY)
+                : new osg::StateSet;
+            stateset->addUniform(
+                new osg::Uniform("groundcoverShape", osg::Vec2f(std::max(modelBox.zMax(), 0.f), modelRadius)));
+            node->setStateSet(stateset);
+
             InstancingVisitor visitor(entries, worldCenter);
             node->accept(visitor);
             group->addChild(node);
