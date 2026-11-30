@@ -1,3 +1,36 @@
+OpenMW Horizon
+==============
+
+A fork of [OpenMW](https://gitlab.com/OpenMW/openmw), the open-source engine for Morrowind, built for one modlist:
+Stranger in a Strange Land. It follows upstream master (merged whole, never cherry-picked) and adds the engine
+features the modlist's Lua mods and visuals need. It is not an official OpenMW build, so please report problems here,
+not to OpenMW.
+
+Builds are named horizon*N*: each has a `codex/horizonN` branch, and `horizon` is the latest. They are built and
+tested on macOS (Apple Silicon).
+
+What it adds:
+
+- **Lua**: UI drawn into render targets (a map or a book held in the hand), engine windows on a held book, waiting
+  the clock forward, a player teleport within a cell that moves rather than changing cells, and creature side-step
+  settings.
+- **AI and animation**: foot IK for NPCs and the player, a posture layer, strafe hysteresis, an attack-release time
+  warp, a stagger that interrupts a swing, creatures that step sideways and swim, and combat that holds at the
+  closest walkable point when its target is out of reach.
+- **Sound**: reverb from the space and the surface materials round the listener, sound through walls by material and
+  round by the openings, treble lost with distance and round edges, thunder after the lightning, rain heard from
+  shelter.
+- **Weather and water**: rain and snow only where the sky reaches, ground that dries, rain in gusts with the wind,
+  rain sheets, wet and dirty actors, puddles in hollows, a steady view at the water's surface.
+- **Light and shadow**: distant shadows of terrain and objects, lamp shadows, window light that follows the daylight
+  and who is in the building, distant lights, lanterns lit in rain.
+- **Speed**: faster loading and door transitions, quitting in about a second, render targets idle when unseen,
+  settings pages built when shown.
+
+> Drafted by Claude Code in a working session with @robbowland.
+
+---
+
 OpenMW
 ======
 
