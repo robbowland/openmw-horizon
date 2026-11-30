@@ -276,6 +276,8 @@ namespace MWRender
 
             // Inform the shader that we're in a reflection
             camera->getOrCreateStateSet()->addUniform(new osg::Uniform("isReflection", true));
+            camera->getOrCreateStateSet()->addUniform(
+                new osg::Uniform("terrainBlend", 0.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 
             // XXX: should really flip the FrontFace on each renderable instead of forcing clockwise.
             osg::ref_ptr<osg::FrontFace> frontFace(new osg::FrontFace);

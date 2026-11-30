@@ -12,6 +12,9 @@ namespace MWRender
         // Alpha-tested geometry after the opaque: tile-based GPUs (Apple) remove hidden opaque surfaces only for
         // what is drawn before the first discard
         RenderBin_AlphaTested = 1,
+        // Terrain blending ([Terrain] object blending): the scene's depth copied just before near terrain draws in
+        // Terrain::ObjectBlendFirstBin and ObjectBlendLayerBin (7 and 8)
+        RenderBin_TerrainDepth = 6,
         RenderBin_OpaqueResolve = 9,
         RenderBin_DepthSorted = 10, // osg::StateSet::TRANSPARENT_BIN
         RenderBin_OcclusionQuery = 11,

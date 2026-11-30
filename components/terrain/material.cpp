@@ -154,6 +154,26 @@ namespace
         }
     };
 
+    // Terrain blending: the first layer blends premultiplied over the objects already drawn (the shader scales its
+    // colour by its layer weight and by how far the land covers what is under it); the later layers add as before.
+    class BlendFuncOver
+    {
+    public:
+        static const osg::ref_ptr<osg::BlendFunc>& value()
+        {
+            static BlendFuncOver instance;
+            return instance.mValue;
+        }
+
+    private:
+        osg::ref_ptr<osg::BlendFunc> mValue;
+
+        BlendFuncOver()
+            : mValue(new osg::BlendFunc(osg::BlendFunc::ONE, osg::BlendFunc::ONE_MINUS_SRC_ALPHA))
+        {
+        }
+    };
+
     class UniformCollection
     {
     public:
@@ -167,12 +187,16 @@ namespace
         osg::ref_ptr<osg::Uniform> mBlendMap;
         osg::ref_ptr<osg::Uniform> mNormalMap;
         osg::ref_ptr<osg::Uniform> mColorMode;
+        osg::ref_ptr<osg::Uniform> mFirstLayer;
+        osg::ref_ptr<osg::Uniform> mLaterLayer;
 
         UniformCollection()
             : mDiffuseMap(new osg::Uniform("diffuseMap", 0))
             , mBlendMap(new osg::Uniform("blendMap", 1))
             , mNormalMap(new osg::Uniform("normalMap", 2))
             , mColorMode(new osg::Uniform("colorMode", 2))
+            , mFirstLayer(new osg::Uniform("terrainFirstLayer", true))
+            , mLaterLayer(new osg::Uniform("terrainFirstLayer", false))
         {
         }
     };
@@ -182,7 +206,7 @@ namespace Terrain
 {
     std::vector<osg::ref_ptr<osg::StateSet>> createPasses(Resource::SceneManager* sceneManager,
         const std::vector<TextureLayer>& layers, const std::vector<osg::ref_ptr<osg::Texture2D>>& blendmaps,
-        int blendmapScale, float layerTileSize, bool isComposite, bool esm4terrain)
+        int blendmapScale, float layerTileSize, bool isComposite, bool esm4terrain, bool objectBlend)
     {
         auto& shaderManager = sceneManager->getShaderManager();
         std::vector<osg::ref_ptr<osg::StateSet>> passes;
@@ -194,12 +218,15 @@ namespace Terrain
 
             osg::ref_ptr<osg::StateSet> stateset(new osg::StateSet);
 
-            if (!blendmaps.empty())
+            if (!blendmaps.empty() || objectBlend)
             {
                 stateset->setMode(GL_BLEND, osg::StateAttribute::ON);
                 // This pass needs normals-buffer blending.
                 stateset->setAttribute(new osg::Enablei(GL_BLEND, 1));
-                stateset->setRenderBinDetails(firstLayer ? 0 : 1, "RenderBin");
+                if (objectBlend)
+                    stateset->setRenderBinDetails(firstLayer ? ObjectBlendFirstBin : ObjectBlendLayerBin, "RenderBin");
+                else
+                    stateset->setRenderBinDetails(firstLayer ? 0 : 1, "RenderBin");
                 if (!firstLayer)
                 {
                     stateset->setAttributeAndModes(BlendFunc::value(), osg::StateAttribute::ON);
@@ -207,9 +234,17 @@ namespace Terrain
                 }
                 else
                 {
-                    stateset->setAttributeAndModes(BlendFuncFirst::value(), osg::StateAttribute::ON);
+                    stateset->setAttributeAndModes(
+                        objectBlend ? BlendFuncOver::value() : BlendFuncFirst::value(), osg::StateAttribute::ON);
                     stateset->setAttributeAndModes(LequalDepth::value(), osg::StateAttribute::ON);
                 }
+            }
+            if (objectBlend)
+            {
+                stateset->addUniform(
+                    firstLayer ? UniformCollection::value().mFirstLayer : UniformCollection::value().mLaterLayer);
+                stateset->addUniform(new osg::Uniform("opaqueDepthTex",
+                    shaderManager.reserveGlobalTextureUnits(Shader::ShaderManager::Slot::OpaqueDepthTexture)));
             }
 
             stateset->setTextureAttribute(0, it->mDiffuseMap);
@@ -264,6 +299,7 @@ namespace Terrain
                 defineMap["specularMap"] = it->mSpecular ? "1" : "0";
                 defineMap["parallax"] = parallax ? "1" : "0";
                 defineMap["reconstructNormalZ"] = reconstructNormalZ ? "1" : "0";
+                defineMap["objectBlend"] = objectBlend ? "1" : "0";
                 Stereo::shaderStereoDefines(defineMap);
 
                 stateset->setAttributeAndModes(shaderManager.getProgram("terrain", defineMap));

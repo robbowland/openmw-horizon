@@ -744,6 +744,8 @@ namespace MWRender
             osg::StateAttribute::OVERRIDE);
         stateset->addUniform(new osg::Uniform("projectionMatrix", static_cast<osg::Matrixf>(mProjectionMatrix)),
             osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        stateset->addUniform(
+            new osg::Uniform("terrainBlend", 0.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 
         if (Stereo::getMultiview())
             Stereo::setMultiviewMatrices(stateset, { mProjectionMatrix, mProjectionMatrix });

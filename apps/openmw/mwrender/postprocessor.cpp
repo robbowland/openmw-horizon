@@ -20,6 +20,7 @@
 #include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/nodecallback.hpp>
+#include <components/settings/settings.hpp>
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/multiview.hpp>
@@ -164,6 +165,22 @@ namespace MWRender
             = new osgUtil::RenderBin(osgUtil::RenderBin::SORT_FRONT_TO_BACK);
         opaqueResolveBin->setDrawCallback(mOpaqueColorResolve);
         osgUtil::RenderBin::addRenderBinPrototype("OpaqueResolve", opaqueResolveBin);
+
+        // Terrain blending: the objects' depth (and colour) copied before near terrain draws over them; the resolve
+        // above copies them again, terrain included, for the water and the transparent objects.
+        if (Settings::Manager::getBool("object blending", "Terrain"))
+        {
+            mTerrainDepthResolve = new OpaqueColorBinCallback;
+            osg::ref_ptr<osgUtil::RenderBin> terrainDepthBin
+                = new osgUtil::RenderBin(osgUtil::RenderBin::SORT_FRONT_TO_BACK);
+            terrainDepthBin->setDrawCallback(mTerrainDepthResolve);
+            osgUtil::RenderBin::addRenderBinPrototype("TerrainDepth", terrainDepthBin);
+
+            osg::ref_ptr<osg::Node> terrainDepthNode = new osg::Node;
+            terrainDepthNode->setCullingActive(false);
+            terrainDepthNode->getOrCreateStateSet()->setRenderBinDetails(RenderBin_TerrainDepth, "TerrainDepth");
+            rootNode->addChild(terrainDepthNode);
+        }
 
         osg::ref_ptr<osg::Node> opaqueResolveNode = new osg::Node;
         opaqueResolveNode->setCullingActive(false);
@@ -352,6 +369,12 @@ namespace MWRender
         mOpaqueColorResolve->mFbo[frameId] = mFbos[frameId][FBO_Primary];
         mOpaqueColorResolve->mMsaaFbo[frameId] = mFbos[frameId][FBO_Multisample];
         mOpaqueColorResolve->mOpaqueFbo[frameId] = mFbos[frameId][FBO_OpaqueDepth];
+        if (mTerrainDepthResolve)
+        {
+            mTerrainDepthResolve->mFbo[frameId] = mFbos[frameId][FBO_Primary];
+            mTerrainDepthResolve->mMsaaFbo[frameId] = mFbos[frameId][FBO_Multisample];
+            mTerrainDepthResolve->mOpaqueFbo[frameId] = mFbos[frameId][FBO_OpaqueDepth];
+        }
 
         mDistortionCallback->setFBO(mFbos[frameId][FBO_Distortion], frameId);
         mDistortionCallback->setOriginalFBO(mFbos[frameId][FBO_Primary], frameId);

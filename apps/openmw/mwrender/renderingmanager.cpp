@@ -463,6 +463,9 @@ namespace MWRender
         defaultMat->updateStateSet(sceneRoot->getOrCreateStateSet());
         sceneRoot->getOrCreateStateSet()->setAttribute(defaultMat);
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("distortionStrength", 0.f));
+        // Terrain blending: on in the main view; the reflection and local map cameras turn it off (their own views
+        // have no copy of their depth)
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("terrainBlend", 1.f));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("alpha", 1.f));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("actorFade", 1.f));
         // local (horizon63): actors set their own (Animation::updateWetness); everything else is dry
