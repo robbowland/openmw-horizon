@@ -1008,8 +1008,8 @@ void OMW::Engine::prepareEngine()
     mVFS = std::make_unique<VFS::Manager>();
 
     StartupScreen(*mViewer, mWindow, mResDir).showWhile([&](Loading::Listener& listener) {
-        VFS::registerArchives(
-            mVFS.get(), mFileCollections, mArchives, true, &mEncoder.get()->getStatelessEncoder(), &listener);
+        VFS::registerArchives(mVFS.get(), mFileCollections, mArchives, true, Settings::general().mIgnoredDataNames,
+            &mEncoder.get()->getStatelessEncoder(), &listener);
     });
 
     mResourceSystem = std::make_unique<Resource::ResourceSystem>(
@@ -1096,7 +1096,18 @@ void OMW::Engine::prepareEngine()
 
     mWindowManager = std::make_unique<MWGui::WindowManager>(mWindow, mViewer, guiRoot, mResourceSystem.get(),
         mWorkQueue, mCfgMgr.getLogPath(), mScriptConsoleMode, mTranslationDataStorage, mEncoding, mExportFonts,
-        Version::getOpenmwVersionDescription(), mCfgMgr);
+        Version::getOpenmwVersionDescription(), mCfgMgr, [viewer = mViewer.get()](bool render) {
+            if (render)
+            {
+                viewer->eventTraversal();
+                viewer->updateTraversal();
+                viewer->renderingTraversals();
+            }
+            // at the time this function is called we are in the middle of a frame,
+            // so out of order calls are necessary to get a correct frameNumber for the next frame.
+            // refer to the advance() and frame() order in Engine::go()
+            viewer->advance(viewer->getFrameStamp()->getSimulationTime());
+        });
     mEnvironment.setWindowManager(*mWindowManager);
 
     auto takeScreenshot = [this] {
