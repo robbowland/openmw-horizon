@@ -537,10 +537,10 @@ namespace MWRender
         }
 
         // lights: when given, the lights' references too (DistantLights)
-        std::map<ESM::RefNum, PagedCellRef> collectESM3References(float size, const osg::Vec2i& startCell,
-            const MWWorld::ESMStore& store, std::map<ESM::RefNum, PagedCellRef>* lights = nullptr)
+        std::map<PagedRefKey, PagedCellRef> collectESM3References(float size, const osg::Vec2i& startCell,
+            const MWWorld::ESMStore& store, std::map<PagedRefKey, PagedCellRef>* lights = nullptr)
         {
-            std::map<ESM::RefNum, PagedCellRef> refs;
+            std::map<PagedRefKey, PagedCellRef> refs;
             ESM::ReadersCache readers;
             for (int cellX = startCell.x(); cellX < startCell.x() + size; ++cellX)
             {
@@ -549,6 +549,11 @@ namespace MWRender
                     const ESM::Cell* cell = store.get<ESM::Cell>().searchStatic(cellX, cellY);
                     if (!cell)
                         continue;
+                    // a reference by its number and this cell (PagedRefKey): numbers repeat across cells
+                    const auto key = [location = ESM::ExteriorCellLocation(cellX, cellY,
+                                          ESM::Cell::sDefaultWorldspaceId)](ESM::RefNum refNum) {
+                        return PagedRefKey{ refNum, location };
+                    };
                     for (size_t i = 0; i < cell->mContextList.size(); ++i)
                     {
                         try
@@ -574,19 +579,19 @@ namespace MWRender
                                 if (lights != nullptr && type == ESM::REC_LIGH)
                                 {
                                     if (deleted)
-                                        lights->erase(ref.mRefNum);
+                                        lights->erase(key(ref.mRefNum));
                                     else
-                                        lights->insert_or_assign(ref.mRefNum, makePagedCellRef(ref));
+                                        lights->insert_or_assign(key(ref.mRefNum), makePagedCellRef(ref));
                                     continue;
                                 }
                                 if (!typeFilter(type, size >= 2))
                                     continue;
                                 if (deleted)
                                 {
-                                    refs.erase(ref.mRefNum);
+                                    refs.erase(key(ref.mRefNum));
                                     continue;
                                 }
-                                refs.insert_or_assign(ref.mRefNum, makePagedCellRef(ref));
+                                refs.insert_or_assign(key(ref.mRefNum), makePagedCellRef(ref));
                             }
                         }
                         catch (const std::exception& e)
@@ -600,37 +605,37 @@ namespace MWRender
                     {
                         if (deleted)
                         {
-                            refs.erase(ref.mRefNum);
+                            refs.erase(key(ref.mRefNum));
                             if (lights != nullptr)
-                                lights->erase(ref.mRefNum);
+                                lights->erase(key(ref.mRefNum));
                             continue;
                         }
                         int type = store.findStatic(ref.mRefID);
                         if (lights != nullptr && type == ESM::REC_LIGH)
                         {
-                            lights->insert_or_assign(ref.mRefNum, makePagedCellRef(ref));
+                            lights->insert_or_assign(key(ref.mRefNum), makePagedCellRef(ref));
                             continue;
                         }
                         if (!typeFilter(type, size >= 2))
                             continue;
-                        refs.insert_or_assign(ref.mRefNum, makePagedCellRef(ref));
+                        refs.insert_or_assign(key(ref.mRefNum), makePagedCellRef(ref));
                     }
                 }
             }
             return refs;
         }
 
-        std::map<ESM::RefNum, PagedCellRef> collectESM4References(
+        std::map<PagedRefKey, PagedCellRef> collectESM4References(
             float size, const osg::Vec2i& startCell, ESM::RefId worldspace)
         {
-            std::map<ESM::RefNum, PagedCellRef> refs;
+            std::map<PagedRefKey, PagedCellRef> refs;
             const auto& store = MWBase::Environment::get().getWorld()->getStore();
             for (int cellX = startCell.x(); cellX < startCell.x() + size; ++cellX)
             {
                 for (int cellY = startCell.y(); cellY < startCell.y() + size; ++cellY)
                 {
-                    const ESM4::Cell* cell
-                        = store.get<ESM4::Cell>().searchExterior(ESM::ExteriorCellLocation(cellX, cellY, worldspace));
+                    const ESM::ExteriorCellLocation location(cellX, cellY, worldspace);
+                    const ESM4::Cell* cell = store.get<ESM4::Cell>().searchExterior(location);
                     if (!cell)
                         continue;
                     for (const ESM4::Reference* ref4 : store.get<ESM4::Reference>().getByCell(cell->mId))
@@ -652,7 +657,7 @@ namespace MWRender
                                     continue;
                             }
                         }
-                        refs.insert_or_assign(ref4->mId, makePagedCellRef(*ref4));
+                        refs.insert_or_assign(PagedRefKey{ ref4->mId, location }, makePagedCellRef(*ref4));
                     }
                 }
             }
@@ -668,11 +673,11 @@ namespace MWRender
         const MWBase::World& world = *MWBase::Environment::get().getWorld();
         const MWWorld::ESMStore& store = world.getStore();
 
-        std::map<ESM::RefNum, PagedCellRef> refs;
+        std::map<PagedRefKey, PagedCellRef> refs;
         // a glow for each lit window and lamp of a distant chunk (the landmark layer: only beyond the loaded cells)
         const bool distantLights
             = mLandmark && !activeGrid && mWorldspace == ESM::Cell::sDefaultWorldspaceId && DistantLights::enabled();
-        std::map<ESM::RefNum, PagedCellRef> lightRefs;
+        std::map<PagedRefKey, PagedCellRef> lightRefs;
         std::vector<DistantLights::Point> glowPoints;
 
         const bool keepOnlyLOD = size >= Settings::terrain().mChunkSizeLimit;
@@ -688,10 +693,10 @@ namespace MWRender
         if (activeGrid && !refs.empty())
         {
             std::lock_guard<std::mutex> lock(mRefTrackerMutex);
-            const std::set<ESM::RefNum>& blacklist = getRefTracker().mBlacklist;
+            const std::set<PagedRefKey>& blacklist = getRefTracker().mBlacklist;
             if (blacklist.size() < refs.size())
             {
-                for (ESM::RefNum ref : blacklist)
+                for (const PagedRefKey& ref : blacklist)
                     refs.erase(ref);
             }
             else
@@ -715,7 +720,7 @@ namespace MWRender
         };
         typedef std::map<osg::ref_ptr<const osg::Node>, InstanceList> NodeMap;
         NodeMap nodes;
-        std::vector<ESM::RefNum> refnums;
+        std::vector<PagedRefKey> refnums;
 
         // Mask_UpdateVisitor is used in such cases in NIF loader:
         // 1. For collision nodes, which is not supposed to be rendered.
@@ -826,7 +831,7 @@ namespace MWRender
                         return found->second;
                     return mLODNameCache
                         .emplace_hint(found, std::move(key),
-                            Misc::ResourceHelpers::getLODMeshName(world.getGameFormats()[refNum.mContentFile], mesh,
+                            Misc::ResourceHelpers::getLODMeshName(world.getGameFormats()[refNum.mRefNum.mContentFile], mesh,
                                 *mSceneManager->getVFS(), level))
                         ->second;
                 };
@@ -1241,9 +1246,10 @@ namespace MWRender
 
         {
             std::lock_guard<std::mutex> lock(mRefTrackerMutex);
-            if (enabled && !getWritableRefTracker().mDisabled.erase(refnum))
+            const PagedRefKey ref{ refnum, ESM::ExteriorCellLocation(cell.x(), cell.y(), mWorldspace) };
+            if (enabled && !getWritableRefTracker().mDisabled.erase(ref))
                 return false;
-            if (!enabled && !getWritableRefTracker().mDisabled.insert(refnum).second)
+            if (!enabled && !getWritableRefTracker().mDisabled.insert(ref).second)
                 return false;
             if (mRefTrackerLocked)
                 return false;
@@ -1265,7 +1271,9 @@ namespace MWRender
 
         {
             std::lock_guard<std::mutex> lock(mRefTrackerMutex);
-            if (!getWritableRefTracker().mBlacklist.insert(refnum).second)
+            if (!getWritableRefTracker()
+                     .mBlacklist.insert(PagedRefKey{ refnum, ESM::ExteriorCellLocation(cell.x(), cell.y(), mWorldspace) })
+                     .second)
                 return false;
             if (mRefTrackerLocked)
                 return false;
@@ -1304,7 +1312,7 @@ namespace MWRender
     {
         struct GetRefnumsFunctor
         {
-            GetRefnumsFunctor(std::vector<ESM::RefNum>& output)
+            GetRefnumsFunctor(std::vector<PagedRefKey>& output)
                 : mOutput(output)
             {
             }
@@ -1318,15 +1326,15 @@ namespace MWRender
                 if (!activeGrid)
                     return;
 
-                if (const auto* refnums = SceneUtil::findUserData<std::vector<ESM::RefNum>>(*obj))
+                if (const auto* refnums = SceneUtil::findUserData<std::vector<PagedRefKey>>(*obj))
                     mOutput.insert(mOutput.end(), refnums->begin(), refnums->end());
             }
             osg::Vec4i mActiveGrid;
-            std::vector<ESM::RefNum>& mOutput;
+            std::vector<PagedRefKey>& mOutput;
         };
     }
 
-    void ObjectPaging::getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<ESM::RefNum>& out)
+    void ObjectPaging::getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<PagedRefKey>& out)
     {
         GetRefnumsFunctor grf(out);
         grf.mActiveGrid = activeGrid;

@@ -2,6 +2,7 @@
 #define OPENMW_MWRENDER_OBJECTPAGING_H
 
 #include "detailclip.hpp"
+#include "pagedref.hpp"
 #include "pagingchunk.hpp"
 
 #include <components/esm3/refnum.hpp>
@@ -54,7 +55,7 @@ namespace MWRender
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
 
-        void getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<ESM::RefNum>& out);
+        void getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<PagedRefKey>& out);
 
         void setOcclusionCuller(SceneUtil::OcclusionCuller* culler, unsigned int maxTriangles);
 
@@ -96,8 +97,8 @@ namespace MWRender
         std::mutex mRefTrackerMutex;
         struct RefTracker
         {
-            std::set<ESM::RefNum> mDisabled;
-            std::set<ESM::RefNum> mBlacklist;
+            std::set<PagedRefKey> mDisabled;
+            std::set<PagedRefKey> mBlacklist;
             bool operator==(const RefTracker& other) const
             {
                 return mDisabled == other.mDisabled && mBlacklist == other.mBlacklist;
@@ -111,7 +112,7 @@ namespace MWRender
         RefTracker& getWritableRefTracker() { return mRefTrackerLocked ? mRefTrackerNew : mRefTracker; }
 
         std::mutex mSizeCacheMutex;
-        typedef std::map<ESM::RefNum, float> SizeCache;
+        typedef std::map<PagedRefKey, float> SizeCache;
         SizeCache mSizeCache;
 
         std::mutex mLODNameCacheMutex;

@@ -4,6 +4,7 @@
 #include <osg/Vec2i>
 #include <osg/Vec4i>
 
+#include "../mwrender/pagedref.hpp"
 #include "positioncellgrid.hpp"
 #include "ptr.hpp"
 
@@ -111,7 +112,7 @@ namespace MWWorld
 
         osg::Vec3f mLastPlayerPos;
 
-        std::vector<ESM::RefNum> mPagedRefs;
+        std::vector<MWRender::PagedRefKey> mPagedRefs;
 
         std::vector<std::shared_ptr<SceneUtil::WorkItem>> mWorkItems;
 

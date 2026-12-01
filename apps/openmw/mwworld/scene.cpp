@@ -110,7 +110,18 @@ namespace
     // TODO: find a more clever way to make paging exclusion more reliable?
     static osg::ref_ptr<SceneUtil::PositionAttitudeTransform> pagedNode = new SceneUtil::PositionAttitudeTransform;
 
-    void addObject(const MWWorld::Ptr& ptr, const MWWorld::World& world, const std::vector<ESM::RefNum>& pagedRefs,
+    // A reference's paging identity (MWRender::PagedRefKey): its number and exterior cell; nullopt when it cannot be
+    // paged (interiors, references the game made)
+    std::optional<MWRender::PagedRefKey> pagedKey(const MWWorld::ConstPtr& ptr)
+    {
+        const ESM::RefNum refnum = ptr.getCellRef().getRefNum();
+        if (!refnum.hasContentFile() || !ptr.isInCell() || !ptr.getCell()->isExterior())
+            return std::nullopt;
+        return MWRender::PagedRefKey{ refnum, ptr.getCell()->getCell()->getExteriorCellLocation() };
+    }
+
+    void addObject(const MWWorld::Ptr& ptr, const MWWorld::World& world,
+        const std::vector<MWRender::PagedRefKey>& pagedRefs,
         MWPhysics::PhysicsSystem& physics, MWRender::RenderingManager& rendering)
     {
         if (ptr.getRefData().getBaseNode() || physics.getActor(ptr))
@@ -122,8 +133,8 @@ namespace
         const VFS::Path::Normalized model = getModel(ptr);
         const auto rotation = makeDirectNodeRotation(ptr);
 
-        ESM::RefNum refnum = ptr.getCellRef().getRefNum();
-        if (!refnum.hasContentFile() || !std::binary_search(pagedRefs.begin(), pagedRefs.end(), refnum))
+        const std::optional<MWRender::PagedRefKey> key = pagedKey(ptr);
+        if (!key || !std::binary_search(pagedRefs.begin(), pagedRefs.end(), *key))
         {
             ptr.getClass().insertObjectRendering(ptr, model, rendering);
             setNodeRotation(ptr, rendering, rotation);
@@ -287,10 +298,10 @@ namespace
         return false;
     }
 
-    bool removeFromSorted(ESM::RefNum refNum, std::vector<ESM::RefNum>& pagedRefs)
+    bool removeFromSorted(const MWRender::PagedRefKey& key, std::vector<MWRender::PagedRefKey>& pagedRefs)
     {
-        const auto it = std::lower_bound(pagedRefs.begin(), pagedRefs.end(), refNum);
-        if (it == pagedRefs.end() || *it != refNum)
+        const auto it = std::lower_bound(pagedRefs.begin(), pagedRefs.end(), key);
+        if (it == pagedRefs.end() || *it != key)
             return false;
         pagedRefs.erase(it);
         return true;
@@ -324,8 +335,8 @@ namespace MWWorld
 {
     void Scene::removeFromPagedRefs(const Ptr& ptr)
     {
-        ESM::RefNum refnum = ptr.getCellRef().getRefNum();
-        if (refnum.hasContentFile() && removeFromSorted(refnum, mPagedRefs))
+        const std::optional<MWRender::PagedRefKey> key = pagedKey(ptr);
+        if (key && removeFromSorted(*key, mPagedRefs))
         {
             if (!ptr.getRefData().getBaseNode())
                 return;

@@ -114,6 +114,7 @@ namespace MWRender
     class ActorsPaths;
     class RecastMesh;
     class ObjectPaging;
+    struct PagedRefKey;
     class Groundcover;
     class PostProcessor;
     class DetailClip;
@@ -305,7 +306,7 @@ namespace MWRender
         bool pagingEnableObject(int type, const MWWorld::ConstPtr& ptr, bool enabled);
         void pagingBlacklistObject(int type, const MWWorld::ConstPtr& ptr);
         bool pagingUnlockCache();
-        void getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<ESM::RefNum>& out);
+        void getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<PagedRefKey>& out);
 
         void updateProjectionMatrix();
         void applyShadowDefines(bool stopThreading);

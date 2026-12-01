@@ -2186,7 +2186,7 @@ namespace MWRender
         }
         return false;
     }
-    void RenderingManager::getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<ESM::RefNum>& out)
+    void RenderingManager::getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<PagedRefKey>& out)
     {
         if (mObjectPaging)
             mObjectPaging->getPagedRefnums(activeGrid, out);
