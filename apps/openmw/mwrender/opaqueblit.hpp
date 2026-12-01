@@ -23,6 +23,7 @@ namespace MWRender
         osg::ref_ptr<osg::FrameBufferObject> mFbo[2];
         osg::ref_ptr<osg::FrameBufferObject> mMsaaFbo[2];
         osg::ref_ptr<osg::FrameBufferObject> mOpaqueFbo[2];
+        GLbitfield mMask = GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT; // the buffers copied
         std::array<std::unique_ptr<Stereo::MultiviewFramebufferResolve>, 2> mMultiviewResolve;
     };
 }

@@ -165,11 +165,13 @@ namespace MWRender
         opaqueResolveBin->setDrawCallback(mOpaqueColorResolve);
         osgUtil::RenderBin::addRenderBinPrototype("OpaqueResolve", opaqueResolveBin);
 
-        // Terrain blending: the objects' depth (and colour) copied before near terrain draws over them; the resolve
-        // above copies them again, terrain included, for the water and the transparent objects.
+        // Terrain blending: the objects' depth copied before near terrain draws over them (the land samples only the
+        // depth; copying the colour too cost a full-screen copy a frame); the resolve above copies colour and depth
+        // again, terrain included, for the water and the transparent objects.
         if (Settings::terrain().mObjectBlending)
         {
             mTerrainDepthResolve = new OpaqueColorBinCallback;
+            mTerrainDepthResolve->mMask = GL_DEPTH_BUFFER_BIT;
             osg::ref_ptr<osgUtil::RenderBin> terrainDepthBin
                 = new osgUtil::RenderBin(osgUtil::RenderBin::SORT_FRONT_TO_BACK);
             terrainDepthBin->setDrawCallback(mTerrainDepthResolve);
