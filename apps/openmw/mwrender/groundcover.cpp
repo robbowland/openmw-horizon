@@ -203,11 +203,12 @@ namespace MWRender
         class InstancingVisitor : public osg::NodeVisitor
         {
         public:
-            explicit InstancingVisitor(
-                std::span<const Groundcover::GroundcoverEntry> instances, osg::Vec3f& chunkPosition)
+            explicit InstancingVisitor(std::span<const Groundcover::GroundcoverEntry> instances,
+                osg::Vec3f& chunkPosition, const osg::Vec2f& shape)
                 : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
                 , mInstances(instances)
                 , mChunkPosition(chunkPosition)
+                , mShape(shape)
             {
             }
 
@@ -260,6 +261,10 @@ namespace MWRender
 
                 geom.setVertexAttribArray(6, transforms.get(), osg::Array::BIND_PER_VERTEX);
                 geom.setVertexAttribArray(7, rotations.get(), osg::Array::BIND_PER_VERTEX);
+                // local (horizon137): the model's shape for the wind, the same for every instance
+                osg::ref_ptr<osg::Vec2Array> shapes = new osg::Vec2Array(static_cast<unsigned>(mInstances.size()));
+                std::fill(shapes->begin(), shapes->end(), mShape);
+                geom.setVertexAttribArray(1, shapes.get(), osg::Array::BIND_PER_VERTEX);
 
                 geom.addCullCallback(new InstancedComputeNearFarCullCallback(mInstances, mChunkPosition, originalBox));
             }
@@ -267,6 +272,7 @@ namespace MWRender
         private:
             std::span<const Groundcover::GroundcoverEntry> mInstances;
             osg::Vec3f mChunkPosition;
+            osg::Vec2f mShape;
         };
 
         class DensityCalculator
@@ -547,12 +553,14 @@ namespace MWRender
             mStateset->setRenderBinDetails(RenderBin_AlphaTested, "RenderBin", osg::StateSet::OVERRIDE_RENDERBIN_DETAILS);
         mStateset->setAttribute(new osg::VertexAttribDivisor(6, 1));
         mStateset->setAttribute(new osg::VertexAttribDivisor(7, 1));
+        mStateset->setAttribute(new osg::VertexAttribDivisor(1, 1));
 
         mProgramTemplate = mSceneManager->getShaderManager().getProgramTemplate()
             ? Shader::ShaderManager::cloneProgram(mSceneManager->getShaderManager().getProgramTemplate())
             : osg::ref_ptr<osg::Program>(new osg::Program);
         mProgramTemplate->addBindAttribLocation("aOffset", 6);
         mProgramTemplate->addBindAttribLocation("aRotation", 7);
+        mProgramTemplate->addBindAttribLocation("aShape", 1);
     }
 
     Groundcover::~Groundcover() = default;
@@ -696,15 +704,11 @@ namespace MWRender
             const osg::BoundingBox& modelBox = shape.getBoundingBox();
             const float modelRadius = std::max(std::max(std::abs(modelBox.xMin()), std::abs(modelBox.xMax())),
                 std::max(std::abs(modelBox.yMin()), std::abs(modelBox.yMax())));
-            // (the clone shares the template's state set: the uniform goes on a copy)
-            osg::ref_ptr<osg::StateSet> stateset = node->getStateSet() != nullptr
-                ? new osg::StateSet(*node->getStateSet(), osg::CopyOp::SHALLOW_COPY)
-                : new osg::StateSet;
-            stateset->addUniform(
-                new osg::Uniform("groundcoverShape", osg::Vec2f(std::max(modelBox.zMax(), 0.f), modelRadius)));
-            node->setStateSet(stateset);
-
-            InstancingVisitor visitor(entries, worldCenter);
+            // (horizon137: an instance attribute, aShape, not a uniform on each chunk's copy of the model's state set:
+            // a uniform that changed between draws made Apple's driver upload every uniform again, +3 ms a frame on
+            // the draw thread in Balmora)
+            InstancingVisitor visitor(
+                entries, worldCenter, osg::Vec2f(std::max(modelBox.zMax(), 0.f), modelRadius));
             node->accept(visitor);
             group->addChild(node);
         }
