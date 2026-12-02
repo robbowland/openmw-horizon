@@ -136,9 +136,12 @@ namespace
             : mValue(new osg::StateSet)
         {
             // Projected as terrain.vert does (the scene's projectionMatrix, not OSG's gl_ProjectionMatrix), then
-            // each fragment's depth pushed back exactly ObjectBlendDepth in view z, the distance the fade measures
+            // each fragment's depth pushed back ObjectBlendDepth in view z, the distance the fade measures
             // (terrain.frag): a push per vertex is exact only at the vertices, and wrong where a triangle crosses
-            // the near plane.
+            // the near plane. Plus eight depth steps (a 24-bit or standard float depth step is z * z / (near * 2^24)
+            // view units: 20 at 18000 units with near 1; storing a depth and converting it to view z, here and in
+            // the fade, each lose about one), so the fade never finds the land less than ObjectBlendDepth over
+            // the copied depth: a little short and the land turned grainy and see-through in the distance.
             const std::string vertex = "#version 120\n"
                                        "uniform mat4 projectionMatrix;\n"
                                        "void main()\n"
@@ -156,9 +159,10 @@ namespace
                                                      "    float depth = ")
                 + (reversed ? "1.0 - gl_FragCoord.z" : "gl_FragCoord.z")
                 + ";\n"
-                  "    float viewZ = (near * far) / ((far - near) * depth - far) - "
+                  "    float viewZ = (near * far) / ((far - near) * depth - far);\n"
+                  "    viewZ -= "
                 + std::to_string(Terrain::ObjectBlendDepth)
-                + ";\n"
+                + " + 8.0 * viewZ * viewZ / (near * 16777216.0);\n"
                   "    depth = far * (1.0 + near / viewZ) / (far - near);\n"
                   "    gl_FragDepth = "
                 + (reversed ? "1.0 - depth" : "depth")
