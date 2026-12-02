@@ -2,6 +2,7 @@
 
 #include <osg/BlendFunc>
 #include <osg/Capability>
+#include <osg/ColorMask>
 #include <osg/Depth>
 #include <osg/Fog>
 #include <osg/Texture2D>
@@ -115,6 +116,46 @@ namespace
         LequalDepth()
             : mValue(new SceneUtil::AutoDepth(osg::Depth::LEQUAL))
         {
+        }
+    };
+
+    // local (horizon142): the blended land's pushed-back depth pass (ObjectBlendDepthBin)
+    class ObjectBlendDepthPass
+    {
+    public:
+        static const osg::ref_ptr<osg::StateSet>& value()
+        {
+            static ObjectBlendDepthPass instance;
+            return instance.mValue;
+        }
+
+    private:
+        osg::ref_ptr<osg::StateSet> mValue;
+
+        ObjectBlendDepthPass()
+            : mValue(new osg::StateSet)
+        {
+            const std::string vertex = "#version 120\n"
+                                       "void main()\n"
+                                       "{\n"
+                                       "    vec4 viewPos = gl_ModelViewMatrix * gl_Vertex;\n"
+                                       "    viewPos.xyz *= 1.0 + "
+                + std::to_string(Terrain::ObjectBlendDepth)
+                + " / max(length(viewPos.xyz), 1.0);\n"
+                  "    gl_ClipVertex = viewPos;\n"
+                  "    gl_Position = gl_ProjectionMatrix * viewPos;\n"
+                  "}\n";
+            osg::ref_ptr<osg::Program> program = new osg::Program;
+            program->setName("TerrainBlendDepth");
+            program->addShader(new osg::Shader(osg::Shader::VERTEX, vertex));
+            program->addShader(new osg::Shader(osg::Shader::FRAGMENT, "#version 120\nvoid main() {}\n"));
+            const unsigned int on = osg::StateAttribute::ON;
+            mValue->setAttributeAndModes(program, on);
+            mValue->setAttributeAndModes(new osg::ColorMask(false, false, false, false), on);
+            mValue->setAttributeAndModes(LequalDepth::value(), on);
+            mValue->setMode(GL_BLEND, osg::StateAttribute::OFF);
+            mValue->setRenderBinDetails(Terrain::ObjectBlendDepthBin, "RenderBin");
+            mValue->setNestRenderBins(false);
         }
     };
 
@@ -313,6 +354,8 @@ namespace Terrain
 
             passes.push_back(stateset);
         }
+        if (objectBlend)
+            passes.insert(passes.begin(), ObjectBlendDepthPass::value());
         return passes;
     }
 
