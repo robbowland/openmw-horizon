@@ -30,7 +30,7 @@ namespace Terrain
     constexpr int ObjectBlendFirstBin = 6;
     constexpr int ObjectBlendLayerBin = 7;
     /// local (horizon142): the blended land's depth, drawn first (before the sky and the objects) and pushed back by
-    /// ObjectBlendDepth along the view ray, so an object buried deeper than the fade is rejected before it is shaded
+    /// ObjectBlendDepth in view depth, so an object buried deeper than the fade is rejected before it is shaded
     /// (drawn after the objects, the land let every object behind a near hill be shaded in full: 0.77 ms a frame in
     /// open country). Where there is no object, the copied depth is the land's pushed depth, which the fade reads as
     /// fully covered, so the picture does not change.

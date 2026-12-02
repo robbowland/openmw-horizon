@@ -135,20 +135,39 @@ namespace
         ObjectBlendDepthPass()
             : mValue(new osg::StateSet)
         {
+            // Projected as terrain.vert does (the scene's projectionMatrix, not OSG's gl_ProjectionMatrix), then
+            // each fragment's depth pushed back exactly ObjectBlendDepth in view z, the distance the fade measures
+            // (terrain.frag): a push per vertex is exact only at the vertices, and wrong where a triangle crosses
+            // the near plane.
             const std::string vertex = "#version 120\n"
+                                       "uniform mat4 projectionMatrix;\n"
                                        "void main()\n"
                                        "{\n"
                                        "    vec4 viewPos = gl_ModelViewMatrix * gl_Vertex;\n"
-                                       "    viewPos.xyz *= 1.0 + "
+                                       "    gl_ClipVertex = viewPos;\n"
+                                       "    gl_Position = projectionMatrix * viewPos;\n"
+                                       "}\n";
+            const bool reversed = SceneUtil::AutoDepth::isReversed();
+            const std::string fragment = std::string("#version 120\n"
+                                                     "uniform float near;\n"
+                                                     "uniform float far;\n"
+                                                     "void main()\n"
+                                                     "{\n"
+                                                     "    float depth = ")
+                + (reversed ? "1.0 - gl_FragCoord.z" : "gl_FragCoord.z")
+                + ";\n"
+                  "    float viewZ = (near * far) / ((far - near) * depth - far) - "
                 + std::to_string(Terrain::ObjectBlendDepth)
-                + " / max(length(viewPos.xyz), 1.0);\n"
-                  "    gl_ClipVertex = viewPos;\n"
-                  "    gl_Position = gl_ProjectionMatrix * viewPos;\n"
+                + ";\n"
+                  "    depth = far * (1.0 + near / viewZ) / (far - near);\n"
+                  "    gl_FragDepth = "
+                + (reversed ? "1.0 - depth" : "depth")
+                + ";\n"
                   "}\n";
             osg::ref_ptr<osg::Program> program = new osg::Program;
             program->setName("TerrainBlendDepth");
             program->addShader(new osg::Shader(osg::Shader::VERTEX, vertex));
-            program->addShader(new osg::Shader(osg::Shader::FRAGMENT, "#version 120\nvoid main() {}\n"));
+            program->addShader(new osg::Shader(osg::Shader::FRAGMENT, fragment));
             const unsigned int on = osg::StateAttribute::ON;
             mValue->setAttributeAndModes(program, on);
             mValue->setAttributeAndModes(new osg::ColorMask(false, false, false, false), on);
