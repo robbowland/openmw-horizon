@@ -22,6 +22,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwlua/testobjectcache.cpp
     mwlua/testmwscriptbindings.cpp
 
+    mwrender/testfacemorphs.cpp
     mwrender/testpagingchunk.cpp
 
     mwscript/testscripts.cpp

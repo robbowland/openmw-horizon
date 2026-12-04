@@ -3,6 +3,7 @@
 
 #include "actoranimation.hpp"
 #include "animation.hpp"
+#include "facemorphs.hpp"
 #include "weaponanimation.hpp"
 
 #include <components/vfs/pathutil.hpp>
@@ -74,6 +75,7 @@ namespace MWRender
 
         std::shared_ptr<HeadAnimationTime> mHeadAnimationTime;
         std::shared_ptr<WeaponAnimationTime> mWeaponAnimationTime;
+        FaceMorphs mFaceMorphs;
 
         bool mSoundsDisabled;
         // local: the player's shadow body (drawn into shadow maps and reflections only, no lights) and, on the player's
@@ -133,6 +135,13 @@ namespace MWRender
         virtual ~NpcAnimation();
 
         void enableHeadAnimation(bool enable) override;
+
+        /// local: an expression over the head's own talk and blink: `weight` (0-1) added to the morph targets of the
+        /// head's text-key range `role` (`blink`: the eyelids, `talk`: the mouth), eased in over about `seconds`
+        void setFaceMorph(std::string_view role, float weight, float seconds)
+        {
+            mFaceMorphs.set(role, weight, seconds);
+        }
 
         /// 1: the first person meshes follow the camera's rotation completely
         /// 0: the first person meshes follow the camera with a reduced factor, so you can look down at your own hands

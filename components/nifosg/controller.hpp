@@ -2,8 +2,11 @@
 #define COMPONENTS_NIFOSG_CONTROLLER_H
 
 #include <atomic>
+#include <memory>
+#include <optional>
 #include <set>
 #include <type_traits>
+#include <vector>
 
 #include <osg/Texture2D>
 #include <osg/observer_ptr>
@@ -222,9 +225,21 @@ namespace NifOsg
 
         void operator()(SceneUtil::MorphGeometry*, osg::NodeVisitor*);
 
+        /// local: each target's keyed weight averaged over `start`..`stop` of its timeline, sampled (the base, which no
+        /// key moves: 0); e.g. how far a head's target moves in its talk range and in its blink range
+        std::vector<float> getMeanWeights(float start, float stop) const;
+
+        /// local: weights added over the keyed ones, each sum clamped to 1: target i adds `weights[channels[i]]` when
+        /// it has a channel; the owner changes the weights and may append to them (a face expression over a head's
+        /// talk and blink, animation.setFaceMorph). A copy starts without them.
+        void setAddedWeights(
+            std::shared_ptr<const std::vector<float>> weights, std::vector<std::optional<std::size_t>> channels);
+
     private:
         std::vector<FloatInterpolator> mKeyFrames;
         std::vector<float> mWeights;
+        std::shared_ptr<const std::vector<float>> mAddedWeights;
+        std::vector<std::optional<std::size_t>> mAddedChannels;
     };
 
 #ifdef _MSC_VER

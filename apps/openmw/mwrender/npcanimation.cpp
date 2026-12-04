@@ -917,6 +917,7 @@ namespace MWRender
         updateFootIk(timepassed);
 
         mHeadAnimationTime->update(timepassed);
+        mFaceMorphs.update(timepassed);
 
         if (mFirstPersonNeckController)
         {
@@ -1070,6 +1071,7 @@ namespace MWRender
                         if (Misc::StringUtils::ciEqual(key.second, "blink: stop"))
                             mHeadAnimationTime->setBlinkStop(key.first);
                     }
+                    mFaceMorphs.bind(*node, *keys);
                 }
                 SceneUtil::ForceControllerSourcesVisitor assignVisitor(std::move(src));
                 node->accept(assignVisitor);

@@ -1,5 +1,7 @@
 #include "controller.hpp"
 
+#include <algorithm>
+
 #include <osg/MatrixTransform>
 #include <osg/Texture2D>
 
@@ -288,6 +290,8 @@ namespace NifOsg
                     if (i < mWeights.size())
                         val *= mWeights[i];
                 }
+                if (i < mAddedChannels.size() && mAddedChannels[i])
+                    val = std::min(1.f, val + (*mAddedWeights)[*mAddedChannels[i]]);
 
                 SceneUtil::MorphGeometry::MorphTarget& target = node->getMorphTarget(i);
                 if (target.getWeight() != val)
@@ -297,6 +301,23 @@ namespace NifOsg
                 }
             }
         }
+    }
+
+    std::vector<float> GeomMorpherController::getMeanWeights(float start, float stop) const
+    {
+        constexpr int samples = 32;
+        std::vector<float> means(mKeyFrames.size());
+        for (std::size_t i = 1; i < mKeyFrames.size(); ++i)
+            for (int s = 0; s < samples; ++s)
+                means[i] += mKeyFrames[i].interpKey(start + (stop - start) * (s + 0.5f) / samples) / samples;
+        return means;
+    }
+
+    void GeomMorpherController::setAddedWeights(
+        std::shared_ptr<const std::vector<float>> weights, std::vector<std::optional<std::size_t>> channels)
+    {
+        mAddedWeights = std::move(weights);
+        mAddedChannels = std::move(channels);
     }
 
     UVController::UVController(const Nif::NiUVData* data, const std::set<unsigned int>& textureUnits)

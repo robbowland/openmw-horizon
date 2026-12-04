@@ -16,6 +16,7 @@
 
 #include "../mwmechanics/character.hpp"
 #include "../mwrender/actoranimation.hpp"
+#include "../mwrender/npcanimation.hpp"
 
 #include "context.hpp"
 #include "luamanagerimp.hpp"
@@ -336,6 +337,20 @@ namespace MWLua
                         anim->setBoneTurn(bone, turn, seconds);
                 },
                 "setBoneTurnAction");
+        };
+        // local: an expression over an NPC's own talk and blink: `weight` (0-1) added to the head's morph targets of
+        // `role`, the head's text-key range they move most in ("blink": the eyelids, "talk": the mouth; a head may
+        // have more), eased in over about `seconds` (default 0.3; 0: at once); weight 0 eases it back out. The head
+        // still blinks and moves its lips (each sum is clamped to 1) (Stranger in a Strange Land: Face Expressions)
+        api["setFaceMorph"] = [context](const SelfObject& object, std::string_view role, Misc::FiniteFloat weight,
+                                  sol::optional<Misc::FiniteFloat> seconds) {
+            context.mLuaManager->addAction(
+                [object = Object(object), role = std::string(role), weight = static_cast<float>(weight),
+                    seconds = seconds ? static_cast<float>(*seconds) : 0.3f] {
+                    if (auto* anim = dynamic_cast<MWRender::NpcAnimation*>(getShownAnimation(object)))
+                        anim->setFaceMorph(role, weight, seconds);
+                },
+                "setFaceMorphAction");
         };
         // local: how a creature moves sideways: "auto" (turns to the way it moves only without side-step clips),
         // "turn" (always: an orbit, its head on its target) or "step" (side-steps facing its target, given the clips)
