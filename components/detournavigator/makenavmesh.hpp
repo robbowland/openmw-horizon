@@ -48,7 +48,7 @@ namespace DetourNavigator
 
     NavMeshData makeNavMeshTileData(const PreparedNavMeshData& data,
         std::span<const OffMeshConnection> offMeshConnections, const AgentBounds& agentBounds, const TilePosition& tile,
-        const RecastSettings& settings);
+        const Settings& settings);
 
     void initEmptyNavMesh(const Settings& settings, dtNavMesh& navMesh);
 

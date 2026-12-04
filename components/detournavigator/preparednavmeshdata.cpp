@@ -28,6 +28,7 @@ namespace DetourNavigator
         : mUserId(other.mUserId)
         , mCellSize(other.mCellSize)
         , mCellHeight(other.mCellHeight)
+        , mOffMeshConnections(other.mOffMeshConnections)
     {
         copyPolyMesh(other.mPolyMesh, mPolyMesh);
         copyPolyMeshDetail(other.mPolyMeshDetail, mPolyMeshDetail);

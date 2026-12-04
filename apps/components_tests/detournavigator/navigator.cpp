@@ -20,6 +20,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <condition_variable>
 #include <deque>
@@ -1521,4 +1522,147 @@ namespace
     };
 
     INSTANTIATE_TEST_SUITE_P(DifferentNavMeshData, DetourNavigatorUpdateTest, ValuesIn(addNavMeshData));
+
+    // A 240-unit square box on flat ground, its top at the given height.
+    struct Platform
+    {
+        float mHeight;
+        CollisionShapeInstance<btBoxShape> mBox{ std::make_unique<btBoxShape>(btVector3(120, 120, mHeight / 2)) };
+    };
+
+    std::vector<OffMeshConnection> getDropLinks(const Navigator& navigator, const AgentBounds& agentBounds)
+    {
+        const RecastSettings& settings = navigator.getSettings().mRecast;
+        std::vector<OffMeshConnection> result;
+        navigator.getNavMesh(agentBounds)
+            ->lockConst()
+            ->forEachUsedTile([&](const TilePosition&, const auto&, const dtMeshTile& tile) {
+                for (int i = 0; i < tile.header->offMeshConCount; ++i)
+                {
+                    const dtOffMeshConnection& link = tile.offMeshCons[i];
+                    if (tile.polys[link.poly].getArea() == AreaType_drop)
+                        result.push_back(OffMeshConnection{
+                            fromNavMeshCoordinates(settings, osg::Vec3f(link.pos[0], link.pos[1], link.pos[2])),
+                            fromNavMeshCoordinates(settings, osg::Vec3f(link.pos[3], link.pos[4], link.pos[5])),
+                            AreaType_drop });
+                }
+            });
+        return result;
+    }
+
+    struct DetourNavigatorDropLinksTest : DetourNavigatorNavigatorTest
+    {
+        DetourNavigatorDropLinksTest()
+        {
+            mSettings.mRecast.mDropLinks = DropLinkSettings{ .mFallDamageDistanceMin = 300 };
+            makeNavigator();
+        }
+
+        void makeNavigator()
+        {
+            mNavigator = std::make_unique<NavigatorImpl>(
+                mSettings, std::make_unique<NavMeshDb>(":memory:", std::numeric_limits<std::uint64_t>::max()));
+        }
+
+        void buildNavMesh(const Platform& platform)
+        {
+            ASSERT_TRUE(mNavigator->addAgent(mAgentBounds));
+            mNavigator->addHeightfield(mCellPosition, heightfieldTileSize * 8, HeightfieldPlane{ 0 }, nullptr);
+            mNavigator->addObject(ObjectId(&platform.mBox.shape()),
+                ObjectShapes(platform.mBox.instance(), mObjectTransform),
+                btTransform(btMatrix3x3::getIdentity(), btVector3(256, 256, platform.mHeight / 2)), nullptr);
+            mNavigator->update(mPlayerPosition, nullptr);
+            mNavigator->wait(WaitConditionType::allJobsDone, &mListener);
+        }
+    };
+
+    TEST_F(DetourNavigatorDropLinksTest, ledge_should_be_linked_to_the_ground_below)
+    {
+        const Platform platform{ .mHeight = 150 };
+        buildNavMesh(platform);
+
+        const std::vector<OffMeshConnection> links = getDropLinks(*mNavigator, mAgentBounds);
+
+        for (const OffMeshConnection& link : links)
+        {
+            EXPECT_NEAR(link.mStart.z(), 150, 12) << link.mStart;
+            EXPECT_NEAR(link.mEnd.z(), 0, 12) << link.mEnd;
+        }
+        const auto landsAt = [&](auto isPastSide) {
+            return std::any_of(
+                links.begin(), links.end(), [&](const OffMeshConnection& v) { return isPastSide(v.mEnd); });
+        };
+        // The box's sides are at 136 and 376.
+        EXPECT_TRUE(landsAt([](const osg::Vec3f& v) { return v.x() < 136; }));
+        EXPECT_TRUE(landsAt([](const osg::Vec3f& v) { return v.x() > 376; }));
+        EXPECT_TRUE(landsAt([](const osg::Vec3f& v) { return v.y() < 136; }));
+        EXPECT_TRUE(landsAt([](const osg::Vec3f& v) { return v.y() > 376; }));
+    }
+
+    TEST_F(DetourNavigatorDropLinksTest, ledge_higher_than_fall_damage_margin_should_not_be_linked)
+    {
+        // Drops end 50 units under the fall damage distance (300): 250.
+        const Platform platform{ .mHeight = 280 };
+        buildNavMesh(platform);
+
+        EXPECT_THAT(getDropLinks(*mNavigator, mAgentBounds), IsEmpty());
+    }
+
+    TEST_F(DetourNavigatorDropLinksTest, ledge_should_not_be_linked_when_drop_links_are_off)
+    {
+        mSettings.mRecast.mDropLinks.reset();
+        makeNavigator();
+        const Platform platform{ .mHeight = 150 };
+        buildNavMesh(platform);
+
+        EXPECT_THAT(getDropLinks(*mNavigator, mAgentBounds), IsEmpty());
+    }
+
+    TEST_F(DetourNavigatorDropLinksTest, ledge_behind_a_railing_should_not_be_linked)
+    {
+        const Platform platform{ .mHeight = 150 };
+        // 100 units high along the platform's east side, at 376.
+        CollisionShapeInstance railing(std::make_unique<btBoxShape>(btVector3(5, 120, 50)));
+        mNavigator->addObject(ObjectId(&railing.shape()), ObjectShapes(railing.instance(), mObjectTransform),
+            btTransform(btMatrix3x3::getIdentity(), btVector3(371, 256, 200)), nullptr);
+        buildNavMesh(platform);
+
+        const std::vector<OffMeshConnection> links = getDropLinks(*mNavigator, mAgentBounds);
+
+        EXPECT_TRUE(std::any_of(links.begin(), links.end(), [](const auto& v) { return v.mEnd.x() < 136; }));
+        EXPECT_TRUE(std::none_of(links.begin(), links.end(), [](const auto& v) { return v.mEnd.x() > 376; }));
+    }
+
+    TEST_F(DetourNavigatorDropLinksTest, path_off_a_ledge_should_take_a_drop_link_only_with_drop_flag)
+    {
+        const Platform platform{ .mHeight = 150 };
+        buildNavMesh(platform);
+        const osg::Vec3f start(256, 256, 150);
+        const osg::Vec3f end(700, 256, 0);
+        const Flags wanderFlags = Flag_walk | Flag_swim;
+        std::vector<OffMeshConnection> links;
+
+        EXPECT_EQ(findPath(*mNavigator, mAgentBounds, start, end, wanderFlags, mAreaCosts, mEndTolerance, {}, mOut,
+                      std::back_inserter(links)),
+            Status::PartialPath)
+            << mPath;
+        EXPECT_THAT(links, IsEmpty());
+
+        mPath.clear();
+        ASSERT_EQ(findPath(*mNavigator, mAgentBounds, start, end, wanderFlags | Flag_drop, mAreaCosts, mEndTolerance,
+                      {}, mOut, std::back_inserter(links)),
+            Status::Success)
+            << mPath;
+        ASSERT_EQ(links.size(), 1u) << mPath;
+        const OffMeshConnection& link = links.front();
+        EXPECT_EQ(link.mAreaType, AreaType_drop);
+        EXPECT_NEAR(link.mStart.z(), 150, 12);
+        EXPECT_NEAR(link.mEnd.z(), 0, 12);
+        EXPECT_GT(link.mEnd.x(), 376) << "drops off the side towards the destination";
+        // The path walks to the link's start, then on from its end.
+        const auto drop = std::find(mPath.begin(), mPath.end(), link.mStart);
+        ASSERT_NE(drop, mPath.end()) << mPath;
+        ASSERT_NE(std::next(drop), mPath.end()) << mPath;
+        EXPECT_EQ(*std::next(drop), link.mEnd) << mPath;
+    }
 }

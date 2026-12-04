@@ -44,7 +44,7 @@ namespace DetourNavigator
             };
         }
 
-        RecastSettings makeRecastSettingsFromSettingsManager(Debug::Level maxLogLevel)
+        RecastSettings makeRecastSettingsFromSettingsManager(Debug::Level maxLogLevel, float fallDamageDistanceMin)
         {
             RecastSettings result;
 
@@ -63,6 +63,8 @@ namespace DetourNavigator
             result.mRegionMergeArea = ::Settings::navigator().mRegionMergeArea;
             result.mRegionMinArea = ::Settings::navigator().mRegionMinArea;
             result.mTileSize = ::Settings::navigator().mTileSize;
+            if (::Settings::navigator().mDropLinks)
+                result.mDropLinks = DropLinkSettings{ .mFallDamageDistanceMin = fallDamageDistanceMin };
             result.mMaxLogLevel = maxLogLevel;
 
             return result;
@@ -81,11 +83,11 @@ namespace DetourNavigator
         }
     }
 
-    Settings makeSettingsFromSettingsManager(Debug::Level maxLogLevel)
+    Settings makeSettingsFromSettingsManager(Debug::Level maxLogLevel, float fallDamageDistanceMin)
     {
         Settings result;
 
-        result.mRecast = makeRecastSettingsFromSettingsManager(maxLogLevel);
+        result.mRecast = makeRecastSettingsFromSettingsManager(maxLogLevel, fallDamageDistanceMin);
         result.mDetour = makeDetourSettingsFromSettingsManager();
 
         const NavMeshLimits limits = getNavMeshTileLimits(result.mDetour);

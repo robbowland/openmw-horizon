@@ -11,8 +11,11 @@
 #include "recastparams.hpp"
 #include "settings.hpp"
 #include "settingsutils.hpp"
+#include "traversallinks.hpp"
 
 #include "components/debug/debuglog.hpp"
+
+#include <osg/io_utils>
 
 #include <DetourNavMesh.h>
 #include <DetourNavMeshBuilder.h>
@@ -68,6 +71,8 @@ namespace DetourNavigator
                     return Flag_openDoor;
                 case AreaType_pathgrid:
                     return Flag_usePathgrid;
+                case AreaType_drop:
+                    return Flag_drop;
             }
             return Flag_none;
         }
@@ -118,6 +123,16 @@ namespace DetourNavigator
         int getWalkableRadius(const RecastSettings& settings, const AgentBounds& agentBounds)
         {
             return static_cast<int>(std::ceil(getRadius(settings, agentBounds) / settings.mCellSize));
+        }
+
+        // In voxels. The margin under the fall-damage distance takes in the navmesh's height error at both ends of
+        // a drop (a voxel or two each, up to 14 units) and an actor stepping off a little above the link's start.
+        int getMaxDrop(const RecastSettings& settings, const DropLinkSettings& dropLinks)
+        {
+            constexpr float fallDamageMargin = 50;
+            return static_cast<int>(
+                std::floor(toNavMeshCoordinates(settings, dropLinks.mFallDamageDistanceMin - fallDamageMargin)
+                    / settings.mCellHeight));
         }
 
         struct RecastParams
@@ -441,9 +456,9 @@ namespace DetourNavigator
         }
 
         [[nodiscard]] bool fillPolyMesh(RecastContext& context, const RecastSettings& settings,
-            const RecastParams& params, rcHeightfield& solid, rcPolyMesh& polyMesh, rcPolyMeshDetail& polyMeshDetail)
+            const RecastParams& params, rcHeightfield& solid, rcCompactHeightfield& compact, rcPolyMesh& polyMesh,
+            rcPolyMeshDetail& polyMeshDetail)
         {
-            rcCompactHeightfield compact;
             if (!buildCompactHeightfield(context, params.mWalkableHeight, params.mWalkableClimb, solid, compact))
                 return false;
 
@@ -540,8 +555,16 @@ namespace DetourNavigator
 
         std::unique_ptr<PreparedNavMeshData> result = std::make_unique<PreparedNavMeshData>();
 
-        if (!fillPolyMesh(context, settings, params, solid, result->mPolyMesh, result->mPolyMeshDetail))
+        rcCompactHeightfield compact;
+        if (!fillPolyMesh(context, settings, params, solid, compact, result->mPolyMesh, result->mPolyMeshDetail))
             return nullptr;
+
+        if (settings.mDropLinks.has_value())
+            result->mOffMeshConnections = makeDropLinks(result->mPolyMesh, compact, solid,
+                DropLinkLimits{
+                    .mWalkableRadius = params.mWalkableRadius,
+                    .mMaxDrop = getMaxDrop(settings, *settings.mDropLinks),
+                });
 
         result->mCellSize = settings.mCellSize;
         result->mCellHeight = settings.mCellHeight;
@@ -551,13 +574,31 @@ namespace DetourNavigator
 
     NavMeshData makeNavMeshTileData(const PreparedNavMeshData& data,
         std::span<const OffMeshConnection> offMeshConnections, const AgentBounds& agentBounds, const TilePosition& tile,
-        const RecastSettings& settings)
+        const Settings& settings)
     {
-        const auto offMeshConVerts = getOffMeshVerts(offMeshConnections);
-        const std::vector<float> offMeshConRad(offMeshConnections.size(), getRadius(settings, agentBounds));
-        const std::vector<unsigned char> offMeshConDir(offMeshConnections.size(), 0);
-        const std::vector<unsigned char> offMeshConAreas = getOffMeshConAreas(offMeshConnections);
-        const std::vector<unsigned short> offMeshConFlags = getOffMeshFlags(offMeshConnections);
+        const RecastSettings& recast = settings.mRecast;
+
+        // Those of objects on the tile (doors, pathgrid edges) first, then the tile's own (drops).
+        std::vector<OffMeshConnection> connections(offMeshConnections.begin(), offMeshConnections.end());
+        connections.insert(connections.end(), data.mOffMeshConnections.begin(), data.mOffMeshConnections.end());
+
+        // Each connection is one more polygon (counting those that start in a neighbour too, which Detour keeps
+        // there), and Detour refuses a whole tile with more polygons than the navmesh holds.
+        const std::size_t room
+            = static_cast<std::size_t>(std::max(0, settings.mDetour.mMaxPolys - data.mPolyMesh.npolys));
+        if (connections.size() > room)
+        {
+            Log(Debug::Warning) << "Navmesh tile " << tile << " leaves out " << connections.size() - room << " of "
+                                << connections.size() << " off-mesh connections to keep within "
+                                << settings.mDetour.mMaxPolys << " polygons";
+            connections.resize(room);
+        }
+
+        const auto offMeshConVerts = getOffMeshVerts(connections);
+        const std::vector<float> offMeshConRad(connections.size(), getRadius(recast, agentBounds));
+        const std::vector<unsigned char> offMeshConDir(connections.size(), 0);
+        const std::vector<unsigned char> offMeshConAreas = getOffMeshConAreas(connections);
+        const std::vector<unsigned short> offMeshConFlags = getOffMeshFlags(connections);
 
         dtNavMeshCreateParams params;
         params.verts = data.mPolyMesh.verts;
@@ -578,10 +619,10 @@ namespace DetourNavigator
         params.offMeshConAreas = offMeshConAreas.data();
         params.offMeshConFlags = offMeshConFlags.data();
         params.offMeshConUserID = nullptr;
-        params.offMeshConCount = static_cast<int>(offMeshConnections.size());
-        params.walkableHeight = getHeight(settings, agentBounds);
-        params.walkableRadius = getRadius(settings, agentBounds);
-        params.walkableClimb = getMaxClimb(settings);
+        params.offMeshConCount = static_cast<int>(connections.size());
+        params.walkableHeight = getHeight(recast, agentBounds);
+        params.walkableRadius = getRadius(recast, agentBounds);
+        params.walkableClimb = getMaxClimb(recast);
         rcVcopy(params.bmin, data.mPolyMesh.bmin);
         rcVcopy(params.bmax, data.mPolyMesh.bmax);
         params.cs = data.mCellSize;

@@ -1,11 +1,13 @@
 #ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_PREPAREDNAVMESHDATA_H
 #define OPENMW_COMPONENTS_DETOURNAVIGATOR_PREPAREDNAVMESHDATA_H
 
+#include "offmeshconnection.hpp"
 #include "recast.hpp"
 
 #include <Recast.h>
 
 #include <cstddef>
+#include <vector>
 
 namespace DetourNavigator
 {
@@ -16,6 +18,9 @@ namespace DetourNavigator
         float mCellHeight = 0;
         rcPolyMesh mPolyMesh;
         rcPolyMeshDetail mPolyMeshDetail;
+        // Links generated from the tile's own geometry (drops), in navmesh coordinates. Doors and pathgrid edges
+        // belong to their objects and join at tile assembly (OffMeshConnectionsManager).
+        std::vector<OffMeshConnection> mOffMeshConnections;
 
         PreparedNavMeshData() noexcept;
         PreparedNavMeshData(const PreparedNavMeshData& other);
@@ -42,7 +47,8 @@ namespace DetourNavigator
 
     inline constexpr std::size_t getSize(const PreparedNavMeshData& value) noexcept
     {
-        return getSize(value.mPolyMesh) + getSize(value.mPolyMeshDetail);
+        return getSize(value.mPolyMesh) + getSize(value.mPolyMeshDetail)
+            + value.mOffMeshConnections.size() * sizeof(OffMeshConnection);
     }
 }
 

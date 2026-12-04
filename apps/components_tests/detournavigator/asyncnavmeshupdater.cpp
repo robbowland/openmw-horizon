@@ -4,7 +4,9 @@
 #include <components/detournavigator/asyncnavmeshupdater.hpp>
 #include <components/detournavigator/dbrefgeometryobject.hpp>
 #include <components/detournavigator/makenavmesh.hpp>
+#include <components/detournavigator/navmeshcacheitem.hpp>
 #include <components/detournavigator/navmeshdbutils.hpp>
+#include <components/detournavigator/preparednavmeshdata.hpp>
 #include <components/detournavigator/serialization.hpp>
 #include <components/files/conversion.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
@@ -32,7 +34,8 @@ namespace
         recastMeshManager.addHeightfield(cellPosition, cellSize, HeightfieldPlane{ 0 }, nullptr);
     }
 
-    void addObject(const btBoxShape& shape, TileCachedRecastMeshManager& recastMeshManager)
+    void addObject(const btBoxShape& shape, TileCachedRecastMeshManager& recastMeshManager,
+        const btTransform& transform = btTransform::getIdentity())
     {
         const ObjectId id(&shape);
         auto bulletShape = std::make_shared<Resource::BulletShape>();
@@ -45,7 +48,7 @@ namespace
         objectTransform.mScale = 3.14f;
         const CollisionShape collisionShape(
             std::make_shared<Resource::BulletShapeInstance>(bulletShape), shape, objectTransform);
-        recastMeshManager.addObject(id, collisionShape, btTransform::getIdentity(), AreaType_ground, nullptr);
+        recastMeshManager.addObject(id, collisionShape, transform, AreaType_ground, nullptr);
     }
 
     struct DetourNavigatorAsyncNavMeshUpdaterTest : Test
@@ -270,6 +273,98 @@ namespace
             EXPECT_EQ(stats.mDb->mGetTileCount, 2);
             EXPECT_EQ(stats.mDbGetTileHits, 1);
         }
+    }
+
+    TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, post_should_not_reuse_db_tile_of_format_without_drop_links)
+    {
+        const TileVersion formatWithoutDropLinks(2);
+        mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
+        addHeightFieldPlane(mRecastMeshManager);
+        mSettings.mMaxNavMeshTilesCacheSize = 0;
+        auto db = std::make_unique<NavMeshDb>(":memory:", std::numeric_limits<std::uint64_t>::max());
+        NavMeshDb* const dbPtr = db.get();
+        const TilePosition tilePosition{ 0, 0 };
+        const auto recastMesh = mRecastMeshManager.getMesh(mWorldspace, tilePosition);
+        ASSERT_NE(recastMesh, nullptr);
+        ShapeId nextShapeId{ 1 };
+        const std::vector<DbRefGeometryObject> objects = makeDbRefGeometryObjects(recastMesh->getMeshSources(),
+            [&](const MeshSource& v) { return resolveMeshSource(*dbPtr, v, nextShapeId); });
+        const std::vector<std::byte> input = serialize(mSettings.mRecast, mAgentBounds, *recastMesh, objects);
+        const auto data
+            = prepareNavMeshTileData(*recastMesh, mWorldspace, tilePosition, mAgentBounds, mSettings.mRecast);
+        ASSERT_NE(data, nullptr);
+        ASSERT_EQ(
+            dbPtr->insertTile(TileId(1), mWorldspace, tilePosition, formatWithoutDropLinks, input, serialize(*data)),
+            1);
+        AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, std::move(db));
+        const auto navMeshCacheItem = std::make_shared<GuardedNavMeshCacheItem>(1, mSettings);
+        updater.post(mAgentBounds, navMeshCacheItem, mPlayerTile, mWorldspace, { { tilePosition, ChangeType::add } });
+        updater.wait(WaitConditionType::allJobsDone, &mListener);
+        EXPECT_EQ(updater.getStats().mDbGetTileHits, 0);
+        updater.stop();
+        const auto tile = dbPtr->findTile(mWorldspace, tilePosition, input);
+        ASSERT_TRUE(tile.has_value());
+        EXPECT_EQ(tile->mVersion, navMeshFormatVersion);
+    }
+
+    TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, drop_links_should_be_read_back_from_db)
+    {
+        mSettings.mRecast.mDropLinks = DropLinkSettings{ .mFallDamageDistanceMin = 300 };
+        mSettings.mMaxNavMeshTilesCacheSize = 0;
+        mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
+        addHeightFieldPlane(mRecastMeshManager);
+        const btBoxShape platform(btVector3(120, 120, 75));
+        addObject(platform, mRecastMeshManager, btTransform(btMatrix3x3::getIdentity(), btVector3(256, 256, 75)));
+        AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager,
+            std::make_unique<NavMeshDb>(":memory:", std::numeric_limits<std::uint64_t>::max()));
+        const TilePosition tilePosition{ 0, 0 };
+        const std::map<TilePosition, ChangeType> changedTiles{ { tilePosition, ChangeType::add } };
+        const auto countDropLinks = [&](const GuardedNavMeshCacheItem& navMesh) {
+            const dtMeshTile* const tile = getTile(navMesh.lockConst()->getImpl(), tilePosition);
+            int result = 0;
+            for (int i = 0; i < tile->header->offMeshConCount; ++i)
+                if (tile->polys[tile->offMeshCons[i].poly].getArea() == AreaType_drop)
+                    ++result;
+            return result;
+        };
+
+        const auto generated = std::make_shared<GuardedNavMeshCacheItem>(1, mSettings);
+        updater.post(mAgentBounds, generated, mPlayerTile, mWorldspace, changedTiles);
+        updater.wait(WaitConditionType::allJobsDone, &mListener);
+        const auto readBack = std::make_shared<GuardedNavMeshCacheItem>(2, mSettings);
+        updater.post(mAgentBounds, readBack, mPlayerTile, mWorldspace, changedTiles);
+        updater.wait(WaitConditionType::allJobsDone, &mListener);
+
+        EXPECT_EQ(updater.getStats().mDbGetTileHits, 1);
+        EXPECT_GT(countDropLinks(*generated), 0);
+        EXPECT_EQ(countDropLinks(*readBack), countDropLinks(*generated));
+    }
+
+    TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, tile_near_polygon_limit_should_be_built_with_drop_links_left_out)
+    {
+        mSettings.mRecast.mDropLinks = DropLinkSettings{ .mFallDamageDistanceMin = 300 };
+        mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
+        addHeightFieldPlane(mRecastMeshManager);
+        const btBoxShape platform(btVector3(120, 120, 75));
+        addObject(platform, mRecastMeshManager, btTransform(btMatrix3x3::getIdentity(), btVector3(256, 256, 75)));
+        const TilePosition tilePosition{ 0, 0 };
+        const auto recastMesh = mRecastMeshManager.getMesh(mWorldspace, tilePosition);
+        ASSERT_NE(recastMesh, nullptr);
+        const auto data
+            = prepareNavMeshTileData(*recastMesh, mWorldspace, tilePosition, mAgentBounds, mSettings.mRecast);
+        ASSERT_NE(data, nullptr);
+        ASSERT_GE(data->mOffMeshConnections.size(), 2u);
+        mSettings.mDetour.mMaxPolys = data->mPolyMesh.npolys + 1; // room for one link
+        AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);
+        const auto navMeshCacheItem = std::make_shared<GuardedNavMeshCacheItem>(1, mSettings);
+
+        updater.post(mAgentBounds, navMeshCacheItem, mPlayerTile, mWorldspace, { { tilePosition, ChangeType::add } });
+        updater.wait(WaitConditionType::allJobsDone, &mListener);
+
+        const dtMeshTile* const tile = getTile(navMeshCacheItem->lockConst()->getImpl(), tilePosition);
+        ASSERT_NE(tile, nullptr);
+        EXPECT_EQ(tile->header->polyCount, mSettings.mDetour.mMaxPolys);
+        EXPECT_EQ(tile->header->offMeshConCount, 1);
     }
 
     TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, on_changing_player_tile_post_should_remove_tiles_out_of_range)

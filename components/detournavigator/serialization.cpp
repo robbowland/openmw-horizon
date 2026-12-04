@@ -2,6 +2,7 @@
 
 #include "agentbounds.hpp"
 #include "dbrefgeometryobject.hpp"
+#include "offmeshconnection.hpp"
 #include "preparednavmeshdata.hpp"
 #include "recast.hpp"
 #include "recastmesh.hpp"
@@ -77,6 +78,9 @@ namespace DetourNavigator
                 visitor(*this, value.mRegionMergeArea);
                 visitor(*this, value.mRegionMinArea);
                 visitor(*this, value.mTileSize);
+                visitor(*this, value.mDropLinks.has_value());
+                if (value.mDropLinks.has_value())
+                    visitor(*this, value.mDropLinks->mFallDamageDistanceMin);
             }
 
             template <class Visitor>
@@ -206,6 +210,15 @@ namespace DetourNavigator
 
             template <class Visitor, class T>
             auto operator()(Visitor&& visitor, T& value) const
+                -> std::enable_if_t<std::is_same_v<std::decay_t<T>, OffMeshConnection>>
+            {
+                visitor(*this, value.mStart.ptr(), 3);
+                visitor(*this, value.mEnd.ptr(), 3);
+                visitor(*this, value.mAreaType);
+            }
+
+            template <class Visitor, class T>
+            auto operator()(Visitor&& visitor, T& value) const
                 -> std::enable_if_t<std::is_same_v<std::decay_t<T>, PreparedNavMeshData>>
             {
                 if constexpr (mode == Serialization::Mode::Write)
@@ -230,6 +243,7 @@ namespace DetourNavigator
                 visitor(*this, value.mCellHeight);
                 visitor(*this, value.mPolyMesh);
                 visitor(*this, value.mPolyMeshDetail);
+                visitor(*this, value.mOffMeshConnections);
             }
 
             template <class Visitor>

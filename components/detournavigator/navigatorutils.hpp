@@ -12,6 +12,7 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace DetourNavigator
 {
@@ -22,24 +23,42 @@ namespace DetourNavigator
      * @param end path at given point.
      * @param includeFlags setup allowed navmesh areas.
      * @param out the beginning of the destination range.
+     * @param linksOut receives each off-mesh connection the path takes (a door, a pathgrid edge, a drop), in path
+     * order; its ends are the path's points where the connection starts and ends.
      * @param endTolerance defines maximum allowed distance to end path point in addition to agentHalfExtents.
      * @param checkpoints is a sequence of positions the path should go over if possible.
      * @return Status.
      */
     inline Status findPath(const Navigator& navigator, const AgentBounds& agentBounds, const osg::Vec3f& start,
         const osg::Vec3f& end, const Flags includeFlags, const AreaCosts& areaCosts, float endTolerance,
-        std::span<const osg::Vec3f> checkpoints, std::output_iterator<osg::Vec3f> auto out)
+        std::span<const osg::Vec3f> checkpoints, std::output_iterator<osg::Vec3f> auto out,
+        std::output_iterator<OffMeshConnection> auto linksOut)
     {
         const auto navMesh = navigator.getNavMesh(agentBounds);
         if (navMesh == nullptr)
             return Status::NavMeshNotFound;
         const Settings& settings = navigator.getSettings();
         FromNavMeshCoordinatesIterator outTransform(out, settings.mRecast);
+        std::vector<OffMeshConnection> links;
         const auto locked = navMesh->lock();
-        return findSmoothPath(locked->getQuery(), toNavMeshCoordinates(settings.mRecast, agentBounds.mHalfExtents),
-            toNavMeshCoordinates(settings.mRecast, start), toNavMeshCoordinates(settings.mRecast, end), includeFlags,
-            areaCosts, settings.mDetour, endTolerance, ToNavMeshCoordinatesSpan(checkpoints, settings.mRecast),
-            outTransform);
+        const Status status
+            = findSmoothPath(locked->getQuery(), toNavMeshCoordinates(settings.mRecast, agentBounds.mHalfExtents),
+                toNavMeshCoordinates(settings.mRecast, start), toNavMeshCoordinates(settings.mRecast, end),
+                includeFlags, areaCosts, settings.mDetour, endTolerance,
+                ToNavMeshCoordinatesSpan(checkpoints, settings.mRecast), outTransform, std::back_inserter(links));
+        for (const OffMeshConnection& link : links)
+            *linksOut++ = OffMeshConnection{ fromNavMeshCoordinates(settings.mRecast, link.mStart),
+                fromNavMeshCoordinates(settings.mRecast, link.mEnd), link.mAreaType };
+        return status;
+    }
+
+    inline Status findPath(const Navigator& navigator, const AgentBounds& agentBounds, const osg::Vec3f& start,
+        const osg::Vec3f& end, const Flags includeFlags, const AreaCosts& areaCosts, float endTolerance,
+        std::span<const osg::Vec3f> checkpoints, std::output_iterator<osg::Vec3f> auto out)
+    {
+        std::vector<OffMeshConnection> ignoredLinks;
+        return findPath(navigator, agentBounds, start, end, includeFlags, areaCosts, endTolerance, checkpoints, out,
+            std::back_inserter(ignoredLinks));
     }
 
     /**

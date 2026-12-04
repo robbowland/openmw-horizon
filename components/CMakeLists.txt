@@ -478,6 +478,7 @@ add_component_dir(detournavigator
     tilecachedrecastmeshmanager
     tileposition
     tilespositionsrange
+    traversallinks
     updateguard
     version
     waitconditiontype

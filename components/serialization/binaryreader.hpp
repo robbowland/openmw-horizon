@@ -36,7 +36,7 @@ namespace Serialization
         void operator()(Format&& format, T& value)
         {
             if constexpr (std::is_enum_v<T>)
-                (*this)(std::forward<Format>(format), static_cast<std::underlying_type_t<T>&>(value));
+                (*this)(std::forward<Format>(format), reinterpret_cast<std::underlying_type_t<T>&>(value));
             else if constexpr (std::is_arithmetic_v<T>)
             {
                 if (mEnd - mPos < static_cast<std::ptrdiff_t>(sizeof(T)))

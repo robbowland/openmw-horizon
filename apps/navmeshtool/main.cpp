@@ -255,7 +255,8 @@ namespace NavMeshTool
             Resource::BulletShapeManager bulletShapeManager(&vfs, &sceneManager, &nifFileManager, expiryDelay);
             DetourNavigator::RecastGlobalAllocator::init();
             DetourNavigator::Settings navigatorSettings
-                = DetourNavigator::makeSettingsFromSettingsManager(Debug::getRecastMaxLogLevel());
+                = DetourNavigator::makeSettingsFromSettingsManager(Debug::getRecastMaxLogLevel(),
+                    EsmLoader::getGameSetting(esmData.mGameSettings, "fFallDamageDistanceMin").getFloat());
             navigatorSettings.mRecast.mSwimHeightScale
                 = EsmLoader::getGameSetting(esmData.mGameSettings, "fSwimHeightScale").getFloat();
 

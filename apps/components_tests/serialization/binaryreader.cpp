@@ -27,6 +27,18 @@ namespace
         EXPECT_EQ(result, 42u);
     }
 
+    TEST(DetourNavigatorSerializationBinaryReaderTest, shouldReadEnumValue)
+    {
+        const std::int32_t value = Enum::C;
+        std::vector<std::byte> data(sizeof(value));
+        std::memcpy(data.data(), &value, sizeof(value));
+        BinaryReader binaryReader(data.data(), data.data() + data.size());
+        Enum result = Enum::A;
+        const TestFormat<Mode::Read> format;
+        binaryReader(format, result);
+        EXPECT_EQ(result, Enum::C);
+    }
+
     TEST(DetourNavigatorSerializationBinaryReaderTest, shouldReadArithmeticTypeRangeValue)
     {
         const std::size_t count = 3;
