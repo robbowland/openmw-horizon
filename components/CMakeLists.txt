@@ -148,6 +148,7 @@ add_component_dir (sceneutil
     screencapture depth color riggeometryosgaextension extradata unrefqueue lightcommon clearcolor
     cullsafeboundsvisitor keyframe nodecallback templateref textkeymap userdata glextensions fog texmat material
     occlusionculling
+    billboardgeometry
     )
 
 add_component_dir (nif

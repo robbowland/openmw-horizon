@@ -57,14 +57,17 @@ namespace MWRender
 
         Mask_Groundcover = (1 << 20),
 
+        // Stand-in billboards for distant objects, drawn like statics but kept out of the shadow pass
+        Mask_Billboard = (1 << 21),
+
         // local: the player's third-person body in first person, drawn only where the first-person body is not
         // (shadow maps, water reflections)
-        Mask_ShadowBody = (1 << 21),
+        Mask_ShadowBody = (1 << 22),
     };
 
     // Defines masks to remove when using ToggleWorld command
     constexpr inline unsigned int sToggleWorldMask
-        = Mask_Actor | Mask_Terrain | Mask_Object | Mask_Static | Mask_Groundcover;
+        = Mask_Actor | Mask_Terrain | Mask_Object | Mask_Static | Mask_Groundcover | Mask_Billboard;
 
 }
 
