@@ -309,8 +309,7 @@ namespace
 
     TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, drop_links_should_be_read_back_from_db)
     {
-        mSettings.mRecast.mDropLinks = true;
-        mSettings.mRecast.mFallDamageDistanceMin = 300;
+        mSettings.mRecast.mDropLinks = DropLinkSettings{ .mFallDamageDistanceMin = 300 };
         mSettings.mMaxNavMeshTilesCacheSize = 0;
         mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
         addHeightFieldPlane(mRecastMeshManager);

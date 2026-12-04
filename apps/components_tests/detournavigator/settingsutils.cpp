@@ -1,4 +1,5 @@
 
+#include <components/detournavigator/settings.hpp>
 #include <components/detournavigator/settingsutils.hpp>
 
 #include <gtest/gtest.h>
@@ -64,5 +65,14 @@ namespace
     {
         EXPECT_EQ(
             makeTileBounds(mSettings, TilePosition(1, 2)), (TileBounds{ osg::Vec2f(32, 64), osg::Vec2f(64, 96) }));
+    }
+
+    TEST(DetourNavigatorMakeSettingsFromSettingsManagerTest, drop_links_should_carry_the_fall_damage_distance)
+    {
+        // [Navigator] drop links is on in settings-default.cfg.
+        const Settings settings = makeSettingsFromSettingsManager(Debug::Error, 300);
+
+        ASSERT_TRUE(settings.mRecast.mDropLinks.has_value());
+        EXPECT_EQ(settings.mRecast.mDropLinks->mFallDamageDistanceMin, 300);
     }
 }

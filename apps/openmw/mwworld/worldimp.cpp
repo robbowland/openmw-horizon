@@ -268,10 +268,9 @@ namespace MWWorld
 
         if (Settings::navigator().mEnable)
         {
-            auto navigatorSettings = DetourNavigator::makeSettingsFromSettingsManager(maxRecastLogLevel);
+            auto navigatorSettings = DetourNavigator::makeSettingsFromSettingsManager(
+                maxRecastLogLevel, mStore.get<ESM::GameSetting>().find("fFallDamageDistanceMin")->mValue.getFloat());
             navigatorSettings.mRecast.mSwimHeightScale = mSwimHeightScale;
-            navigatorSettings.mRecast.mFallDamageDistanceMin
-                = mStore.get<ESM::GameSetting>().find("fFallDamageDistanceMin")->mValue.getFloat();
             mNavigator = DetourNavigator::makeNavigator(navigatorSettings, mUserDataPath);
         }
         else

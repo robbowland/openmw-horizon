@@ -4,18 +4,23 @@
 #include <components/debug/debuglog.hpp>
 
 #include <chrono>
+#include <optional>
 #include <string>
 
 namespace DetourNavigator
 {
+    struct DropLinkSettings
+    {
+        // The shortest fall that hurts (GMST fFallDamageDistanceMin); drops stay under it.
+        float mFallDamageDistanceMin;
+    };
+
     struct RecastSettings
     {
         float mCellHeight = 0;
         float mCellSize = 0;
         float mDetailSampleDist = 0;
         float mDetailSampleMaxError = 0;
-        // The shortest fall that hurts (GMST fFallDamageDistanceMin); drop links stay below it.
-        float mFallDamageDistanceMin = 0;
         float mMaxClimb = 0;
         float mMaxSimplificationError = 0;
         float mMaxSlope = 0;
@@ -27,7 +32,7 @@ namespace DetourNavigator
         int mRegionMergeArea = 0;
         int mRegionMinArea = 0;
         int mTileSize = 0;
-        bool mDropLinks = false;
+        std::optional<DropLinkSettings> mDropLinks; // none: no drop links
         Debug::Level mMaxLogLevel = Debug::Error;
     };
 
@@ -61,7 +66,8 @@ namespace DetourNavigator
 
     inline constexpr std::int64_t navMeshFormatVersion = 3;
 
-    Settings makeSettingsFromSettingsManager(Debug::Level maxLogLevel);
+    // fallDamageDistanceMin is the GMST, which drop links stay under.
+    Settings makeSettingsFromSettingsManager(Debug::Level maxLogLevel, float fallDamageDistanceMin);
 }
 
 #endif

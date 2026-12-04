@@ -32,7 +32,6 @@ namespace
         result.mCellSize = 0.2f;
         result.mDetailSampleDist = 6;
         result.mDetailSampleMaxError = 1;
-        result.mFallDamageDistanceMin = 300;
         result.mMaxClimb = Constants::sStepSizeUp;
         result.mMaxSimplificationError = 1.3f;
         result.mMaxSlope = Constants::sMaxSlope;
@@ -44,7 +43,8 @@ namespace
         result.mRegionMergeArea = 400;
         result.mRegionMinArea = 64;
         result.mTileSize = 128;
-        result.mDropLinks = dropLinks;
+        if (dropLinks)
+            result.mDropLinks = DropLinkSettings{ .mFallDamageDistanceMin = 300 };
         return result;
     }
 

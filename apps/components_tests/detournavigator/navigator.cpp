@@ -1554,8 +1554,7 @@ namespace
     {
         DetourNavigatorDropLinksTest()
         {
-            mSettings.mRecast.mDropLinks = true;
-            mSettings.mRecast.mFallDamageDistanceMin = 300;
+            mSettings.mRecast.mDropLinks = DropLinkSettings{ .mFallDamageDistanceMin = 300 };
             makeNavigator();
         }
 
@@ -1611,7 +1610,7 @@ namespace
 
     TEST_F(DetourNavigatorDropLinksTest, ledge_should_not_be_linked_when_drop_links_are_off)
     {
-        mSettings.mRecast.mDropLinks = false;
+        mSettings.mRecast.mDropLinks.reset();
         makeNavigator();
         const Platform platform{ .mHeight = 150 };
         buildNavMesh(platform);

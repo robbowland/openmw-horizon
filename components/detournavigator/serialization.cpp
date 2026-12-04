@@ -67,7 +67,6 @@ namespace DetourNavigator
                 visitor(*this, value.mCellSize);
                 visitor(*this, value.mDetailSampleDist);
                 visitor(*this, value.mDetailSampleMaxError);
-                visitor(*this, value.mFallDamageDistanceMin);
                 visitor(*this, value.mMaxClimb);
                 visitor(*this, value.mMaxSimplificationError);
                 visitor(*this, value.mMaxSlope);
@@ -79,7 +78,9 @@ namespace DetourNavigator
                 visitor(*this, value.mRegionMergeArea);
                 visitor(*this, value.mRegionMinArea);
                 visitor(*this, value.mTileSize);
-                visitor(*this, value.mDropLinks);
+                visitor(*this, value.mDropLinks.has_value());
+                if (value.mDropLinks.has_value())
+                    visitor(*this, value.mDropLinks->mFallDamageDistanceMin);
             }
 
             template <class Visitor>

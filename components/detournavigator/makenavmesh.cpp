@@ -125,11 +125,11 @@ namespace DetourNavigator
 
         // In voxels. The margin under the fall-damage distance takes in the navmesh's height error at both ends of
         // a drop (a voxel or two each, up to 14 units) and an actor stepping off a little above the link's start.
-        int getMaxDrop(const RecastSettings& settings)
+        int getMaxDrop(const RecastSettings& settings, const DropLinkSettings& dropLinks)
         {
             constexpr float fallDamageMargin = 50;
             return static_cast<int>(
-                std::floor(toNavMeshCoordinates(settings, settings.mFallDamageDistanceMin - fallDamageMargin)
+                std::floor(toNavMeshCoordinates(settings, dropLinks.mFallDamageDistanceMin - fallDamageMargin)
                     / settings.mCellHeight));
         }
 
@@ -557,9 +557,12 @@ namespace DetourNavigator
         if (!fillPolyMesh(context, settings, params, solid, compact, result->mPolyMesh, result->mPolyMeshDetail))
             return nullptr;
 
-        if (settings.mDropLinks)
+        if (settings.mDropLinks.has_value())
             result->mOffMeshConnections = makeDropLinks(result->mPolyMesh, compact, solid,
-                DropLinkLimits{ .mWalkableRadius = params.mWalkableRadius, .mMaxDrop = getMaxDrop(settings) });
+                DropLinkLimits{
+                    .mWalkableRadius = params.mWalkableRadius,
+                    .mMaxDrop = getMaxDrop(settings, *settings.mDropLinks),
+                });
 
         result->mCellSize = settings.mCellSize;
         result->mCellHeight = settings.mCellHeight;
