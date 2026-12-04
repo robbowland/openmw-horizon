@@ -258,6 +258,8 @@ namespace NavMeshTool
                 = DetourNavigator::makeSettingsFromSettingsManager(Debug::getRecastMaxLogLevel());
             navigatorSettings.mRecast.mSwimHeightScale
                 = EsmLoader::getGameSetting(esmData.mGameSettings, "fSwimHeightScale").getFloat();
+            navigatorSettings.mRecast.mFallDamageDistanceMin
+                = EsmLoader::getGameSetting(esmData.mGameSettings, "fFallDamageDistanceMin").getFloat();
 
             const std::unordered_map<ESM::RefId, std::vector<std::size_t>> worldspaceCells
                 = collectWorldspaceCells(esmData, processInteriorCells, worldspaceFilter);

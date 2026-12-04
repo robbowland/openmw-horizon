@@ -17,7 +17,7 @@ namespace DetourNavigator
     constexpr std::uint32_t recastMeshVersion = 2;
 
     constexpr char preparedNavMeshDataMagic[] = { 'p', 'n', 'a', 'v' };
-    constexpr std::uint32_t preparedNavMeshDataVersion = 1;
+    constexpr std::uint32_t preparedNavMeshDataVersion = 2;
 
     std::vector<std::byte> serialize(const RecastSettings& settings, const AgentBounds& agentBounds,
         const RecastMesh& recastMesh, const std::vector<DbRefGeometryObject>& dbRefGeometryObjects);

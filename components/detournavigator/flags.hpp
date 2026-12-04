@@ -12,6 +12,7 @@ namespace DetourNavigator
         Flag_swim = 1 << 1,
         Flag_openDoor = 1 << 2,
         Flag_usePathgrid = 1 << 3,
+        Flag_drop = 1 << 4,
     };
 }
 

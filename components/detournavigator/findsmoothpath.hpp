@@ -129,6 +129,7 @@ namespace DetourNavigator
         queryFilter.setAreaCost(AreaType_water, areaCosts.mWater);
         queryFilter.setAreaCost(AreaType_door, areaCosts.mDoor);
         queryFilter.setAreaCost(AreaType_pathgrid, areaCosts.mPathgrid);
+        queryFilter.setAreaCost(AreaType_drop, areaCosts.mDrop);
         queryFilter.setAreaCost(AreaType_ground, areaCosts.mGround);
 
         constexpr float polyDistanceFactor = 4;

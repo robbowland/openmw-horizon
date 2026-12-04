@@ -130,6 +130,8 @@ namespace DetourNavigator
                 return stream << "openDoor";
             case Flag_usePathgrid:
                 return stream << "usePathgrid";
+            case Flag_drop:
+                return stream << "drop";
         }
 
         return stream;
@@ -144,7 +146,7 @@ namespace DetourNavigator
         else
         {
             bool first = true;
-            for (const auto flag : { Flag_walk, Flag_swim, Flag_openDoor, Flag_usePathgrid })
+            for (const auto flag : { Flag_walk, Flag_swim, Flag_openDoor, Flag_usePathgrid, Flag_drop })
             {
                 if (value.mValue & flag)
                 {
@@ -171,6 +173,8 @@ namespace DetourNavigator
                 return stream << "door";
             case AreaType_pathgrid:
                 return stream << "pathgrid";
+            case AreaType_drop:
+                return stream << "drop";
             case AreaType_ground:
                 return stream << "ground";
         }
@@ -205,7 +209,8 @@ namespace DetourNavigator
     {
         return stream << "AreaCosts {"
                       << ".mWater = " << value.mWater << ", .mDoor = " << value.mDoor
-                      << ", .mPathgrid = " << value.mPathgrid << ", .mGround = " << value.mGround << "}";
+                      << ", .mPathgrid = " << value.mPathgrid << ", .mDrop = " << value.mDrop
+                      << ", .mGround = " << value.mGround << "}";
     }
 
     std::ostream& operator<<(std::ostream& stream, const DetourSettings& value)

@@ -53,6 +53,7 @@ namespace DetourNavigator
             result.mCellSize = ::Settings::navigator().mCellSize;
             result.mDetailSampleDist = ::Settings::navigator().mDetailSampleDist;
             result.mDetailSampleMaxError = ::Settings::navigator().mDetailSampleMaxError;
+            result.mDropLinks = ::Settings::navigator().mDropLinks;
             result.mMaxClimb = Constants::sStepSizeUp;
             result.mMaxSimplificationError = ::Settings::navigator().mMaxSimplificationError;
             result.mMaxSlope = Constants::sMaxSlope;

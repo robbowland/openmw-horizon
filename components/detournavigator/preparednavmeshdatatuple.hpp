@@ -35,7 +35,8 @@ namespace DetourNavigator
 {
     inline auto makeTuple(const PreparedNavMeshData& v) noexcept
     {
-        return std::tuple(v.mUserId, v.mCellHeight, v.mCellSize, Ref(v.mPolyMesh), Ref(v.mPolyMeshDetail));
+        return std::tuple(v.mUserId, v.mCellHeight, v.mCellSize, Ref(v.mPolyMesh), Ref(v.mPolyMeshDetail),
+            Ref(v.mOffMeshConnections));
     }
 }
 

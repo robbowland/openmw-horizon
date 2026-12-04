@@ -20,6 +20,7 @@ namespace Settings
         using WithIndex::WithIndex;
 
         SettingValue<bool> mEnable{ mIndex, "Navigator", "enable" };
+        SettingValue<bool> mDropLinks{ mIndex, "Navigator", "drop links" };
         SettingValue<float> mRecastScaleFactor{ mIndex, "Navigator", "recast scale factor",
             makeMaxStrictSanitizerFloat(0) };
         SettingValue<float> mCellHeight{ mIndex, "Navigator", "cell height", makeMaxStrictSanitizerFloat(0) };

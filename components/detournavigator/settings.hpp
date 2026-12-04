@@ -14,6 +14,8 @@ namespace DetourNavigator
         float mCellSize = 0;
         float mDetailSampleDist = 0;
         float mDetailSampleMaxError = 0;
+        // The shortest fall that hurts (GMST fFallDamageDistanceMin); drop links stay below it.
+        float mFallDamageDistanceMin = 0;
         float mMaxClimb = 0;
         float mMaxSimplificationError = 0;
         float mMaxSlope = 0;
@@ -25,6 +27,7 @@ namespace DetourNavigator
         int mRegionMergeArea = 0;
         int mRegionMinArea = 0;
         int mTileSize = 0;
+        bool mDropLinks = false;
         Debug::Level mMaxLogLevel = Debug::Error;
     };
 
@@ -56,7 +59,7 @@ namespace DetourNavigator
         std::uint64_t mMaxDbFileSize = 0;
     };
 
-    inline constexpr std::int64_t navMeshFormatVersion = 2;
+    inline constexpr std::int64_t navMeshFormatVersion = 3;
 
     Settings makeSettingsFromSettingsManager(Debug::Level maxLogLevel);
 }
