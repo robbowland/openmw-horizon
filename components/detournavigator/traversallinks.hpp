@@ -21,8 +21,9 @@ namespace DetourNavigator
     };
 
     // Links the ledges of a tile's polygon mesh to walkable ground below them: one-way off-mesh connections of
-    // AreaType_drop, in navmesh coordinates, two actor widths apart where they join the same places. An actor takes one
-    // by walking off the edge and falling, so each link has a clear way out from the ledge and down, an actor wide.
+    // AreaType_drop, in navmesh coordinates, landing on ground (not water), two actor widths apart where they join the
+    // same places. An actor takes one by walking off the edge and falling, so each link has a clear way out from the
+    // ledge and down, an actor wide.
     std::vector<OffMeshConnection> makeDropLinks(const rcPolyMesh& polyMesh, const rcCompactHeightfield& compact,
         const rcHeightfield& solid, const DropLinkLimits& limits);
 }

@@ -132,8 +132,9 @@ namespace DetourNavigator
             return x + z * width;
         }
 
-        // The highest floor of a column within [minY, maxY] that the navmesh keeps: erosion leaves RC_NULL_AREA within
-        // an actor's radius of walls and edges, and region building leaves region 0 on islands too small to keep.
+        // The highest ground of a column within [minY, maxY] that the navmesh keeps: erosion leaves RC_NULL_AREA within
+        // an actor's radius of walls and edges, region building leaves region 0 on islands too small to keep, and
+        // water is only a surface to swim at.
         std::optional<int> findFloor(
             const rcCompactHeightfield& compact, const osg::Vec2f& position, int minY, int maxY)
         {
@@ -145,7 +146,7 @@ namespace DetourNavigator
             for (unsigned i = cell.index, end = cell.index + cell.count; i < end; ++i) // upwards
             {
                 const int y = compact.spans[i].y;
-                if (minY <= y && y <= maxY && compact.areas[i] != RC_NULL_AREA && compact.spans[i].reg != 0)
+                if (minY <= y && y <= maxY && compact.areas[i] == AreaType_ground && compact.spans[i].reg != 0)
                     result = y;
             }
             return result;
@@ -253,7 +254,8 @@ namespace DetourNavigator
     {
         const Grid grid{ compact, solid, limits };
         const float radius = static_cast<float>(limits.mWalkableRadius);
-        const float spacing = 4 * radius; // two actor widths
+        const float spacing
+            = 4 * radius; // two actor widths as the navmesh keeps them from walls (190 units by default)
         std::vector<Way> linked;
         std::vector<OffMeshConnection> result;
 

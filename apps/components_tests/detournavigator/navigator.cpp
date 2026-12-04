@@ -1619,6 +1619,21 @@ namespace
         EXPECT_THAT(getDropLinks(*mNavigator, mAgentBounds), IsEmpty());
     }
 
+    TEST_F(DetourNavigatorDropLinksTest, ledge_behind_a_railing_should_not_be_linked)
+    {
+        const Platform platform{ .mHeight = 150 };
+        // 100 units high along the platform's east side, at 376.
+        CollisionShapeInstance railing(std::make_unique<btBoxShape>(btVector3(5, 120, 50)));
+        mNavigator->addObject(ObjectId(&railing.shape()), ObjectShapes(railing.instance(), mObjectTransform),
+            btTransform(btMatrix3x3::getIdentity(), btVector3(371, 256, 200)), nullptr);
+        buildNavMesh(platform);
+
+        const std::vector<OffMeshConnection> links = getDropLinks(*mNavigator, mAgentBounds);
+
+        EXPECT_TRUE(std::any_of(links.begin(), links.end(), [](const auto& v) { return v.mEnd.x() < 136; }));
+        EXPECT_TRUE(std::none_of(links.begin(), links.end(), [](const auto& v) { return v.mEnd.x() > 376; }));
+    }
+
     TEST_F(DetourNavigatorDropLinksTest, path_off_a_ledge_should_take_a_drop_link_only_with_drop_flag)
     {
         const Platform platform{ .mHeight = 150 };
