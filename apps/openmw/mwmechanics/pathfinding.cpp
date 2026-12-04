@@ -76,6 +76,18 @@ namespace
         return sqrDistance(osg::Vec2f(lhs.x(), lhs.y()), osg::Vec2f(rhs.x(), rhs.y()));
     }
 
+    // A walking actor this far above a path point that it has come to across still has a drop to take (drop links).
+    // It is above the navmesh's height error (two voxels, 14 units) and below the shallowest drop (over a step, 34).
+    constexpr float maxHeightAbovePathPoint = 24;
+
+    // A point above the actor counts as reached across, as ever: the actor can't climb to it.
+    bool isPathPointReached(const osg::Vec3f& position, const osg::Vec3f& point, float tolerance, bool canMoveByZ)
+    {
+        if (sqrDistanceIgnoreZ(point, position) >= tolerance * tolerance)
+            return false;
+        return canMoveByZ || position.z() - point.z() <= maxHeightAbovePathPoint;
+    }
+
     float getHeight(const MWWorld::ConstPtr& actor)
     {
         const auto world = MWBase::Environment::get().getWorld();
@@ -311,7 +323,9 @@ namespace MWMechanics
         if (mPath.empty())
             return;
 
-        while (mPath.size() > 1 && sqrDistanceIgnoreZ(mPath.front(), position) < pointTolerance * pointTolerance)
+        const bool canMoveByZ = (updateFlags & UpdateFlag_CanMoveByZ) != 0;
+
+        while (mPath.size() > 1 && isPathPointReached(position, mPath.front(), pointTolerance, canMoveByZ))
             mPath.pop_front();
 
         const IsValidShortcut isValidShortcut{ MWBase::Environment::get().getWorld()->getNavigator(), agentBounds,
@@ -343,7 +357,7 @@ namespace MWMechanics
         if (mPath.size() == 1)
         {
             float distSqr;
-            if ((updateFlags & UpdateFlag_CanMoveByZ) != 0)
+            if (canMoveByZ)
                 distSqr = (mPath.front() - position).length2();
             else
                 distSqr = sqrDistanceIgnoreZ(mPath.front(), position);

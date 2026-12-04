@@ -30,6 +30,32 @@
 
 namespace
 {
+    // Actors on their way somewhere walk off a ledge (drop links) rather than stop at its edge or go a long way
+    // round. Wanderers and the short moves keep to the walkways.
+    bool canTakeDrops(MWMechanics::AiPackageTypeId typeId)
+    {
+        using MWMechanics::AiPackageTypeId;
+        switch (typeId)
+        {
+            case AiPackageTypeId::Travel:
+            case AiPackageTypeId::Escort:
+            case AiPackageTypeId::Follow:
+            case AiPackageTypeId::Combat:
+                return true;
+            case AiPackageTypeId::None:
+            case AiPackageTypeId::Wander:
+            case AiPackageTypeId::Activate:
+            case AiPackageTypeId::Pursue:
+            case AiPackageTypeId::AvoidDoor:
+            case AiPackageTypeId::Face:
+            case AiPackageTypeId::Breathe:
+            case AiPackageTypeId::InternalTravel:
+            case AiPackageTypeId::Cast:
+                return false;
+        }
+        return false;
+    }
+
     float divOrMax(float dividend, float divisor)
     {
         return divisor == 0 ? std::numeric_limits<float>::max() * std::numeric_limits<float>::epsilon()
@@ -137,7 +163,10 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
         mIsShortcutting = actorCanMoveByZ
             && shortcutPath(position, dest, actor, &destInLOS, actorCanMoveByZ); // try to shortcut first
 
-        if (!mIsShortcutting)
+        // A path built in mid-fall would start on the ledge the actor has just walked off (drop links).
+        const bool isFalling = actor.getClass().getCreatureStats(actor).getFallHeight() > 0;
+
+        if (!mIsShortcutting && !isFalling)
         {
             if (wasShortcutting || doesPathNeedRecalc(dest, actor)) // if need to rebuild path
             {
@@ -470,6 +499,8 @@ DetourNavigator::Flags MWMechanics::AiPackage::getNavigatorFlags(const MWWorld::
         result |= DetourNavigator::Flag_walk;
         if (getTypeId() != AiPackageTypeId::Wander)
             result |= DetourNavigator::Flag_usePathgrid;
+        if (canTakeDrops(getTypeId()))
+            result |= DetourNavigator::Flag_drop;
     }
 
     if (canOpenDoors(actor) && getTypeId() != AiPackageTypeId::Wander)
@@ -511,6 +542,7 @@ DetourNavigator::AreaCosts MWMechanics::AiPackage::getAreaCosts(
     costs.mWater = divOrMax(costs.mWater, swimFactor);
     costs.mDoor = divOrMax(costs.mDoor, walkFactor);
     costs.mPathgrid = divOrMax(costs.mPathgrid, walkFactor);
+    costs.mDrop = divOrMax(costs.mDrop, walkFactor);
     costs.mGround = divOrMax(costs.mGround, walkFactor);
 
     return costs;
