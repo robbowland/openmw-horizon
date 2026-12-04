@@ -1,5 +1,6 @@
 #include "pathfinding.hpp"
 
+#include <algorithm>
 #include <iterator>
 #include <limits>
 
@@ -76,16 +77,17 @@ namespace
         return sqrDistance(osg::Vec2f(lhs.x(), lhs.y()), osg::Vec2f(rhs.x(), rhs.y()));
     }
 
-    // A walking actor this far above a path point that it has come to across still has a drop to take (drop links).
-    // It is above the navmesh's height error (two voxels, 14 units) and below the shallowest drop (over a step, 34).
-    constexpr float maxHeightAbovePathPoint = 24;
+    // A walking actor this far above a drop's landing has still to fall to it: above the navmesh's height error
+    // (two voxels, 14 units) and below the shallowest drop (over a step, 34 units).
+    constexpr float maxHeightAboveDropLanding = 24;
 
-    // A point above the actor counts as reached across, as ever: the actor can't climb to it.
-    bool isPathPointReached(const osg::Vec3f& position, const osg::Vec3f& point, float tolerance, bool canMoveByZ)
+    // Whether an actor has gone past a link's start towards its end, within tolerance of the way across.
+    bool isPastStart(const osg::Vec3f& position, const DetourNavigator::OffMeshConnection& link, float tolerance)
     {
-        if (sqrDistanceIgnoreZ(point, position) >= tolerance * tolerance)
-            return false;
-        return canMoveByZ || position.z() - point.z() <= maxHeightAbovePathPoint;
+        const osg::Vec2f across(link.mEnd.x() - link.mStart.x(), link.mEnd.y() - link.mStart.y());
+        const osg::Vec2f offset(position.x() - link.mStart.x(), position.y() - link.mStart.y());
+        const float along = offset * across / across.length2();
+        return along > 0 && (offset - across * along).length2() <= tolerance * tolerance;
     }
 
     float getHeight(const MWWorld::ConstPtr& actor)
@@ -325,7 +327,11 @@ namespace MWMechanics
 
         const bool canMoveByZ = (updateFlags & UpdateFlag_CanMoveByZ) != 0;
 
-        while (mPath.size() > 1 && isPathPointReached(position, mPath.front(), pointTolerance, canMoveByZ))
+        if (!canMoveByZ)
+            resumeDropUnderWay(position, pointTolerance);
+
+        while (mPath.size() > 1 && sqrDistanceIgnoreZ(mPath.front(), position) < pointTolerance * pointTolerance
+            && (canMoveByZ || !isAboveDropLanding(position, mPath.front())))
             mPath.pop_front();
 
         const IsValidShortcut isValidShortcut{ MWBase::Environment::get().getWorld()->getNavigator(), agentBounds,
@@ -366,9 +372,35 @@ namespace MWMechanics
         }
     }
 
+    // A path rebuilt while an actor walks off a drop or falls (a moving target has it rebuilt four times a second)
+    // starts behind it on the ledge. An actor past a drop's start carries on to the landing instead of turning back.
+    void PathFinder::resumeDropUnderWay(const osg::Vec3f& position, float tolerance)
+    {
+        for (const DetourNavigator::OffMeshConnection& link : mLinks)
+        {
+            if (link.mAreaType != DetourNavigator::AreaType_drop || !isPastStart(position, link, tolerance))
+                continue;
+            const auto start = std::find(mPath.begin(), mPath.end(), link.mStart);
+            if (start != mPath.end() && std::next(start) != mPath.end())
+                mPath.erase(mPath.begin(), std::next(start));
+            return;
+        }
+    }
+
+    // A point reached across counts as reached, unless it is a drop's landing the actor has still to fall to.
+    bool PathFinder::isAboveDropLanding(const osg::Vec3f& position, const osg::Vec3f& point) const
+    {
+        if (position.z() - point.z() <= maxHeightAboveDropLanding)
+            return false;
+        return std::any_of(mLinks.begin(), mLinks.end(), [&](const DetourNavigator::OffMeshConnection& link) {
+            return link.mAreaType == DetourNavigator::AreaType_drop && link.mEnd == point;
+        });
+    }
+
     void PathFinder::buildStraightPath(const osg::Vec3f& endPoint)
     {
         mPath.clear();
+        mLinks.clear();
         mPath.push_back(endPoint);
         mConstructed = true;
     }
@@ -379,13 +411,17 @@ namespace MWMechanics
         std::span<const osg::Vec3f> checkpoints)
     {
         mPath.clear();
+        mLinks.clear();
 
         // If it's not possible to build path over navmesh due to disabled navmesh generation fallback to straight path
         DetourNavigator::Status status = buildPathByNavigatorImpl(actor, startPoint, endPoint, agentBounds, flags,
-            areaCosts, endTolerance, pathType, checkpoints, std::back_inserter(mPath));
+            areaCosts, endTolerance, pathType, checkpoints, std::back_inserter(mPath), std::back_inserter(mLinks));
 
         if (status != DetourNavigator::Status::Success)
+        {
             mPath.clear();
+            mLinks.clear();
+        }
 
         if (status == DetourNavigator::Status::NavMeshNotFound)
             mPath.push_back(endPoint);
@@ -399,6 +435,7 @@ namespace MWMechanics
         PathType pathType, std::span<const osg::Vec3f> checkpoints)
     {
         mPath.clear();
+        mLinks.clear();
         mCell = actor.getCell();
 
         DetourNavigator::Status status = DetourNavigator::Status::NavMeshNotFound;
@@ -406,9 +443,12 @@ namespace MWMechanics
         if (!actor.getClass().isPureWaterCreature(actor) && !actor.getClass().isPureFlyingCreature(actor))
         {
             status = buildPathByNavigatorImpl(actor, startPoint, endPoint, agentBounds, flags, areaCosts, endTolerance,
-                pathType, checkpoints, std::back_inserter(mPath));
+                pathType, checkpoints, std::back_inserter(mPath), std::back_inserter(mLinks));
             if (status != DetourNavigator::Status::Success)
+            {
                 mPath.clear();
+                mLinks.clear();
+            }
         }
 
         if (status != DetourNavigator::Status::NavMeshNotFound && mPath.empty()
@@ -416,9 +456,12 @@ namespace MWMechanics
         {
             status = buildPathByNavigatorImpl(actor, startPoint, endPoint, agentBounds,
                 flags | DetourNavigator::Flag_usePathgrid, areaCosts, endTolerance, pathType, checkpoints,
-                std::back_inserter(mPath));
+                std::back_inserter(mPath), std::back_inserter(mLinks));
             if (status != DetourNavigator::Status::Success)
+            {
                 mPath.clear();
+                mLinks.clear();
+            }
         }
 
         if (mPath.empty())
@@ -434,12 +477,13 @@ namespace MWMechanics
         const osg::Vec3f& startPoint, const osg::Vec3f& endPoint, const DetourNavigator::AgentBounds& agentBounds,
         const DetourNavigator::Flags flags, const DetourNavigator::AreaCosts& areaCosts, float endTolerance,
         PathType pathType, std::span<const osg::Vec3f> checkpoints,
-        std::back_insert_iterator<std::deque<osg::Vec3f>> out)
+        std::back_insert_iterator<std::deque<osg::Vec3f>> out,
+        std::back_insert_iterator<std::vector<DetourNavigator::OffMeshConnection>> linksOut)
     {
         const MWBase::World& world = *MWBase::Environment::get().getWorld();
         const DetourNavigator::Navigator& navigator = *world.getNavigator();
         const DetourNavigator::Status status = DetourNavigator::findPath(
-            navigator, agentBounds, startPoint, endPoint, flags, areaCosts, endTolerance, checkpoints, out);
+            navigator, agentBounds, startPoint, endPoint, flags, areaCosts, endTolerance, checkpoints, out, linksOut);
 
         if (pathType == PathType::Partial && status == DetourNavigator::Status::PartialPath)
             return DetourNavigator::Status::Success;

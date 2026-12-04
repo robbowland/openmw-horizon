@@ -1641,19 +1641,29 @@ namespace
         const osg::Vec3f start(256, 256, 150);
         const osg::Vec3f end(700, 256, 0);
         const Flags wanderFlags = Flag_walk | Flag_swim;
+        std::vector<OffMeshConnection> links;
 
-        EXPECT_EQ(findPath(*mNavigator, mAgentBounds, start, end, wanderFlags, mAreaCosts, mEndTolerance, {}, mOut),
+        EXPECT_EQ(findPath(*mNavigator, mAgentBounds, start, end, wanderFlags, mAreaCosts, mEndTolerance, {}, mOut,
+                      std::back_inserter(links)),
             Status::PartialPath)
             << mPath;
+        EXPECT_THAT(links, IsEmpty());
 
         mPath.clear();
         ASSERT_EQ(findPath(*mNavigator, mAgentBounds, start, end, wanderFlags | Flag_drop, mAreaCosts, mEndTolerance,
-                      {}, mOut),
+                      {}, mOut, std::back_inserter(links)),
             Status::Success)
             << mPath;
-        const auto drop = std::adjacent_find(mPath.begin(), mPath.end(),
-            [](const osg::Vec3f& from, const osg::Vec3f& to) { return from.z() > 130 && to.z() < 20; });
+        ASSERT_EQ(links.size(), 1u) << mPath;
+        const OffMeshConnection& link = links.front();
+        EXPECT_EQ(link.mAreaType, AreaType_drop);
+        EXPECT_NEAR(link.mStart.z(), 150, 12);
+        EXPECT_NEAR(link.mEnd.z(), 0, 12);
+        EXPECT_GT(link.mEnd.x(), 376) << "drops off the side towards the destination";
+        // The path walks to the link's start, then on from its end.
+        const auto drop = std::find(mPath.begin(), mPath.end(), link.mStart);
         ASSERT_NE(drop, mPath.end()) << mPath;
-        EXPECT_GT(std::next(drop)->x(), 376) << "drops off the side towards the destination: " << mPath;
+        ASSERT_NE(std::next(drop), mPath.end()) << mPath;
+        EXPECT_EQ(*std::next(drop), link.mEnd) << mPath;
     }
 }

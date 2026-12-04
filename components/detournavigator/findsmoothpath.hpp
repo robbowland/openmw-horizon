@@ -3,6 +3,7 @@
 
 #include "areatype.hpp"
 #include "flags.hpp"
+#include "offmeshconnection.hpp"
 #include "settings.hpp"
 #include "settingsutils.hpp"
 #include "status.hpp"
@@ -96,9 +97,18 @@ namespace DetourNavigator
         return static_cast<std::size_t>(pathLen);
     }
 
+    inline AreaType getAreaType(const dtNavMeshQuery& navMeshQuery, dtPolyRef polyRef)
+    {
+        const dtMeshTile* tile = nullptr;
+        const dtPoly* poly = nullptr;
+        if (dtStatusFailed(navMeshQuery.getAttachedNavMesh()->getTileAndPolyByRef(polyRef, &tile, &poly)))
+            return AreaType_null;
+        return static_cast<AreaType>(poly->getArea());
+    }
+
     Status makeSmoothPath(const dtNavMeshQuery& navMeshQuery, const osg::Vec3f& start, const osg::Vec3f& end,
         std::span<dtPolyRef> polygonPath, std::size_t polygonPathSize, std::size_t maxSmoothPathSize, bool skipFirst,
-        std::output_iterator<osg::Vec3f> auto& out)
+        std::output_iterator<osg::Vec3f> auto& out, std::output_iterator<OffMeshConnection> auto& linksOut)
     {
         assert(polygonPathSize <= polygonPath.size());
 
@@ -113,8 +123,18 @@ namespace DetourNavigator
             dtStatusFailed(status))
             return Status::FindStraightPathFailed;
 
+        const auto getCorner
+            = [&](int i) { return Misc::Convert::makeOsgVec3f(&cornerVertsBuffer[static_cast<std::size_t>(i) * 3]); };
+
         for (int i = skipFirst ? 1 : 0; i < cornersCount; ++i)
-            *out++ = Misc::Convert::makeOsgVec3f(&cornerVertsBuffer[static_cast<std::size_t>(i) * 3]);
+            *out++ = getCorner(i);
+
+        // An off-mesh connection starts at the corner flagged for it, which carries the connection's polygon, and
+        // ends at the next corner.
+        for (int i = 0; i + 1 < cornersCount; ++i)
+            if ((cornerFlagsBuffer[static_cast<std::size_t>(i)] & DT_STRAIGHTPATH_OFFMESH_CONNECTION) != 0)
+                *linksOut++ = OffMeshConnection{ getCorner(i), getCorner(i + 1),
+                    getAreaType(navMeshQuery, cornerPolysBuffer[static_cast<std::size_t>(i)]) };
 
         return Status::Success;
     }
@@ -122,7 +142,7 @@ namespace DetourNavigator
     Status findSmoothPath(const dtNavMeshQuery& navMeshQuery, const osg::Vec3f& halfExtents, const osg::Vec3f& start,
         const osg::Vec3f& end, const Flags includeFlags, const AreaCosts& areaCosts, const DetourSettings& settings,
         float endTolerance, const ToNavMeshCoordinatesSpan<const osg::Vec3f>& checkpoints,
-        std::output_iterator<osg::Vec3f> auto out)
+        std::output_iterator<osg::Vec3f> auto out, std::output_iterator<OffMeshConnection> auto linksOut)
     {
         dtQueryFilter queryFilter;
         queryFilter.setIncludeFlags(includeFlags);
@@ -179,7 +199,7 @@ namespace DetourNavigator
                 continue;
 
             const Status smoothStatus = makeSmoothPath(navMeshQuery, currentNavMeshPos, checkpointNavMeshPos,
-                polygonPath, *toCheckpointPathSize, settings.mMaxSmoothPathSize, skipFirst, out);
+                polygonPath, *toCheckpointPathSize, settings.mMaxSmoothPathSize, skipFirst, out, linksOut);
 
             if (smoothStatus != Status::Success)
                 return smoothStatus;
@@ -205,7 +225,7 @@ namespace DetourNavigator
             return Status::TargetPolygonNotFound;
 
         const Status smoothStatus = makeSmoothPath(navMeshQuery, currentNavMeshPos, targetNavMeshPos, polygonPath,
-            *toEndPathSize, settings.mMaxSmoothPathSize, skipFirst, out);
+            *toEndPathSize, settings.mMaxSmoothPathSize, skipFirst, out, linksOut);
 
         if (smoothStatus != Status::Success)
             return smoothStatus;

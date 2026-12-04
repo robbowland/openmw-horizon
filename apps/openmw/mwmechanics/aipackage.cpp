@@ -163,10 +163,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
         mIsShortcutting = actorCanMoveByZ
             && shortcutPath(position, dest, actor, &destInLOS, actorCanMoveByZ); // try to shortcut first
 
-        // A path built in mid-fall would start on the ledge the actor has just walked off (drop links).
-        const bool isFalling = actor.getClass().getCreatureStats(actor).getFallHeight() > 0;
-
-        if (!mIsShortcutting && !isFalling)
+        if (!mIsShortcutting)
         {
             if (wasShortcutting || doesPathNeedRecalc(dest, actor)) // if need to rebuild path
             {

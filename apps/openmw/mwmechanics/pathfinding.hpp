@@ -5,11 +5,13 @@
 #include <deque>
 #include <iterator>
 #include <span>
+#include <vector>
 
 #include <osg/Vec3f>
 
 #include <components/detournavigator/areatype.hpp>
 #include <components/detournavigator/flags.hpp>
+#include <components/detournavigator/offmeshconnection.hpp>
 #include <components/detournavigator/status.hpp>
 
 namespace MWWorld
@@ -98,6 +100,7 @@ namespace MWMechanics
         {
             mConstructed = false;
             mPath.clear();
+            mLinks.clear();
             mCell = nullptr;
         }
 
@@ -146,7 +149,13 @@ namespace MWMechanics
     private:
         bool mConstructed = false;
         std::deque<osg::Vec3f> mPath;
+        // The off-mesh connections the path takes, as findPath reports them: their ends are points of mPath.
+        std::vector<DetourNavigator::OffMeshConnection> mLinks;
         const MWWorld::CellStore* mCell = nullptr;
+
+        void resumeDropUnderWay(const osg::Vec3f& position, float tolerance);
+
+        bool isAboveDropLanding(const osg::Vec3f& position, const osg::Vec3f& point) const;
 
         void buildPathByPathgridImpl(const osg::Vec3f& startPoint, const osg::Vec3f& endPoint,
             const PathgridGraph& pathgridGraph, std::back_insert_iterator<std::deque<osg::Vec3f>> out);
@@ -155,7 +164,8 @@ namespace MWMechanics
             const osg::Vec3f& startPoint, const osg::Vec3f& endPoint, const DetourNavigator::AgentBounds& agentBounds,
             const DetourNavigator::Flags flags, const DetourNavigator::AreaCosts& areaCosts, float endTolerance,
             PathType pathType, std::span<const osg::Vec3f> checkpoints,
-            std::back_insert_iterator<std::deque<osg::Vec3f>> out);
+            std::back_insert_iterator<std::deque<osg::Vec3f>> out,
+            std::back_insert_iterator<std::vector<DetourNavigator::OffMeshConnection>> linksOut);
     };
 }
 
