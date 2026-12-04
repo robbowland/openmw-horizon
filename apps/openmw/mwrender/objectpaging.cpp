@@ -497,6 +497,9 @@ namespace MWRender
     {
     }
 
+    // out of line: the occlusion culler is only declared in the header
+    ObjectPaging::~ObjectPaging() = default;
+
     void ObjectPaging::setOcclusionCuller(SceneUtil::OcclusionCuller* culler, unsigned int maxTriangles)
     {
         mOcclusionCuller = culler;
