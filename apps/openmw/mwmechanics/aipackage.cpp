@@ -41,11 +41,11 @@ namespace
             case AiPackageTypeId::Escort:
             case AiPackageTypeId::Follow:
             case AiPackageTypeId::Combat:
+            case AiPackageTypeId::Pursue:
                 return true;
             case AiPackageTypeId::None:
             case AiPackageTypeId::Wander:
             case AiPackageTypeId::Activate:
-            case AiPackageTypeId::Pursue:
             case AiPackageTypeId::AvoidDoor:
             case AiPackageTypeId::Face:
             case AiPackageTypeId::Breathe:
