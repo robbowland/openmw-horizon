@@ -340,6 +340,33 @@ namespace
         EXPECT_EQ(countDropLinks(*readBack), countDropLinks(*generated));
     }
 
+    TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, tile_near_polygon_limit_should_be_built_with_drop_links_left_out)
+    {
+        mSettings.mRecast.mDropLinks = DropLinkSettings{ .mFallDamageDistanceMin = 300 };
+        mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
+        addHeightFieldPlane(mRecastMeshManager);
+        const btBoxShape platform(btVector3(120, 120, 75));
+        addObject(platform, mRecastMeshManager, btTransform(btMatrix3x3::getIdentity(), btVector3(256, 256, 75)));
+        const TilePosition tilePosition{ 0, 0 };
+        const auto recastMesh = mRecastMeshManager.getMesh(mWorldspace, tilePosition);
+        ASSERT_NE(recastMesh, nullptr);
+        const auto data
+            = prepareNavMeshTileData(*recastMesh, mWorldspace, tilePosition, mAgentBounds, mSettings.mRecast);
+        ASSERT_NE(data, nullptr);
+        ASSERT_GE(data->mOffMeshConnections.size(), 2u);
+        mSettings.mDetour.mMaxPolys = data->mPolyMesh.npolys + 1; // room for one link
+        AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);
+        const auto navMeshCacheItem = std::make_shared<GuardedNavMeshCacheItem>(1, mSettings);
+
+        updater.post(mAgentBounds, navMeshCacheItem, mPlayerTile, mWorldspace, { { tilePosition, ChangeType::add } });
+        updater.wait(WaitConditionType::allJobsDone, &mListener);
+
+        const dtMeshTile* const tile = getTile(navMeshCacheItem->lockConst()->getImpl(), tilePosition);
+        ASSERT_NE(tile, nullptr);
+        EXPECT_EQ(tile->header->polyCount, mSettings.mDetour.mMaxPolys);
+        EXPECT_EQ(tile->header->offMeshConCount, 1);
+    }
+
     TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, on_changing_player_tile_post_should_remove_tiles_out_of_range)
     {
         mRecastMeshManager.setWorldspace(mWorldspace, nullptr);

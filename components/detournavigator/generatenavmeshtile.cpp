@@ -86,7 +86,7 @@ namespace DetourNavigator
                 if (mCollectStats)
                 {
                     const NavMeshData tileData
-                        = makeNavMeshTileData(*info->mData, {}, mAgentBounds, mTilePosition, mSettings.mRecast);
+                        = makeNavMeshTileData(*info->mData, {}, mAgentBounds, mTilePosition, mSettings);
                     const dtMeshHeader& header = *reinterpret_cast<dtMeshHeader*>(tileData.mValue.get());
 
                     consumer->updateStats(NavMeshTileConsumerStats{
@@ -105,7 +105,7 @@ namespace DetourNavigator
                 return;
 
             // Verify generated data before consuming.
-            const NavMeshData tileData = makeNavMeshTileData(*data, {}, mAgentBounds, mTilePosition, mSettings.mRecast);
+            const NavMeshData tileData = makeNavMeshTileData(*data, {}, mAgentBounds, mTilePosition, mSettings);
 
             if (info.has_value())
                 consumer->update(mWorldspace, mTilePosition, info->mTileId, navMeshFormatVersion, *data);

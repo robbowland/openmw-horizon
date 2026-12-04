@@ -15,6 +15,8 @@
 
 #include "components/debug/debuglog.hpp"
 
+#include <osg/io_utils>
+
 #include <DetourNavMesh.h>
 #include <DetourNavMeshBuilder.h>
 #include <Recast.h>
@@ -572,14 +574,28 @@ namespace DetourNavigator
 
     NavMeshData makeNavMeshTileData(const PreparedNavMeshData& data,
         std::span<const OffMeshConnection> offMeshConnections, const AgentBounds& agentBounds, const TilePosition& tile,
-        const RecastSettings& settings)
+        const Settings& settings)
     {
-        // The tile's own links (drops) and those of objects on it (doors, pathgrid edges).
-        std::vector<OffMeshConnection> connections = data.mOffMeshConnections;
-        connections.insert(connections.end(), offMeshConnections.begin(), offMeshConnections.end());
+        const RecastSettings& recast = settings.mRecast;
+
+        // Those of objects on the tile (doors, pathgrid edges) first, then the tile's own (drops).
+        std::vector<OffMeshConnection> connections(offMeshConnections.begin(), offMeshConnections.end());
+        connections.insert(connections.end(), data.mOffMeshConnections.begin(), data.mOffMeshConnections.end());
+
+        // Each connection is one more polygon (counting those that start in a neighbour too, which Detour keeps
+        // there), and Detour refuses a whole tile with more polygons than the navmesh holds.
+        const std::size_t room
+            = static_cast<std::size_t>(std::max(0, settings.mDetour.mMaxPolys - data.mPolyMesh.npolys));
+        if (connections.size() > room)
+        {
+            Log(Debug::Warning) << "Navmesh tile " << tile << " leaves out " << connections.size() - room << " of "
+                                << connections.size() << " off-mesh connections to keep within "
+                                << settings.mDetour.mMaxPolys << " polygons";
+            connections.resize(room);
+        }
 
         const auto offMeshConVerts = getOffMeshVerts(connections);
-        const std::vector<float> offMeshConRad(connections.size(), getRadius(settings, agentBounds));
+        const std::vector<float> offMeshConRad(connections.size(), getRadius(recast, agentBounds));
         const std::vector<unsigned char> offMeshConDir(connections.size(), 0);
         const std::vector<unsigned char> offMeshConAreas = getOffMeshConAreas(connections);
         const std::vector<unsigned short> offMeshConFlags = getOffMeshFlags(connections);
@@ -604,9 +620,9 @@ namespace DetourNavigator
         params.offMeshConFlags = offMeshConFlags.data();
         params.offMeshConUserID = nullptr;
         params.offMeshConCount = static_cast<int>(connections.size());
-        params.walkableHeight = getHeight(settings, agentBounds);
-        params.walkableRadius = getRadius(settings, agentBounds);
-        params.walkableClimb = getMaxClimb(settings);
+        params.walkableHeight = getHeight(recast, agentBounds);
+        params.walkableRadius = getRadius(recast, agentBounds);
+        params.walkableClimb = getMaxClimb(recast);
         rcVcopy(params.bmin, data.mPolyMesh.bmin);
         rcVcopy(params.bmax, data.mPolyMesh.bmax);
         params.cs = data.mCellSize;
