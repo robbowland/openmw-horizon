@@ -3190,7 +3190,12 @@ namespace MWMechanics
         float zAngleRadians = 0.f;
         float xAngleRadians = 0.f;
 
-        if (!mHeadTrackTarget.isEmpty())
+        // While an attack plays the head goes with the swing (Skyrim's attacks likewise turn head tracking off and on):
+        // tracked through a crouching or leaning swing, the face turned up to the target's and the fighter looked up.
+        const bool attacking
+            = mUpperBodyState >= UpperBodyState::AttackWindUp && mUpperBodyState <= UpperBodyState::AttackEnd;
+
+        if (!mHeadTrackTarget.isEmpty() && !attacking)
         {
             const osg::Vec3f headPos = mAnimation->getNodeWorldTransform("Bip01 Head")->getTrans();
 
