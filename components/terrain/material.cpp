@@ -142,6 +142,11 @@ namespace
             // view units: 20 at 18000 units with near 1; storing a depth and converting it to view z, here and in
             // the fade, each lose about one), so the fade never finds the land less than ObjectBlendDepth over
             // the copied depth: a little short and the land turned grainy and see-through in the distance.
+            // With antialiasing the one depth a fragment writes goes to each sample it covers, so the push starts
+            // from the farthest sample's depth, not the pixel centre's: depth is linear across a triangle on screen,
+            // so no sample lies more than half the pixel's depth slope past the centre. From the centre, where the
+            // land faces nearly edge-on (its horizon, small steps) a sample's own land failed the depth test against
+            // the pushed depth, and so did everything behind it: the clear colour showed as white dots.
             const std::string vertex = "#version 120\n"
                                        "uniform mat4 projectionMatrix;\n"
                                        "void main()\n"
@@ -159,6 +164,7 @@ namespace
                                                      "    float depth = ")
                 + (reversed ? "1.0 - gl_FragCoord.z" : "gl_FragCoord.z")
                 + ";\n"
+                  "    depth = min(depth + 0.5 * fwidth(depth), 1.0);\n"
                   "    float viewZ = (near * far) / ((far - near) * depth - far);\n"
                   "    viewZ -= "
                 + std::to_string(Terrain::ObjectBlendDepth)
