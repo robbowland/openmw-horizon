@@ -10,7 +10,15 @@
 
 #include <SDL_video.h>
 
+#include <algorithm>
 #include <array>
+#include <string_view>
+
+namespace
+{
+    constexpr std::array<std::string_view, 3> sVertexBufferHints
+        = { "display lists", "vertex buffer objects", "vertex array objects" };
+}
 
 Launcher::GraphicsPage::GraphicsPage(QWidget* parent)
     : QWidget(parent)
@@ -86,6 +94,11 @@ bool Launcher::GraphicsPage::loadSettings()
     if (Settings::video().mWindowBorder)
         windowBorderCheckBox->setCheckState(Qt::Checked);
 
+    const auto vertexBufferHint
+        = std::find(sVertexBufferHints.begin(), sVertexBufferHints.end(), Settings::video().mVertexBufferHint.get());
+    vertexBufferHintComboBox->setCurrentIndex(
+        vertexBufferHint == sVertexBufferHints.end() ? 0 : vertexBufferHint - sVertexBufferHints.begin());
+
     // aaValue is the actual value (0, 1, 2, 4, 8, 16)
     const int aaValue = Settings::video().mAntialiasing;
     // aaIndex is the index into the allowed values in the pull down.
@@ -129,6 +142,7 @@ void Launcher::GraphicsPage::saveSettings()
     Settings::video().mVsyncMode.set(static_cast<SDLUtil::VSyncMode>(vSyncComboBox->currentIndex()));
     Settings::video().mWindowMode.set(static_cast<Settings::WindowMode>(windowModeComboBox->currentIndex()));
     Settings::video().mWindowBorder.set(windowBorderCheckBox->checkState() == Qt::Checked);
+    Settings::video().mVertexBufferHint.set(std::string(sVertexBufferHints[vertexBufferHintComboBox->currentIndex()]));
     Settings::video().mAntialiasing.set(antiAliasingComboBox->currentText().toInt());
 
     int cWidth = 0;

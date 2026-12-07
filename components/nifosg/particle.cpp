@@ -139,8 +139,9 @@ namespace NifOsg
         osg::State& state = *renderInfo.getState();
         if (state.useVertexArrayObject(getUseVertexArrayObject()))
         {
-            state.getCurrentVertexArrayState()->assignNormalArrayDispatcher();
-            state.getCurrentVertexArrayState()->setNormalArray(state, mNormalArray);
+            state.disableNormalPointer();
+            const osg::Vec3f& normal = mNormalArray->front();
+            state.Normal(normal.x(), normal.y(), normal.z());
         }
         else
         {

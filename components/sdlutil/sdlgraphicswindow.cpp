@@ -2,6 +2,8 @@
 
 #include <SDL_video.h>
 
+#include <components/sceneutil/vertexbufferhint.hpp>
+
 #ifdef OPENMW_GL4ES_MANUAL_INIT
 #include "gl4esinit.h"
 #endif
@@ -27,7 +29,7 @@ namespace SDLUtil
         init();
         if (GraphicsWindowSDL2::valid())
         {
-            setState(new osg::State);
+            setState(new SceneUtil::StateWithVertexBufferHint);
             getState()->setGraphicsContext(this);
 
             if (_traits.valid() && _traits->sharedContext.valid())

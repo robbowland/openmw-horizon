@@ -126,6 +126,22 @@ Video Settings
 
 
 .. omw-setting::
+   :title: vertex buffer hint
+   :type: string
+   :range: display lists, vertex buffer objects, vertex array objects
+   :default: display lists
+   :location: :bdg-success:`Launcher > Display`
+
+   This setting determines how OpenMW passes meshes to the graphics driver.
+   If vertex array objects are selected but the driver does not support them, vertex buffer objects are used instead.
+
+   Which is fastest depends on the graphics driver.
+   For example, Mesa can be noticeably faster with vertex array objects in scenes with many objects,
+   and on OpenGL ES, which has no display lists, vertex buffer objects avoid emulating them.
+   Setting the ``OSG_VERTEX_BUFFER_HINT`` environment variable overrides this setting.
+
+
+.. omw-setting::
    :title: framerate limit
    :type: float32
    :range: ≥ 0.0
