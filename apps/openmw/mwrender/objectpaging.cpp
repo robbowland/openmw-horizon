@@ -19,6 +19,7 @@
 #include <osgParticle/ParticleSystemUpdater>
 #include <osgUtil/IncrementalCompileOperation>
 
+#include <components/esm/gameformat.hpp>
 #include <components/esm/path.hpp>
 #include <components/esm3/loadligh.hpp>
 #include <components/esm3/esmreader.hpp>
@@ -34,6 +35,7 @@
 #include <components/esm4/loadfurn.hpp>
 #include <components/esm4/loadstat.hpp>
 #include <components/esm4/loadtree.hpp>
+#include <components/esm4/loadwrld.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
@@ -73,6 +75,8 @@ namespace MWRender
 
     namespace
     {
+        constexpr float sLargeRefLODGridDistance = 5.5f;
+
         bool typeFilter(int type, bool far)
         {
             switch (type)
@@ -95,9 +99,62 @@ namespace MWRender
             }
         }
 
+        VFS::Path::Normalized getDistantModel(int type, ESM::RefId id, const ESM::GameFormat gameFormat,
+            const MWWorld::ESMStore& store, const VFS::Path::Normalized& model, unsigned char lod,
+            const VFS::Manager& vfs)
+        {
+            // Use name patterns to guess the LOD mesh's name
+            if (gameFormat < ESM::GameFormat::TES5) // TODO: better TES4-FNV handling
+                return Misc::ResourceHelpers::getLODMeshName(gameFormat, model, vfs, lod);
+
+            if (type == ESM::REC_TREE4 && gameFormat == ESM::GameFormat::TES5)
+            {
+                // TODO: Replace with LODs from .btt files
+                std::string path(model.value());
+                if (const std::size_t pos = Misc::findExtension(path); pos != std::string::npos)
+                {
+                    path.insert(pos, "_lod_flat");
+                    VFS::Path::Normalized flat(std::move(path));
+                    if (vfs.exists(flat))
+                        return flat;
+                }
+                return model;
+            }
+
+            // Use mesh paths and flags directly from the record
+            if (type == ESM::REC_STAT4)
+            {
+                const ESM4::Static* record = store.get<ESM4::Static>().searchStatic(id);
+                if (record != nullptr && record->isFlaggedHasDistantLOD())
+                {
+                    // mLOD starts at 4 cells, so subtracting 2 from the lod level maps it to the correct indexes
+                    const int last = static_cast<int>(record->mLOD.size()) - 1;
+                    const int target = std::min(static_cast<int>(lod) - 2, last);
+
+                    // Find the first LOD level more or as-detailed as the target
+                    for (int level = target; level >= 0; --level)
+                    {
+                        if (record->mLOD[level].empty())
+                            continue;
+                        VFS::Path::Normalized path
+                            = Misc::ResourceHelpers::correctMeshPath(VFS::Path::Normalized(record->mLOD[level]));
+                        if (vfs.exists(path))
+                            return path;
+                    }
+                    return model;
+                }
+            }
+            return {};
+        }
+
         template <typename Record>
         VFS::Path::Normalized getEsm4Model(const Record& record)
         {
+            if (record == nullptr)
+                return {};
+            if (MWClass::ESM4Impl::isFlaggedMarker(*record) && !MWClass::ESM4Impl::isFlaggedHasDistantLOD(*record))
+                return {};
+            // TODO: There should be a better way to hide unflagged markers
             if (MWClass::ESM4Impl::isMarkerModel(record->mModel.getOriginal()))
                 return {};
             return record->mModel.getNormalized();
@@ -518,6 +575,9 @@ namespace MWRender
             osg::Vec3f mPosition;
             osg::Vec3f mRotation;
             osg::Vec3f mScale;
+            // TES5, FO4
+            bool mHasFullLOD = false;
+            bool mIsLargeRef = false;
 
             // For the bound and LOD distances
             float getMaxScale() const { return std::max(mScale.x(), std::max(mScale.y(), mScale.z())); }
@@ -574,6 +634,7 @@ namespace MWRender
                 .mPosition = value.mPos.asVec3(),
                 .mRotation = value.mPos.asRotationVec3(),
                 .mScale = osg::Vec3f(value.mScale, value.mScale, value.mScale),
+                .mHasFullLOD = value.isFlaggedHasFullLOD(),
             };
         }
 
@@ -671,6 +732,7 @@ namespace MWRender
         {
             std::map<PagedRefKey, PagedCellRef> refs;
             const auto& store = MWBase::Environment::get().getWorld()->getStore();
+            const ESM4::World* world = store.get<ESM4::World>().search(worldspace);
             for (int cellX = startCell.x(); cellX < startCell.x() + size; ++cellX)
             {
                 for (int cellY = startCell.y(); cellY < startCell.y() + size; ++cellY)
@@ -681,7 +743,7 @@ namespace MWRender
                         continue;
                     for (const ESM4::Reference* ref4 : store.get<ESM4::Reference>().getByCell(cell->mId))
                     {
-                        if (ref4->mFlags & ESM4::Rec_Disabled)
+                        if (ref4->mFlags & (ESM4::Rec_Disabled | ESM4::Rec_Deleted) || ref4->mIsImposter)
                             continue;
                         int type = store.findStatic(ref4->mBaseObj);
                         if (!typeFilter(type, size >= 2))
@@ -704,6 +766,9 @@ namespace MWRender
                             pagedRef.mScale = osg::componentMultiply(pagedRef.mScale,
                                 MWClass::ESM4Impl::getTreeModelScale(*store.get<ESM4::Tree>().find(ref4->mBaseObj)));
                         }
+                        pagedRef.mIsLargeRef = world != nullptr
+                            && std::binary_search(
+                                world->mLargeReferences.begin(), world->mLargeReferences.end(), ref4->mId);
                         refs.insert_or_assign(PagedRefKey{ ref4->mId, location }, pagedRef);
                     }
                 }
@@ -842,6 +907,17 @@ namespace MWRender
             VFS::Path::Normalized model = getModel(type, ref.mRefId, store);
             if (model.empty())
                 continue;
+
+            bool isLODMarker = false;
+            if (type == ESM::REC_STAT4)
+            {
+                // FIXME: LOD markers should be hidden again when we start reading .bto files
+                const ESM4::Static* stat = store.get<ESM4::Static>().searchStatic(ref.mRefId);
+                isLODMarker = stat->isFlaggedMarker() && stat->isFlaggedHasDistantLOD();
+            }
+            if (activeGrid && isLODMarker)
+                continue;
+
             model = Misc::ResourceHelpers::correctMeshPath(model);
 
             if (activeGrid && type != ESM::REC_STAT && type != ESM::REC_STAT4)
@@ -862,25 +938,41 @@ namespace MWRender
             bool hasDistantMesh = false;
             if (!activeGrid)
             {
-                std::lock_guard<std::mutex> lock(mLODNameCacheMutex);
-                const auto lodName = [&](const VFS::Path::Normalized& mesh, unsigned char level) {
-                    LODNameCacheKey key{ mesh, level };
-                    LODNameCache::const_iterator found = mLODNameCache.lower_bound(key);
-                    if (found != mLODNameCache.end() && found->first == key)
-                        return found->second;
-                    return mLODNameCache
-                        .emplace_hint(found, std::move(key),
-                            Misc::ResourceHelpers::getLODMeshName(world.getGameFormats()[refNum.mRefNum.mContentFile], mesh,
-                                *mSceneManager->getVFS(), level))
-                        ->second;
-                };
-                // Whether any distant mesh exists, whatever this chunk's level: the landmark partition must not
-                // depend on it, or objects with only a far level would drop out between the two layers.
-                if (mLandmarkLodRadius > 0.f)
-                    hasDistantMesh = lodName(model, sAnyDistantLevel) != model;
-                VFS::Path::Normalized newModel = lodName(model, lod);
-                isLod = model != newModel;
-                model = std::move(newModel);
+                const VFS::Manager& vfs = *mSceneManager->getVFS();
+                const ESM::GameFormat gameFormat = world.getGameFormats()[refNum.mRefNum.mContentFile];
+                const bool useRecordLOD = gameFormat >= ESM::GameFormat::TES5;
+
+                const bool isNearLargeRef
+                    = ref.mIsLargeRef && smallestDistanceToChunk <= sLargeRefLODGridDistance * cellSize;
+                const bool useFullModel = useRecordLOD && !isLODMarker && (ref.mHasFullLOD || isNearLargeRef);
+
+                if (!useFullModel)
+                {
+                    std::lock_guard<std::mutex> lock(mLODNameCacheMutex);
+                    const auto lodName = [&](unsigned char level) {
+                        // two records can share a model, with different LODs
+                        LODNameCacheKey key{ useRecordLOD ? ref.mRefId.toString() : std::string(model.value()), level };
+                        LODNameCache::const_iterator found = mLODNameCache.lower_bound(key);
+                        if (found != mLODNameCache.end() && found->first == key)
+                            return found->second;
+                        return mLODNameCache
+                            .emplace_hint(found, std::move(key),
+                                getDistantModel(type, ref.mRefId, gameFormat, store, model, level, vfs))
+                            ->second;
+                    };
+                    // Whether any distant mesh exists, whatever this chunk's level: the landmark partition must not
+                    // depend on it, or objects with only a far level would drop out between the two layers.
+                    if (mLandmarkLodRadius > 0.f)
+                    {
+                        const VFS::Path::Normalized& anyLevel = lodName(sAnyDistantLevel);
+                        hasDistantMesh = !anyLevel.empty() && anyLevel != model;
+                    }
+                    VFS::Path::Normalized newModel = lodName(lod);
+                    if (newModel.empty())
+                        continue;
+                    isLod = model != newModel;
+                    model = std::move(newModel);
+                }
             }
 
             if (keepOnlyLOD && !isLod)

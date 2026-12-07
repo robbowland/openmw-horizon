@@ -87,7 +87,8 @@ namespace
 
 namespace MWPhysics
 {
-    PhysicsSystem::PhysicsSystem(Resource::ResourceSystem* resourceSystem, std::unique_ptr<btIDebugDraw> debugDrawer)
+    PhysicsSystem::PhysicsSystem(Resource::ResourceSystem* resourceSystem, std::unique_ptr<btIDebugDraw> debugDrawer,
+        GetNodeTransformRelativeToBase getNodeTransformRelativeToBase)
         : mPhysicsDt(1.f / 60.f)
         , mShapeManager(std::make_unique<Resource::BulletShapeManager>(resourceSystem->getVFS(),
               resourceSystem->getSceneManager(), resourceSystem->getNifFileManager(),
@@ -99,6 +100,7 @@ namespace MWPhysics
         , mWaterHeight(0)
         , mWaterEnabled(false)
         , mDebugDrawer(std::move(debugDrawer))
+        , mGetNodeTransformRelativeToBase(std::move(getNodeTransformRelativeToBase))
     {
         mResourceSystem->addResourceManager(mShapeManager.get());
 
@@ -701,7 +703,7 @@ namespace MWPhysics
     {
         for (auto& [animatedObject, changed] : mAnimatedObjects)
         {
-            if (animatedObject->animateCollisionShapes())
+            if (animatedObject->animateCollisionShapes(mGetNodeTransformRelativeToBase))
             {
                 auto obj = mObjects.find(animatedObject->getPtr().mRef);
                 assert(obj != mObjects.end());
@@ -767,7 +769,7 @@ namespace MWPhysics
     {
         ObjectMap::iterator found = mObjects.find(object.mRef);
         if (found != mObjects.end())
-            if (found->second->animateCollisionShapes())
+            if (found->second->animateCollisionShapes(mGetNodeTransformRelativeToBase))
                 mTaskScheduler->updateSingleAabb(found->second);
     }
 
