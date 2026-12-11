@@ -12,6 +12,7 @@
 
 #include <osgDB/Registry>
 
+#include <osgUtil/IncrementalCompileOperation>
 #include <osgUtil/LineSegmentIntersector>
 
 #include <osgViewer/Viewer>
@@ -95,6 +96,18 @@
 
 namespace
 {
+    // Geometry::compileGLObjects() binds its element buffers before its own vertex array object, so they would
+    // replace the element buffer of the vertex array object the last drawn drawable left bound.
+    class IncrementalCompileOperationWithoutBoundVertexArray : public osgUtil::IncrementalCompileOperation
+    {
+    public:
+        void operator()(osg::GraphicsContext* context) override
+        {
+            context->getState()->unbindVertexArrayObject();
+            osgUtil::IncrementalCompileOperation::operator()(context);
+        }
+    };
+
     class LightManagerUpdateVisitor : public osg::NodeVisitor
     {
     public:
@@ -301,7 +314,7 @@ namespace MWRender
 
         if (getenv("OPENMW_DONT_PRECOMPILE") == nullptr)
         {
-            mViewer->setIncrementalCompileOperation(new osgUtil::IncrementalCompileOperation);
+            mViewer->setIncrementalCompileOperation(new IncrementalCompileOperationWithoutBoundVertexArray);
             mViewer->getIncrementalCompileOperation()->setTargetFrameRate(Settings::cells().mTargetFramerate);
         }
 
