@@ -582,6 +582,7 @@ namespace Resource
             statsText->setCharacterSize(characterSize);
             statsText->setPosition(pos);
             statsText->setText("");
+            statsText->setDataVariance(osg::Object::DYNAMIC);
             statsText->setDrawCallback(new ResourceStatsTextDrawCallback(viewer.getViewerStats(), currentStatNames));
 
             if (mTextFont != nullptr)
