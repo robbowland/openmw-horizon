@@ -7,7 +7,6 @@
 #include <osg/ComputeBoundsVisitor>
 #include <osg/Geometry>
 #include <osg/Program>
-#include <osg/VertexAttribDivisor>
 #include <osgUtil/CullVisitor>
 
 #include <components/esm3/esmreader.hpp>
@@ -16,6 +15,7 @@
 #include <components/misc/convert.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
+#include <components/sceneutil/perinstanceattributes.hpp>
 #include <components/sceneutil/templateref.hpp>
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
@@ -251,6 +251,7 @@ namespace MWRender
 
                 geom.setVertexAttribArray(6, transforms.get(), osg::Array::BIND_PER_VERTEX);
                 geom.setVertexAttribArray(7, rotations.get(), osg::Array::BIND_PER_VERTEX);
+                geom.setDrawCallback(new SceneUtil::PerInstanceAttributesDrawCallback({ 6, 7 }));
 
                 geom.addCullCallback(new InstancedComputeNearFarCullCallback(mInstances, mChunkPosition, originalBox));
             }
@@ -359,8 +360,6 @@ namespace MWRender
         mStateset->setAttributeAndModes(alpha.get(), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
         mStateset->setAttributeAndModes(new osg::BlendFunc, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
         mStateset->setRenderBinDetails(0, "RenderBin", osg::StateSet::OVERRIDE_RENDERBIN_DETAILS);
-        mStateset->setAttribute(new osg::VertexAttribDivisor(6, 1));
-        mStateset->setAttribute(new osg::VertexAttribDivisor(7, 1));
 
         mProgramTemplate = mSceneManager->getShaderManager().getProgramTemplate()
             ? Shader::ShaderManager::cloneProgram(mSceneManager->getShaderManager().getProgramTemplate())
