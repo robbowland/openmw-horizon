@@ -9,6 +9,7 @@
 #include <osg/Image>
 #include <osg/Matrix>
 #include <osg/UserDataContainer>
+#include <osg/Version>
 
 #include <osgDB/Registry>
 
@@ -96,8 +97,9 @@
 
 namespace
 {
+#if !defined(OSGOS_VERSION) || OSGOS_VERSION < 2
     // Geometry::compileGLObjects() binds its element buffers before its own vertex array object, so they would
-    // replace the element buffer of the vertex array object the last drawn drawable left bound.
+    // replace the element buffer of the vertex array object the last drawn drawable left bound. OSGoS 2 unbinds it.
     class IncrementalCompileOperationWithoutBoundVertexArray : public osgUtil::IncrementalCompileOperation
     {
     public:
@@ -107,6 +109,9 @@ namespace
             osgUtil::IncrementalCompileOperation::operator()(context);
         }
     };
+#else
+    using IncrementalCompileOperationWithoutBoundVertexArray = osgUtil::IncrementalCompileOperation;
+#endif
 
     class LightManagerUpdateVisitor : public osg::NodeVisitor
     {
