@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <osg/PolygonMode>
+#include <osg/VertexArrayState>
 
 #include <osgText/Font>
 #include <osgText/Text>
@@ -517,6 +518,9 @@ namespace Resource
 
                 text->setText(viewStr.str());
 
+                // osgText doesn't tell the vertex array state that setText() replaced its arrays
+                renderInfo.getState()->getCurrentVertexArrayState()->setRequiresSetArrays(true);
+
                 text->drawImplementation(renderInfo);
             }
 
@@ -582,7 +586,6 @@ namespace Resource
             statsText->setCharacterSize(characterSize);
             statsText->setPosition(pos);
             statsText->setText("");
-            statsText->setDataVariance(osg::Object::DYNAMIC);
             statsText->setDrawCallback(new ResourceStatsTextDrawCallback(viewer.getViewerStats(), currentStatNames));
 
             if (mTextFont != nullptr)
