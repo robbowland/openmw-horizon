@@ -14,6 +14,7 @@
 
 #include <osg/Program>
 #include <osg/Uniform>
+#include <osg/Version>
 #include <osg/buffered_value>
 #include <osgViewer/Viewer>
 
@@ -609,8 +610,11 @@ namespace Shader
         const ShaderManager::SamplerBindingMap& samplers, const osg::Program& other, const osg::CopyOp& copyop)
         : osg::Program(other, copyop)
     {
+#if !defined(OSGOS_VERSION) || OSGOS_VERSION < 2
+        // The osg::Program copy constructor only copies uniform block bindings since OSGoS 2
         for (const auto& [name, index] : other.getUniformBlockBindingList())
             addBindUniformBlock(name, index);
+#endif
         for (const auto& [name, unit] : samplers)
             mSamplers.emplace_back(new osg::Uniform(name.c_str(), unit));
     }
@@ -700,8 +704,10 @@ namespace Shader
     osg::ref_ptr<osg::Program> ShaderManager::cloneProgram(const osg::Program* src)
     {
         osg::ref_ptr<osg::Program> program = static_cast<osg::Program*>(src->clone(osg::CopyOp::SHALLOW_COPY));
+#if !defined(OSGOS_VERSION) || OSGOS_VERSION < 2
         for (auto& [name, idx] : src->getUniformBlockBindingList())
             program->addBindUniformBlock(name, idx);
+#endif
         return program;
     }
 
