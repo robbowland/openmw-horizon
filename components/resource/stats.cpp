@@ -519,7 +519,7 @@ namespace Resource
 
                 text->setText(viewStr.str());
 
-#if !defined(OSGOS_VERSION) || OSGOS_VERSION < 3
+#if !defined(OSGOS_VERSION) || OSGOS_VERSION < 2
                 // osgText doesn't tell the vertex array state that setText() replaced its arrays
                 renderInfo.getState()->getCurrentVertexArrayState()->setRequiresSetArrays(true);
 #endif
