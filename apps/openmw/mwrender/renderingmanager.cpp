@@ -97,9 +97,9 @@
 
 namespace
 {
-#if !defined(OSGOS_VERSION) || OSGOS_VERSION < 2
+#if !defined(OSGOS_VERSION) || OSGOS_VERSION < 3
     // Geometry::compileGLObjects() binds its element buffers before its own vertex array object, so they would
-    // replace the element buffer of the vertex array object the last drawn drawable left bound. OSGoS 2 unbinds it.
+    // replace the element buffer of the vertex array object the last drawn drawable left bound. OSGoS 3 unbinds it.
     class IncrementalCompileOperationWithoutBoundVertexArray : public osgUtil::IncrementalCompileOperation
     {
     public:
