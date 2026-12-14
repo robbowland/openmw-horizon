@@ -2,6 +2,8 @@
 #define OPENMW_COMPONENTS_SCENEUTIL_PERINSTANCEATTRIBUTES_H
 
 #include <osg/Drawable>
+#include <osg/VertexArrayState>
+#include <osg/ref_ptr>
 
 #include <vector>
 
@@ -18,6 +20,9 @@ namespace SceneUtil
 
     private:
         std::vector<unsigned int> mAttributeIndices;
+        // The vertex array object keeps the divisors, so they only need setting once for each one. Owned, so that a new
+        // state can't get the address of a released one.
+        mutable std::vector<osg::ref_ptr<const osg::VertexArrayState>> mDivisorsSetOn;
     };
 }
 

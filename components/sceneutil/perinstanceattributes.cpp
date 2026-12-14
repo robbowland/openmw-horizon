@@ -23,15 +23,27 @@ namespace SceneUtil
             return;
         }
 
-        for (unsigned int index : mAttributeIndices)
-            extensions->glVertexAttribDivisor(index, 1);
+        if (!state.useVertexArrayObject(drawable->getUseVertexArrayObject()))
+        {
+            for (unsigned int index : mAttributeIndices)
+                extensions->glVertexAttribDivisor(index, 1);
+            drawable->drawImplementation(renderInfo);
+            for (unsigned int index : mAttributeIndices)
+                extensions->glVertexAttribDivisor(index, 0);
+            return;
+        }
+
+        const unsigned int contextID = state.getContextID();
+        if (mDivisorsSetOn.size() <= contextID)
+            mDivisorsSetOn.resize(contextID + 1);
+        const osg::VertexArrayState* vas = state.getCurrentVertexArrayState();
+        if (mDivisorsSetOn[contextID] != vas)
+        {
+            for (unsigned int index : mAttributeIndices)
+                extensions->glVertexAttribDivisor(index, 1);
+            mDivisorsSetOn[contextID] = vas;
+        }
 
         drawable->drawImplementation(renderInfo);
-
-        if (state.useVertexArrayObject(drawable->getUseVertexArrayObject()))
-            return;
-
-        for (unsigned int index : mAttributeIndices)
-            extensions->glVertexAttribDivisor(index, 0);
     }
 }
