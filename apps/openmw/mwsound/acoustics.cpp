@@ -10,8 +10,12 @@
 #include <string_view>
 #include <vector>
 
+#include <glm/geometric.hpp>
+
 #include <components/debug/debuglog.hpp>
 #include <components/misc/constants.hpp>
+#include <components/misc/convert.hpp>
+#include <components/misc/math.hpp>
 #include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -455,8 +459,9 @@ namespace MWSound
         }
     }
 
-    void Acoustics::update(const osg::Vec3f& listener, float duration)
+    void Acoustics::update(const glm::vec3& listenerPosition, float duration)
     {
+        const osg::Vec3f listener = Misc::Convert::toOsg(listenerPosition);
         for (Recent& recent : mRecent)
             recent.mAge += duration;
         for (Probe& probe : mProbes)
@@ -634,10 +639,11 @@ namespace MWSound
     }
 
     Occlusion Acoustics::occlusion(
-        const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter, bool first)
+        const glm::vec3& listenerPosition, const glm::vec3& source, const MWWorld::ConstPtr& emitter, bool first)
     {
         Occlusion result;
-        osg::Vec3f target = source;
+        const osg::Vec3f listener = Misc::Convert::toOsg(listenerPosition);
+        osg::Vec3f target = Misc::Convert::toOsg(source);
         if (!emitter.isEmpty() && emitter.getClass().isActor())
             target.z() += 64.0f;
 
@@ -717,7 +723,7 @@ namespace MWSound
         // here by the share seen)
         osg::Vec3f heard = path / length * open + direction;
         if (direction.length2() > 0.0f && heard.normalize() > 1e-6f)
-            result.mDirection = heard;
+            result.mDirection = Misc::Convert::toGlm(heard);
         // a sound in another room reverberates there: as much of its reverb as of its way is blocked, or as of the
         // surfaces round it are out of the listener's sight, whichever is more
         result.mRoom = roomFor(target, ignore);
@@ -868,8 +874,8 @@ namespace MWSound
         {
             mRoomProbe[free] = static_cast<int>(probe);
             mRoomQuiet[free] = 0.0f;
-            mRoomHeard[free] = osg::Vec3f();
-            mRoomDirection[free] = osg::Vec3f();
+            mRoomHeard[free] = glm::vec3(0.0f);
+            mRoomDirection[free] = glm::vec3(0.0f);
             mRoomSent[free].reset();
             for (Recent& recent : mRecent)
                 if (recent.mOcclusion.mRoom == free)
@@ -902,7 +908,7 @@ namespace MWSound
         return nearest;
     }
 
-    void Acoustics::hearRoom(int room, const osg::Vec3f& direction, float weight)
+    void Acoustics::hearRoom(int room, const glm::vec3& direction, float weight)
     {
         if (room < 0 || room >= static_cast<int>(sRooms) || mRoomProbe[room] < 0)
             return;
@@ -914,20 +920,17 @@ namespace MWSound
     {
         if (room >= sRooms || mRoomProbe[room] < 0)
             return std::nullopt;
-        if (mRoomHeard[room].length2() > 1e-8f)
-        {
-            mRoomDirection[room] = mRoomHeard[room];
-            mRoomDirection[room].normalize();
-        }
-        mRoomHeard[room] = osg::Vec3f();
+        if (glm::dot(mRoomHeard[room], mRoomHeard[room]) > 1e-8f)
+            mRoomDirection[room] = glm::normalize(mRoomHeard[room]);
+        mRoomHeard[room] = glm::vec3(0.0f);
         RoomUpdate update{ mProbes[mRoomProbe[room]].mReverb, mRoomDirection[room] };
         // its first reflections stay round the sound; mostly its tail comes through
         update.mReverb.mReflectionsGain *= 0.5f;
         const std::optional<RoomUpdate>& sent = mRoomSent[room];
         // turned by more than about 8 degrees
-        const bool had = sent && sent->mDirection.length2() > 0.0f;
-        const bool has = update.mDirection.length2() > 0.0f;
-        const bool turned = sent && (had != has || (has && sent->mDirection * update.mDirection < 0.99f));
+        const bool had = sent && glm::dot(sent->mDirection, sent->mDirection) > 0.0f;
+        const bool has = glm::dot(update.mDirection, update.mDirection) > 0.0f;
+        const bool turned = sent && (had != has || (has && glm::dot(sent->mDirection, update.mDirection) < 0.99f));
         if (sent && !turned && !changed(sent->mReverb, update.mReverb))
             return std::nullopt;
         mRoomSent[room] = update;
@@ -935,38 +938,36 @@ namespace MWSound
     }
 
     Occlusion Acoustics::startOcclusion(
-        const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter)
+        const glm::vec3& listener, const glm::vec3& source, const MWWorld::ConstPtr& emitter)
     {
         // footsteps, blows and voices come from the same places again and again: a recent result there is a better
         // start than one new estimate of the ways round
         for (const Recent& recent : mRecent)
-            if (recent.mAge < sReuseAge && (recent.mSource - source).length2() < sReuseDistance * sReuseDistance
-                && (recent.mListener - listener).length2() < sReuseDistance * sReuseDistance)
+            if (recent.mAge < sReuseAge && Misc::distance2(recent.mSource, source) < sReuseDistance * sReuseDistance
+                && Misc::distance2(recent.mListener, listener) < sReuseDistance * sReuseDistance)
                 return recent.mOcclusion;
         bool first = true;
         for (const Recent& recent : mRecent)
-            if (recent.mAge < sMergeAge && (recent.mSource - source).length2() < sReuseDistance * sReuseDistance
-                && (recent.mListener - listener).length2() < sReuseDistance * sReuseDistance)
+            if (recent.mAge < sMergeAge && Misc::distance2(recent.mSource, source) < sReuseDistance * sReuseDistance
+                && Misc::distance2(recent.mListener, listener) < sReuseDistance * sReuseDistance)
                 first = false;
         return remember(listener, source, occlusion(listener, source, emitter, first));
     }
 
-    Occlusion Acoustics::remember(const osg::Vec3f& listener, const osg::Vec3f& source, const Occlusion& occlusion)
+    Occlusion Acoustics::remember(const glm::vec3& listener, const glm::vec3& source, const Occlusion& occlusion)
     {
         for (Recent& recent : mRecent)
-            if (recent.mAge < sMergeAge && (recent.mSource - source).length2() < sReuseDistance * sReuseDistance
-                && (recent.mListener - listener).length2() < sReuseDistance * sReuseDistance)
+            if (recent.mAge < sMergeAge && Misc::distance2(recent.mSource, source) < sReuseDistance * sReuseDistance
+                && Misc::distance2(recent.mListener, listener) < sReuseDistance * sReuseDistance)
             {
                 const float count = std::min(recent.mCount, sMergeCount - 1.0f);
                 Occlusion& merged = recent.mOcclusion;
                 for (std::size_t band = 0; band < 3; ++band)
                     merged.mGain[band] = (merged.mGain[band] * count + occlusion.mGain[band]) / (count + 1.0f);
-                if (merged.mDirection.length2() > 0.0f && occlusion.mDirection.length2() > 0.0f)
-                {
-                    merged.mDirection = merged.mDirection * count + occlusion.mDirection;
-                    merged.mDirection.normalize();
-                }
-                else if (occlusion.mDirection.length2() > 0.0f || occlusion.mBlocked == 0.0f)
+                if (glm::dot(merged.mDirection, merged.mDirection) > 0.0f
+                    && glm::dot(occlusion.mDirection, occlusion.mDirection) > 0.0f)
+                    merged.mDirection = glm::normalize(merged.mDirection * count + occlusion.mDirection);
+                else if (glm::dot(occlusion.mDirection, occlusion.mDirection) > 0.0f || occlusion.mBlocked == 0.0f)
                     merged.mDirection = occlusion.mDirection;
                 merged.mBlocked = occlusion.mBlocked;
                 merged.mRoom = occlusion.mRoom;

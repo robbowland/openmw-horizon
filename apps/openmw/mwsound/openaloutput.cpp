@@ -12,8 +12,11 @@
 
 #include <cstdint>
 
+#include <glm/geometric.hpp>
+
 #include <components/debug/debuglog.hpp>
 #include <components/misc/constants.hpp>
+#include <components/misc/math.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/thread.hpp>
 #include <components/settings/values.hpp>
@@ -1227,7 +1230,7 @@ namespace MWSound
     }
 
     void OpenALOutput::initCommon2D(
-        ALuint source, const osg::Vec3f& pos, ALfloat gain, ALfloat pitch, bool loop, bool useenv)
+        ALuint source, const glm::vec3& pos, ALfloat gain, ALfloat pitch, bool loop, bool useenv)
     {
         alSourcef(source, AL_REFERENCE_DISTANCE, 1.0f);
         alSourcef(source, AL_MAX_DISTANCE, 1000.0f);
@@ -1262,12 +1265,12 @@ namespace MWSound
 
         alSourcef(source, AL_GAIN, gain);
         alSourcef(source, AL_PITCH, pitch);
-        alSourcefv(source, AL_POSITION, pos.ptr());
+        alSource3f(source, AL_POSITION, pos.x, pos.y, pos.z);
         alSource3f(source, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
         alSource3f(source, AL_VELOCITY, 0.0f, 0.0f, 0.0f);
     }
 
-    void OpenALOutput::initCommon3D(ALuint source, const osg::Vec3f& pos, const osg::Vec3f& vel, ALfloat mindist,
+    void OpenALOutput::initCommon3D(ALuint source, const glm::vec3& pos, const glm::vec3& vel, ALfloat mindist,
         ALfloat maxdist, ALfloat gain, ALfloat pitch, bool loop, bool useenv)
     {
         alSourcef(source, AL_REFERENCE_DISTANCE, mindist);
@@ -1278,7 +1281,7 @@ namespace MWSound
         if (AL.SOFT_source_spatialize)
             alSourcei(source, AL_SOURCE_SPATIALIZE_SOFT, AL_TRUE);
 
-        if ((pos - mListenerPos).length2() > maxdist * maxdist)
+        if (Misc::distance2(pos, mListenerPos) > maxdist * maxdist)
             gain = 0.0f;
         if (useenv)
         {
@@ -1305,12 +1308,12 @@ namespace MWSound
 
         alSourcef(source, AL_GAIN, gain);
         alSourcef(source, AL_PITCH, pitch);
-        alSourcefv(source, AL_POSITION, pos.ptr());
+        alSource3f(source, AL_POSITION, pos.x, pos.y, pos.z);
         alSource3f(source, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
-        alSourcefv(source, AL_VELOCITY, vel.ptr());
+        alSource3f(source, AL_VELOCITY, vel.x, vel.y, vel.z);
     }
 
-    void OpenALOutput::updateCommon(ALuint source, const osg::Vec3f& pos, const osg::Vec3f& vel, ALfloat maxdist,
+    void OpenALOutput::updateCommon(ALuint source, const glm::vec3& pos, const glm::vec3& vel, ALfloat maxdist,
         ALfloat gain, ALfloat pitch, bool useenv)
     {
         if (useenv && mListenerEnv == Env_Underwater && !mWaterFilter)
@@ -1321,9 +1324,9 @@ namespace MWSound
 
         alSourcef(source, AL_GAIN, gain);
         alSourcef(source, AL_PITCH, pitch);
-        alSourcefv(source, AL_POSITION, pos.ptr());
+        alSource3f(source, AL_POSITION, pos.x, pos.y, pos.z);
         alSource3f(source, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
-        alSourcefv(source, AL_VELOCITY, vel.ptr());
+        alSource3f(source, AL_VELOCITY, vel.x, vel.y, vel.z);
     }
 
     bool OpenALOutput::playSound(Sound* sound, Sound_Handle data, float offset)
@@ -1595,19 +1598,19 @@ namespace MWSound
     }
 
     void OpenALOutput::updateListener(
-        const osg::Vec3f& pos, const osg::Vec3f& atdir, const osg::Vec3f& updir, const osg::Vec3f& vel, Environment env)
+        const glm::vec3& pos, const glm::vec3& atdir, const glm::vec3& updir, const glm::vec3& vel, Environment env)
     {
         if (mContext)
         {
-            ALfloat orient[6] = { atdir.x(), atdir.y(), atdir.z(), updir.x(), updir.y(), updir.z() };
+            ALfloat orient[6] = { atdir.x, atdir.y, atdir.z, updir.x, updir.y, updir.z };
             mListenerDir = atdir;
             mListenerUp = updir;
             // the other rooms are heard from where their sounds are: pan them again as the listener turns
             for (std::size_t i = 0; i < sRooms; ++i)
-                if (mRoomLoaded[i] && (roomPan(mRoomDirections[i]) - mRoomPans[i]).length2() > 0.01f)
+                if (mRoomLoaded[i] && Misc::distance2(roomPan(mRoomDirections[i]), mRoomPans[i]) > 0.01f)
                     loadRoom(i);
-            alListenerfv(AL_POSITION, pos.ptr());
-            alListenerfv(AL_VELOCITY, vel.ptr());
+            alListener3f(AL_POSITION, pos.x, pos.y, pos.z);
+            alListener3f(AL_VELOCITY, vel.x, vel.y, vel.z);
             alListenerfv(AL_ORIENTATION, orient);
 
             if (env != mListenerEnv)
@@ -1653,7 +1656,7 @@ namespace MWSound
         mListenerDepth = depth;
     }
 
-    osg::Vec3f OpenALOutput::heardPosition(const SoundBase* sound) const
+    glm::vec3 OpenALOutput::heardPosition(const SoundBase* sound) const
     {
         if (!sound->getIs3D() || !sound->getUseEnv() || mListenerEnv == Env_Underwater
             || Settings::sound().mSoundOcclusion <= 0.0f)
@@ -1677,7 +1680,7 @@ namespace MWSound
         const float air = (mListenerEnv == Env_Underwater) ? 0.0f : Settings::sound().mAirAbsorption.get();
         if (air > 0.0f && sound->getIs3D())
         {
-            const float metres = (sound->getPosition() - mListenerPos).length() / Constants::UnitsPerMeter;
+            const float metres = glm::distance(sound->getPosition(), mListenerPos) / Constants::UnitsPerMeter;
             for (std::size_t band = 0; band < 3; ++band)
                 gain[band] *= std::exp(-air * sAirAbsorption[band] * metres);
         }
@@ -1693,9 +1696,9 @@ namespace MWSound
             float soundWet = 0.0f;
             if (sound->getIs3D())
             {
-                const osg::Vec3f& pos = sound->getPosition();
-                soundWet = waterStep(60.0f, 160.0f, mWaterLevel - pos.z());
-                const float near = 1.0f - waterStep(120.0f, 250.0f, (pos - mListenerPos).length());
+                const glm::vec3& pos = sound->getPosition();
+                soundWet = waterStep(60.0f, 160.0f, mWaterLevel - pos.z);
+                const float near = 1.0f - waterStep(120.0f, 250.0f, glm::distance(pos, mListenerPos));
                 soundWet += (listenerWet - soundWet) * near;
             }
             const float across = std::abs(listenerWet - soundWet);
@@ -1786,7 +1789,7 @@ namespace MWSound
         getALError();
     }
 
-    void OpenALOutput::updateRoom(std::size_t index, const EnvironmentReverb& reverb, const osg::Vec3f& direction)
+    void OpenALOutput::updateRoom(std::size_t index, const EnvironmentReverb& reverb, const glm::vec3& direction)
     {
         if (!mContext || index >= sRooms)
             return;
@@ -1800,7 +1803,7 @@ namespace MWSound
         if (!mRoomSlots[index] || !mRoomEffects[index])
             return;
         EFXEAXREVERBPROPERTIES props = reverbProperties(mRooms[index]);
-        const osg::Vec3f pan = roomPan(mRoomDirections[index]);
+        const glm::vec3 pan = roomPan(mRoomDirections[index]);
         for (int axis = 0; axis < 3; ++axis)
             props.flReflectionsPan[axis] = props.flLateReverbPan[axis] = pan[axis];
         LoadEffect(mRoomEffects[index], props);
@@ -1810,18 +1813,15 @@ namespace MWSound
         getALError();
     }
 
-    osg::Vec3f OpenALOutput::roomPan(const osg::Vec3f& direction) const
+    glm::vec3 OpenALOutput::roomPan(const glm::vec3& direction) const
     {
-        if (direction.length2() == 0.0f)
-            return osg::Vec3f();
-        osg::Vec3f front = mListenerDir;
-        osg::Vec3f up = mListenerUp;
-        front.normalize();
-        up.normalize();
-        osg::Vec3f right = front ^ up;
-        right.normalize();
+        if (glm::dot(direction, direction) == 0.0f)
+            return glm::vec3(0.0f);
+        const glm::vec3 front = glm::normalize(mListenerDir);
+        const glm::vec3 up = glm::normalize(mListenerUp);
+        const glm::vec3 right = glm::normalize(glm::cross(front, up));
         // EAX's pan vectors: x right, y up, z front
-        return osg::Vec3f(direction * right, direction * up, direction * front) * sRoomFocus;
+        return glm::vec3(glm::dot(direction, right), glm::dot(direction, up), glm::dot(direction, front)) * sRoomFocus;
     }
 
     void OpenALOutput::pauseSounds(int types)

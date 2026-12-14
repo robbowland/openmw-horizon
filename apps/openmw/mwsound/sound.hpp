@@ -5,7 +5,8 @@
 #include <array>
 #include <cmath>
 
-#include <osg/Vec3f>
+#include <glm/geometric.hpp>
+#include <glm/vec3.hpp>
 
 #include "soundoutput.hpp"
 
@@ -19,7 +20,7 @@ namespace MWSound
     {
         float mBlocked = 0.0f; // share of the way that is blocked
         std::array<float, 3> mGain{ 1.0f, 1.0f, 1.0f };
-        osg::Vec3f mDirection; // zero: from the sound itself
+        glm::vec3 mDirection{ 0.0f }; // zero: from the sound itself
         int mRoom = -1; // -1: the listener's room
         float mElsewhere = 0.0f;
     };
@@ -47,9 +48,9 @@ namespace MWSound
 
     struct SoundParams
     {
-        osg::Vec3f mPos;
-        osg::Vec3f mLastPos;
-        osg::Vec3f mVel;
+        glm::vec3 mPos{ 0.0f };
+        glm::vec3 mLastPos{ 0.0f };
+        glm::vec3 mVel{ 0.0f };
         float mVolume = 1.0f;
         float mBaseVolume = 1.0f;
         float mPitch = 1.0f;
@@ -84,9 +85,17 @@ namespace MWSound
         friend class OpenALOutput;
 
     public:
-        void setPosition(const osg::Vec3f& pos) { mParams.mPos = pos; }
-        void setLastPosition(const osg::Vec3f& lastpos) { mParams.mLastPos = lastpos; }
-        void setVelocity(const osg::Vec3f& vel) { mParams.mVel = vel; }
+        void setPosition(const glm::vec3& pos) { mParams.mPos = pos; }
+        void setLastPosition(const glm::vec3& lastpos) { mParams.mLastPos = lastpos; }
+        void setVelocity(const glm::vec3& vel) { mParams.mVel = vel; }
+
+        /// Moves a tracked sound to pos and derives its velocity from the distance covered in dt seconds.
+        void moveTo(const glm::vec3& pos, float dt)
+        {
+            mParams.mLastPos = mParams.mPos;
+            mParams.mPos = pos;
+            mParams.mVel = (mParams.mPos - mParams.mLastPos) / dt;
+        }
         void setVolume(float volume) { mParams.mVolume = volume; }
         void setBaseVolume(float volume) { mParams.mBaseVolume = volume; }
 
@@ -96,7 +105,7 @@ namespace MWSound
         void setOcclusion(const Occlusion& occlusion)
         {
             mParams.mOcclusion = mParams.mOcclusionTarget = occlusion;
-            mParams.mRedirect = occlusion.mDirection.length2() > 0.0f ? 1.0f : 0.0f;
+            mParams.mRedirect = glm::dot(occlusion.mDirection, occlusion.mDirection) > 0.0f ? 1.0f : 0.0f;
             mParams.mOcclusionAge = 0.0f;
         }
         void setOcclusionTarget(const Occlusion& occlusion)
@@ -105,11 +114,9 @@ namespace MWSound
             const bool average = target.mBlocked > 0.0f && occlusion.mBlocked > 0.0f;
             for (std::size_t band = 0; band < 3; ++band)
                 target.mGain[band] = average ? 0.5f * (target.mGain[band] + occlusion.mGain[band]) : occlusion.mGain[band];
-            if (average && target.mDirection.length2() > 0.0f && occlusion.mDirection.length2() > 0.0f)
-            {
-                target.mDirection += occlusion.mDirection;
-                target.mDirection.normalize();
-            }
+            if (average && glm::dot(target.mDirection, target.mDirection) > 0.0f
+                && glm::dot(occlusion.mDirection, occlusion.mDirection) > 0.0f)
+                target.mDirection = glm::normalize(target.mDirection + occlusion.mDirection);
             else
                 target.mDirection = occlusion.mDirection;
             target.mBlocked = occlusion.mBlocked;
@@ -126,17 +133,15 @@ namespace MWSound
             current.mBlocked += (target.mBlocked - current.mBlocked) * t;
             for (std::size_t band = 0; band < 3; ++band)
                 current.mGain[band] += (target.mGain[band] - current.mGain[band]) * t;
-            const bool redirected = target.mDirection.length2() > 0.0f;
+            const bool redirected = glm::dot(target.mDirection, target.mDirection) > 0.0f;
             if (redirected)
             {
                 // a new way round is taken at once if the sound was not moved yet, else turned to
-                if (mParams.mRedirect < 0.01f || current.mDirection.length2() == 0.0f)
+                if (mParams.mRedirect < 0.01f || glm::dot(current.mDirection, current.mDirection) == 0.0f)
                     current.mDirection = target.mDirection;
                 else
-                {
-                    current.mDirection += (target.mDirection - current.mDirection) * t;
-                    current.mDirection.normalize();
-                }
+                    current.mDirection
+                        = glm::normalize(current.mDirection + (target.mDirection - current.mDirection) * t);
             }
             mParams.mRedirect += ((redirected ? 1.0f : 0.0f) - mParams.mRedirect) * t;
             // a new room fades in once the old one has faded out
@@ -150,19 +155,20 @@ namespace MWSound
         float getOcclusionAge() const { return mParams.mOcclusionAge; }
         /// Where the listener hears the sound: its place, or turned towards the way it comes round, at the same
         /// distance.
-        osg::Vec3f getHeardPosition(const osg::Vec3f& listener) const
+        glm::vec3 getHeardPosition(const glm::vec3& listener) const
         {
-            const osg::Vec3f& direction = mParams.mOcclusion.mDirection;
-            if (mParams.mRedirect < 0.01f || direction.length2() == 0.0f)
+            const glm::vec3& direction = mParams.mOcclusion.mDirection;
+            if (mParams.mRedirect < 0.01f || glm::dot(direction, direction) == 0.0f)
                 return mParams.mPos;
-            osg::Vec3f own = mParams.mPos - listener;
-            const float distance = own.normalize();
+            const float distance = glm::distance(mParams.mPos, listener);
             if (distance < 1.0f)
                 return mParams.mPos;
-            osg::Vec3f heard = own + (direction - own) * mParams.mRedirect;
-            if (heard.normalize() < 1e-3f)
+            const glm::vec3 own = (mParams.mPos - listener) / distance;
+            const glm::vec3 heard = own + (direction - own) * mParams.mRedirect;
+            const float heardLength = glm::length(heard);
+            if (heardLength < 1e-3f)
                 return mParams.mPos;
-            return listener + heard * distance;
+            return listener + heard * (distance / heardLength);
         }
         void setFadeout(float duration) { setFade(duration, 0.0, Play_StopAtFadeEnd); }
 
@@ -254,9 +260,9 @@ namespace MWSound
             return getInFade() || !(mParams.mFlags & Play_StopAtFadeEnd);
         }
 
-        const osg::Vec3f& getPosition() const { return mParams.mPos; }
-        const osg::Vec3f& getLastPosition() const { return mParams.mLastPos; }
-        const osg::Vec3f& getVelocity() const { return mParams.mVel; }
+        const glm::vec3& getPosition() const { return mParams.mPos; }
+        const glm::vec3& getLastPosition() const { return mParams.mLastPos; }
+        const glm::vec3& getVelocity() const { return mParams.mVel; }
         float getRealVolume() const { return mParams.mVolume * mParams.mBaseVolume * mParams.mFadeVolume; }
         float getPitch() const { return mParams.mPitch; }
         float getMinDistance() const { return mParams.mMinDistance; }

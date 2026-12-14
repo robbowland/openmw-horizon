@@ -9,6 +9,7 @@
 
 #include <components/esm/refid.hpp>
 
+#include <glm/vec3.hpp>
 #include <osg/Vec3f>
 
 #include "../mwworld/ptr.hpp"
@@ -56,7 +57,7 @@ namespace MWSound
 
         /// Traces the next segments and eases the reverb towards what they give. A jump of the listener (a door, a
         /// teleport) forgets the old place, traces a burst and takes the new reverb without easing.
-        void update(const osg::Vec3f& listener, float duration);
+        void update(const glm::vec3& listener, float duration);
 
         /// Whether the listener is outdoors (an exterior or quasi-exterior cell): echoes under open sky are kept to
         /// [Sound] outdoor reverb of their level.
@@ -76,21 +77,21 @@ namespace MWSound
         /// What of a sound reaches the listener (see Occlusion). The emitter's own collision does not count; sounds of
         /// actors are aimed at their middle, not their feet. A blocked sound traces its paths round, which costs about
         /// 65 rays (twice that for the first test from a place).
-        Occlusion occlusion(const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter,
+        Occlusion occlusion(const glm::vec3& listener, const glm::vec3& source, const MWWorld::ConstPtr& emitter,
             bool first = false);
         /// The occlusion of a new sound: a recent test's from about the same place, else a new test (remembered).
-        Occlusion startOcclusion(const osg::Vec3f& listener, const osg::Vec3f& source, const MWWorld::ConstPtr& emitter);
+        Occlusion startOcclusion(const glm::vec3& listener, const glm::vec3& source, const MWWorld::ConstPtr& emitter);
         /// Keeps a test's result for new sounds from about the same place, merged with the recent tests there; returns
         /// what is kept.
-        Occlusion remember(const osg::Vec3f& listener, const osg::Vec3f& source, const Occlusion& occlusion);
+        Occlusion remember(const glm::vec3& listener, const glm::vec3& source, const Occlusion& occlusion);
 
         /// A playing sound reverberates in a room (an Occlusion's mRoom), heard from a direction (unit, from the
         /// listener) with a weight; keeps the room and gives it its direction.
-        void hearRoom(int room, const osg::Vec3f& direction, float weight);
+        void hearRoom(int room, const glm::vec3& direction, float weight);
         struct RoomUpdate
         {
             EnvironmentReverb mReverb;
-            osg::Vec3f mDirection;
+            glm::vec3 mDirection;
         };
         /// The reverb and direction of a room to send to the output when they changed enough since the last sent.
         std::optional<RoomUpdate> takeRoomUpdate(std::size_t room);
@@ -190,8 +191,8 @@ namespace MWSound
 
         struct Recent
         {
-            osg::Vec3f mSource;
-            osg::Vec3f mListener;
+            glm::vec3 mSource{ 0.0f };
+            glm::vec3 mListener{ 0.0f };
             Occlusion mOcclusion;
             float mAge = 1e9f; // since the last test
             float mCount = 0.0f; // tests merged
@@ -205,8 +206,8 @@ namespace MWSound
         // what was last sent
         std::array<int, sRooms> mRoomProbe;
         std::array<float, sRooms> mRoomQuiet;
-        std::array<osg::Vec3f, sRooms> mRoomHeard;
-        std::array<osg::Vec3f, sRooms> mRoomDirection;
+        std::array<glm::vec3, sRooms> mRoomHeard{};
+        std::array<glm::vec3, sRooms> mRoomDirection{};
         std::array<std::optional<RoomUpdate>, sRooms> mRoomSent;
 
         bool mHaveListener = false;

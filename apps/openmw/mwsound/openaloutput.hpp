@@ -10,6 +10,8 @@
 
 #include <components/vfs/pathutil.hpp>
 
+#include <glm/vec3.hpp>
+
 #include "al.h"
 #include "alc.h"
 #include "alext.h"
@@ -46,10 +48,10 @@ namespace MWSound
         typedef std::vector<Stream*> StreamVec;
         StreamVec mActiveStreams;
 
-        osg::Vec3f mListenerPos;
-        osg::Vec3f mListenerVel;
-        osg::Vec3f mListenerDir;
-        osg::Vec3f mListenerUp;
+        glm::vec3 mListenerPos;
+        glm::vec3 mListenerVel;
+        glm::vec3 mListenerDir;
+        glm::vec3 mListenerUp;
         Environment mListenerEnv;
         bool mHasWater = false;
         float mWaterLevel = 0.f;
@@ -70,12 +72,12 @@ namespace MWSound
         std::array<ALuint, sRooms> mRoomEffects{};
         std::array<ALuint, sRooms> mRoomSlots{};
         std::array<EnvironmentReverb, sRooms> mRooms{};
-        std::array<osg::Vec3f, sRooms> mRoomDirections{};
-        std::array<osg::Vec3f, sRooms> mRoomPans{};
+        std::array<glm::vec3, sRooms> mRoomDirections{};
+        std::array<glm::vec3, sRooms> mRoomPans{};
         std::array<bool, sRooms> mRoomLoaded{};
         void loadRoom(std::size_t index);
         // a world direction from the listener as a reverb pan vector (EAX's left-handed listener space)
-        osg::Vec3f roomPan(const osg::Vec3f& direction) const;
+        glm::vec3 roomPan(const glm::vec3& direction) const;
 
         struct StreamThread;
         std::unique_ptr<StreamThread> mStreamThread;
@@ -87,18 +89,18 @@ namespace MWSound
         class DefaultDeviceThread;
         std::unique_ptr<DefaultDeviceThread> mDefaultDeviceThread;
 
-        void initCommon2D(ALuint source, const osg::Vec3f& pos, ALfloat gain, ALfloat pitch, bool loop, bool useenv);
-        void initCommon3D(ALuint source, const osg::Vec3f& pos, const osg::Vec3f& vel, ALfloat mindist, ALfloat maxdist,
+        void initCommon2D(ALuint source, const glm::vec3& pos, ALfloat gain, ALfloat pitch, bool loop, bool useenv);
+        void initCommon3D(ALuint source, const glm::vec3& pos, const glm::vec3& vel, ALfloat mindist, ALfloat maxdist,
             ALfloat gain, ALfloat pitch, bool loop, bool useenv);
 
-        void updateCommon(ALuint source, const osg::Vec3f& pos, const osg::Vec3f& vel, ALfloat maxdist, ALfloat gain,
+        void updateCommon(ALuint source, const glm::vec3& pos, const glm::vec3& vel, ALfloat maxdist, ALfloat gain,
             ALfloat pitch, bool useenv);
 
         float getTimeScaledPitch(SoundBase* sound);
 
         void applyOcclusion(ALuint source, SoundBase* sound);
         // where the listener hears a sound: turned towards the way round when it is blocked
-        osg::Vec3f heardPosition(const SoundBase* sound) const;
+        glm::vec3 heardPosition(const SoundBase* sound) const;
 
         OpenALOutput& operator=(const OpenALOutput& rhs);
         OpenALOutput(const OpenALOutput& rhs);
@@ -138,11 +140,11 @@ namespace MWSound
 
         void updateWater(bool hasWater, float level, float depth) override;
 
-        void updateListener(const osg::Vec3f& pos, const osg::Vec3f& atdir, const osg::Vec3f& updir,
-            const osg::Vec3f& vel, Environment env) override;
+        void updateListener(const glm::vec3& pos, const glm::vec3& atdir, const glm::vec3& updir, const glm::vec3& vel,
+            Environment env) override;
 
         void updateReverb(const EnvironmentReverb& reverb) override;
-        void updateRoom(std::size_t index, const EnvironmentReverb& reverb, const osg::Vec3f& direction) override;
+        void updateRoom(std::size_t index, const EnvironmentReverb& reverb, const glm::vec3& direction) override;
 
         void pauseSounds(int types) override;
         void resumeSounds(int types) override;

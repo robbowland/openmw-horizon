@@ -7,8 +7,6 @@
 #include <osg/Math>
 #include <osg/Group>
 
-#include <MyGUI_TextIterator.h>
-
 #include <LinearMath/btAabbUtil2.h>
 
 #include <components/debug/debuglog.hpp>
@@ -28,6 +26,7 @@
 #include <components/esm4/loaddoor.hpp>
 #include <components/esm4/loadstat.hpp>
 #include <components/esm4/loadwrld.hpp>
+#include <components/esmloader/load.hpp>
 
 #include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
@@ -164,7 +163,7 @@ namespace MWWorld
                 const auto filename = filepath.filename();
                 Log(Debug::Info) << "Loading content file " << filename;
                 if (listener != nullptr)
-                    listener->setLabel(MyGUI::TextIterator::toTagsString(Files::pathToUnicodeString(filename)));
+                    listener->startItem(Files::pathToUnicodeString(filename), ::EsmLoader::fileProgress);
                 it->second->load(filepath, index, listener);
             }
             else
@@ -1405,7 +1404,7 @@ namespace MWWorld
     {
         mPhysics->queueObjectMovement(ptr, velocity);
         if (ptr == MWMechanics::getPlayer())
-            MWBase::Environment::get().getSoundManager()->setListenerVel(velocity);
+            MWBase::Environment::get().getSoundManager()->setListenerVel(Misc::Convert::toGlm(velocity));
     }
 
     void World::updateAnimatedCollisionShape(const Ptr& ptr)
@@ -1740,7 +1739,8 @@ namespace MWWorld
         else
             sndMgr->setListenerWater(false, 0.f, -1.f);
         mListenerUnderwater = underwater;
-        sndMgr->setListenerPosDir(listenerPos, forward, up, underwater);
+        sndMgr->setListenerPosDir(
+            Misc::Convert::toGlm(listenerPos), Misc::Convert::toGlm(forward), Misc::Convert::toGlm(up), underwater);
     }
 
     void World::updateFocusObject()
@@ -2126,7 +2126,8 @@ namespace MWWorld
         const ESM::Position& pos = item.getRefData().getPosition();
         const auto [origin, rotation]
             = SceneUtil::CreatureSlope::tiltAbout(pos.asVec3(), Misc::Convert::makeOsgQuat(pos), pivot, tilt);
-        rotateObject(item, Misc::toEulerAnglesZYX(rotation), MWBase::RotationFlag_none);
+        rotateObject(
+            item, Misc::Convert::toOsg(Misc::toEulerAnglesZYX(Misc::Convert::toGlm(rotation))), MWBase::RotationFlag_none);
         // The pivot barely moves, but the origin can still cross into a neighbouring cell.
         return moveObject(item, origin);
     }
@@ -2931,6 +2932,9 @@ namespace MWWorld
 
         OMWScriptsLoader omwScriptsLoader(mStore);
         gameContentLoader.addLoader(".omwscripts", omwScriptsLoader);
+
+        if (listener != nullptr)
+            listener->setItems(content.size(), Loading::ItemBar::PerItem);
 
         int idx = 0;
         for (const std::string& file : content)

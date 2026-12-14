@@ -49,6 +49,8 @@ namespace MWWorld
     {
     }
 
+    void Class::insertObjectWithoutModel(const Ptr& ptr) const {}
+
     bool Class::consume(const MWWorld::Ptr& consumable, const MWWorld::Ptr& actor) const
     {
         return false;
