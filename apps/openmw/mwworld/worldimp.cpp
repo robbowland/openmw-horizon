@@ -145,6 +145,19 @@ namespace MWWorld
             const osg::Vec3f displacement = physicsActor->getPosition() - physicsActor->getPreviousPosition();
             return displacement / physics.getPhysicsDt();
         }
+
+        bool isLowStep(const MWPhysics::PhysicsSystem& physics, const Ptr& ptr, const osg::Vec3f& movement)
+        {
+            if (movement.z() == 0.f || std::abs(movement.z()) > 10.f || movement.length2() > 256.f * 256.f
+                || (movement.x() == 0.f && movement.y() == 0.f) || ptr.getType() != ESM::NPC::sRecordId)
+                return false;
+            const auto* actor = physics.getActor(ptr);
+            if (!actor || !actor->getOnGround() || !actor->getCollisionMode() || actor->getOnSlope()
+                || actor->getVisualGroundNormal().z() < 0.999f)
+                return false;
+            const Ptr support = actor->getStandingOnPtr();
+            return !support.isEmpty() && support.getType() == ESM::Static::sRecordId;
+        }
     }
 
     struct GameContentLoader : public ContentLoader
@@ -1127,6 +1140,15 @@ namespace MWWorld
         }
         if (haveToMove && newPtr.getRefData().getBaseNode())
         {
+            if (!movePhysics && currCell == newCell)
+            {
+                const osg::Vec3f movement = position - newPtr.getRefData().getBaseNode()->getPosition();
+                if (isLowStep(*mPhysics, newPtr, movement))
+                {
+                    if (auto* actor = dynamic_cast<MWRender::NpcAnimation*>(mRendering->getAnimation(newPtr)))
+                        actor->rebaseFootIk(movement);
+                }
+            }
             mRendering->moveObject(newPtr, position);
             if (movePhysics)
             {

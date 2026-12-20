@@ -84,6 +84,7 @@ namespace MWRender
     public:
         /// The inventory doll and other previews: no foot IK (they are not in the world).
         void setFootIkAllowed(bool allowed) { mFootIkAllowed = allowed; }
+        void rebaseFootIk(const osg::Vec3f& movement);
 
     protected:
 
@@ -109,6 +110,7 @@ namespace MWRender
         void removeHiddenItemLight(const MWWorld::ConstPtr& item);
         void resetControllers(osg::Node* node);
         void removeFromSceneImpl();
+        void applyFootIkDrop();
 
         typedef std::map<MWWorld::ConstPtr, osg::ref_ptr<SceneUtil::LightSource>> ItemLightMap;
         ItemLightMap mItemLights;

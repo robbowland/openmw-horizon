@@ -25,7 +25,9 @@ namespace MWRender
             // the same leg (legs come left, right, hind before front): a skeleton rebuilt with new bones keeps them
             leg.mLift = old.mLift;
             leg.mLiftTarget = old.mLiftTarget;
+            leg.mClearance = old.mClearance;
             leg.mSlide = old.mSlide;
+            leg.mPlant = old.mPlant;
             leg.mTilt = old.mTilt;
             leg.mAnimatedAnkle = old.mAnimatedAnkle;
             leg.mAnimatedValid = old.mAnimatedValid;
@@ -57,6 +59,22 @@ namespace MWRender
         return modelMatrix(node, ancestor);
     }
 
+    osg::Vec2f FootIkController::plantedSlide(const Leg& leg) const
+    {
+        // The parent and the animated ankle both moved since mechanics sampled the lock.
+        const auto paths = mModelRoot->getParentalNodePaths();
+        if (paths.empty())
+            return leg.mSlide;
+        const auto foot = modelMatrix(leg.mFoot, mModelRoot);
+        const auto target = leg.mPlant->mWorld * osg::Matrix::inverse(osg::computeLocalToWorld(paths[0]));
+        const osg::Vec3f pull = target - leg.mPlant->mFootLocal * foot;
+        const osg::Vec2f held(pull.x(), pull.y());
+        // Hand back to the existing release spring as the heel rises, before toe-off.
+        const float rise = foot.getTrans().z() - leg.mRestHeight;
+        const float t = std::clamp((rise - 1.f) / 5.f, 0.f, 1.f);
+        return held + (leg.mSlide - held) * (t * t * (3.f - 2.f * t));
+    }
+
     void FootIkController::operator()(osg::Node* node, osg::NodeVisitor* nv)
     {
         // The bones below take their animated pose first.
@@ -86,7 +104,8 @@ namespace MWRender
 
         for (Leg& leg : mLegs)
         {
-            if (hipDrop == 0.f && leg.mLift < 0.01f && leg.mSlide.length2() < 1e-4f && leg.mTilt.zeroRotation())
+            const osg::Vec2f slide = leg.mPlant ? plantedSlide(leg) : leg.mSlide;
+            if (hipDrop == 0.f && leg.mLift < 0.01f && slide.length2() < 1e-4f && leg.mTilt.zeroRotation())
             {
                 leg.mAnimatedAnkle = modelMatrix(leg.mFoot, mModelRoot).getTrans();
                 leg.mAnimatedValid = true;
@@ -100,7 +119,7 @@ namespace MWRender
                 leg.mFoot->getMatrix() * footLinks };
             const osg::Matrix parent = modelMatrix(leg.mThigh->getParent(0), mModelRoot);
             leg.mAnimatedAnkle
-                = FootIk::solveLeg(parent, pose, osg::Vec3f(leg.mSlide.x(), leg.mSlide.y(), leg.mLift), leg.mTilt,
+                = FootIk::solveLeg(parent, pose, osg::Vec3f(slide.x(), slide.y(), leg.mLift), leg.mTilt,
                       leg.mBendHint)
                 - osg::Vec3f(0.f, 0.f, hipDrop);
             leg.mAnimatedValid = true;

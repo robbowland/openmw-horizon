@@ -1,6 +1,7 @@
 #ifndef OPENMW_MWRENDER_FOOTIKCONTROLLER_H
 #define OPENMW_MWRENDER_FOOTIKCONTROLLER_H
 
+#include <optional>
 #include <vector>
 
 #include <osg/MatrixTransform>
@@ -18,6 +19,12 @@ namespace MWRender
     class FootIkController : public SceneUtil::NodeCallback<FootIkController>
     {
     public:
+        struct Plant
+        {
+            osg::Vec3f mWorld;
+            osg::Vec3f mFootLocal;
+        };
+
         struct Leg
         {
             osg::ref_ptr<osg::MatrixTransform> mThigh;
@@ -28,7 +35,9 @@ namespace MWRender
             bool mFront = false; // a front leg (upper arm, forearm, hand)
             float mLift = 0.f;
             float mLiftTarget = 0.f; // mLift eases towards it
+            float mClearance = 0.f; // the swing's share of lift, also above a predicted edge
             osg::Vec2f mSlide; // model space: a locked foot held where it planted
+            std::optional<Plant> mPlant;
             osg::Quat mTilt;
             osg::Vec3f mAnimatedAnkle; // model space, before the last solve
             bool mAnimatedValid = false; // mAnimatedAnkle comes from a frame the bones were posed
@@ -60,6 +69,7 @@ namespace MWRender
         static osg::Matrix chainMatrix(const osg::Node* node, const osg::Node* ancestor);
 
     private:
+        osg::Vec2f plantedSlide(const Leg& leg) const;
         const osg::Node* mModelRoot;
         std::vector<Leg> mLegs;
         bool mActive = false;

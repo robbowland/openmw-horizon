@@ -13,6 +13,7 @@
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadligh.hpp>
 #include <components/esm3/loadnpc.hpp>
+#include <components/esm3/loadstat.hpp>
 
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
@@ -846,6 +847,56 @@ namespace MWRender
         }
     }
 
+    namespace
+    {
+        float approachLift(const MWPhysics::RayCastingInterface& rays, osg::Vec3f ankle, const osg::Vec3f& forward,
+            float floor, float body, float clearance, bool planted)
+        {
+            // A locked foot can rest on an edge. Only a swinging foot anticipates the next one.
+            constexpr int mask = MWPhysics::CollisionType_World;
+            const float lead = planted ? 0.f : 48.f;
+            ankle.z() = floor + 3.f;
+            const auto face = rays.castRay(ankle - forward * 15.f, ankle + forward * (15.f + lead), mask);
+            if (!face.mHit || face.mHitNormal * forward > -0.98f || face.mHitObject.isEmpty()
+                || face.mHitObject.getType() != ESM::Static::sRecordId)
+                return 0.f;
+            const osg::Vec3f inside = face.mHitPos + forward * 3.f;
+            const auto top = rays.castRay(inside + osg::Vec3f(0, 0, 10), inside, mask);
+            if (!top.mHit || top.mHitObject != face.mHitObject || top.mHitNormal.z() < 0.999f
+                || top.mHitPos.z() - floor > 10.f)
+                return 0.f;
+            const float distance = (face.mHitPos - ankle) * forward;
+            const float t = std::clamp((15.f + lead - distance) / std::max(lead, 1.f), 0.f, 1.f);
+            return (top.mHitPos.z() - body + clearance) * t * t * (3.f - 2.f * t);
+        }
+    }
+
+    void ActorAnimation::applyFootIkDrop()
+    {
+        const float drop = mFootIkDropEased * mFootIkWeight;
+        // First person lowers just the hips so the arms and weapon stay in view.
+        mFootIk->setHipDrop(mFootIkFirstPerson ? drop : 0.f);
+        mFootIkDrop = mFootIkFirstPerson ? 0.f : drop;
+        mFootIkTransform->setMatrix(osg::Matrix::translate(0.f, 0.f, mFootIkDrop));
+    }
+
+    void ActorAnimation::rebaseFootIk(const osg::Vec3f& movement)
+    {
+        if (!mFootIk || !mFootIk->isActive() || mFootIkFirstPerson)
+            return;
+        const auto group = getActiveGroup(BoneGroup_LowerBody);
+        if (group != "walkforward" && !group.starts_with("walkforward_"))
+            return;
+
+        // Physics moves the parent after the leg solve. Keep the same world support for this draw and the next solve.
+        mFootIkCentre -= movement.z();
+        mFootIkDropEased -= movement.z();
+        for (float& ground : mFootIkGround)
+            ground -= movement.z();
+        mFootIkProbed = false;
+        applyFootIkDrop();
+    }
+
     void ActorAnimation::updateFootIk(float duration)
     {
         if (!mFootIkTransform)
@@ -1045,6 +1096,13 @@ namespace MWRender
             mFootIkDropEased += std::clamp(step, -limit, limit);
         }
         const float drop = mFootIkDropEased;
+        const float liftBlend = 1.f - std::exp(-duration / 0.07f);
+        bool predict = false;
+        if (wanted && !moved && !mFootIkFirstPerson && mPtr == player && count == 2 && duration > 0.f)
+        {
+            const auto group = getActiveGroup(BoneGroup_LowerBody);
+            predict = (group == "walkforward" || group == "walkforward_base15") && !mStates.find(group)->second.mPose;
+        }
         for (std::size_t i = 0; i < count; ++i)
         {
             FootIkController::Leg& leg = legs[i];
@@ -1052,8 +1110,7 @@ namespace MWRender
             // foot's lift eases over about 0.07 s.
             leg.mLiftTarget = std::clamp(mFootIkGround[i] - drop, -12.f * scale, 40.f * scale)
                 * (0.5f + 0.5f * planted[i]) * mFootIkWeight;
-            leg.mLift = moved ? leg.mLiftTarget
-                              : leg.mLift + (leg.mLiftTarget - leg.mLift) * (1.f - std::exp(-duration / 0.07f));
+            float edgeLift = 0.f;
             // Foot locking (after Unreal's foot placement): a foot planted (low, and its animated ankle moving under
             // 60 units a second in the world, x size; fully lifted from 160) for 0.08 s is held where it planted, so
             // it does not slide when the walk and the animation disagree; it lets go when it lifts or would be pulled
@@ -1091,6 +1148,14 @@ namespace MWRender
                     mFootIkLocked[i] = 1;
                     mFootIkLock[i] = ankle
                         + mFootIkToWorld.getRotate() * osg::Vec3f(mFootIkSlide[i].x(), mFootIkSlide[i].y(), 0.f);
+                    if (predict && mFootIkWeight > 0.99f)
+                    {
+                        // Keep the point below the ankle in the foot's own frame so the heel can roll.
+                        const auto foot = FootIkController::modelMatrix(leg.mFoot, modelRoot);
+                        const auto sole = osg::Matrix::transform3x3(
+                            osg::Vec3f(0.f, 0.f, -leg.mRestHeight), osg::Matrix::inverse(foot));
+                        leg.mPlant = FootIkController::Plant{ mFootIkLock[i], sole };
+                    }
                 }
                 osg::Vec3f pull;
                 if (mFootIkLocked[i])
@@ -1133,9 +1198,33 @@ namespace MWRender
                     mFootIkSlideSpeed[i] = (v - k * (w * duration)) * e;
                 }
                 leg.mSlide = mFootIkSlide[i] * mFootIkWeight;
+                if (predict)
+                {
+                    const bool fixed = mFootIkLocked[i];
+                    const osg::Vec3f forward(std::sin(yaw), std::cos(yaw), 0.f);
+                    // At toe-off the heel rises before the foot advances. Keep the swinging toe clear
+                    // until the ankle slows for heel strike, through the same filter as the terrain lift.
+                    const float advance = fixed ? 0.f : step * forward / duration;
+                    const float rising = (leg.mAnimatedAnkle.z() - leg.mRestHeight - 4.f) / 7.f;
+                    const float clearance = 3.5f * std::clamp(std::max(rising, (advance - 100.f) / 100.f), 0.f, 1.f);
+                    leg.mLiftTarget += clearance * mFootIkWeight;
+                    // The edge bypasses the lift filter. Give it the same eased clearance at heel strike.
+                    leg.mClearance += (clearance - leg.mClearance) * liftBlend;
+                    const float floor = origin.z() + std::min({ mFootIkCentreHit, mFootIkHit[0], mFootIkHit[1], -1.f });
+                    edgeLift = approachLift(*world->getRayCasting(), fixed ? mFootIkLock[i] : ankle, forward,
+                        floor, origin.z() + drop, leg.mClearance, advance < 100.f);
+                }
             }
             else
                 leg.mSlide = osg::Vec2f();
+            if (!predict || i >= mFootIkLocked.size() || !mFootIkLocked[i])
+                leg.mPlant.reset();
+            if (!predict)
+                leg.mClearance = 0.f;
+            const float previousLift = leg.mLift;
+            leg.mLift = moved ? leg.mLiftTarget : leg.mLift + (leg.mLiftTarget - leg.mLift) * liftBlend;
+            if (edgeLift > 0.f)
+                leg.mLift = std::max(leg.mLift, std::min(previousLift + 100.f * duration, edgeLift * mFootIkWeight));
             // A planted foot turns to the slope, at most 30 degrees.
             const osg::Vec3f normal = toModel * mFootIkNormal[i];
             const float angle = std::min(std::acos(std::clamp(normal.z(), -1.f, 1.f)), osg::DegreesToRadians(30.f));
@@ -1146,18 +1235,7 @@ namespace MWRender
             else
                 leg.mTilt = osg::Quat();
         }
-        // first person: on the hips alone (the arms and weapon in view stay)
-        if (mFootIkFirstPerson)
-        {
-            mFootIk->setHipDrop(drop * mFootIkWeight);
-            mFootIkDrop = 0.f;
-        }
-        else
-        {
-            mFootIk->setHipDrop(0.f);
-            mFootIkDrop = drop * mFootIkWeight;
-        }
-        mFootIkTransform->setMatrix(osg::Matrix::translate(0.f, 0.f, mFootIkDrop));
+        applyFootIkDrop();
         mFootIk->setActive(true);
 
         // OPENMW_FOOT_IK_TRACE=<record id>: every frame for that actor (QA: jitter while walking)
