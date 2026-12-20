@@ -163,10 +163,12 @@ namespace MWRender
         };
 
         struct AnimSource;
+        struct MovementPose;
 
         struct AnimState
         {
             std::shared_ptr<AnimSource> mSource;
+            std::shared_ptr<MovementPose> mPose;
             float mStartTime = 0;
             float mLoopStartTime = 0;
             float mLoopStopTime = 0;
@@ -384,7 +386,7 @@ namespace MWRender
             osg::ref_ptr<SceneUtil::KeyframeController> keyframeController,
             std::map<osg::ref_ptr<osg::Node>, osg::ref_ptr<ControllerType>>& blendControllers,
             const AnimBlendStateData& stateData, const std::shared_ptr<const SceneUtil::AnimBlendRules>& blendRules,
-            const AnimState& active);
+            const AnimState& active, size_t blendMask, const std::string& bone);
 
         void animationEnded(AnimState& state) const;
 
@@ -475,6 +477,10 @@ namespace MWRender
         /** Adjust the speed multiplier of an already playing animation.
          */
         void adjustSpeedMult(const std::string& groupname, float speedmult);
+
+        /// Mix matching bone rotations at the current movement time. The original state owns travel and events.
+        bool setMovementPose(std::string_view group, std::string_view pose, float weight);
+        float getMovementPoseWeight(std::string_view group, std::string_view pose) const;
 
         /** Returns true if the named animation group is playing. */
         bool isPlaying(std::string_view groupname) const;

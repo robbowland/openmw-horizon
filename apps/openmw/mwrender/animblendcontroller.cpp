@@ -307,6 +307,16 @@ namespace MWRender
         // the last known position to the new animated one.
 
         auto [translation, rotation, scale] = mKeyframeTrack->getCurrentTransformation(nv);
+        // Both samples follow the moving foot. The ordinary transition below starts from a fixed pose.
+        if (mPoseTrack && rotation)
+        {
+            if (const auto target = mPoseTrack->getCurrentTransformation(nv).mRotation)
+            {
+                osg::Quat blended;
+                blended.slerp(*mPoseWeight, *rotation, *target);
+                rotation = blended;
+            }
+        }
 
         float time = static_cast<float>(nv->getFrameStamp()->getSimulationTime());
 

@@ -243,6 +243,25 @@
 -- `onTerrain` (true when the pose is fitted to terrain rather than the physics contact)
 
 ---
+-- Mix a second KF's joint rotations into the current movement on self.
+-- Both KFs use the same absolute sample time. The movement keeps its travel, events and priority.
+-- Requires NIF bones and smooth animation transitions. The pose ends with the movement state.
+-- @function [parent=#animation] setMovementPose
+-- @param openmw.self#Self actor
+-- @param #string group Lower-body movement with ordinary start and stop keys.
+-- @param #string pose KF group authored for the same skeleton, timing and foot contacts.
+-- @param #number weight 0 releases this pose and 1 applies its rotations fully.
+-- @return #boolean Whether the state accepted the request. A different pose cannot replace an active one.
+
+---
+-- Return the current mix for this movement and pose, or zero when absent.
+-- @function [parent=#animation] getMovementPoseWeight
+-- @param openmw.core#GameObject actor
+-- @param #string group
+-- @param #string pose
+-- @return #number
+
+---
 -- Get the current active animation for a bone group
 -- @function [parent=#animation] getActiveGroup
 -- @param openmw.core#GameObject actor

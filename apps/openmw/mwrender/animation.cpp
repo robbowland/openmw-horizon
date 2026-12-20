@@ -535,6 +535,13 @@ namespace MWRender
         std::shared_ptr<const SceneUtil::AnimBlendRules> mAnimBlendRules;
     };
 
+    struct Animation::MovementPose
+    {
+        std::string mName;
+        std::shared_ptr<AnimSource> mSource;
+        float mWeight;
+    };
+
     void UpdateVfxCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
     {
         traverse(node, nv);
@@ -1135,7 +1142,7 @@ namespace MWRender
         osg::ref_ptr<SceneUtil::KeyframeController> keyframeController,
         std::map<osg::ref_ptr<osg::Node>, osg::ref_ptr<ControllerType>>& blendControllers,
         const AnimBlendStateData& stateData, const std::shared_ptr<const SceneUtil::AnimBlendRules>& blendRules,
-        const AnimState& active)
+        const AnimState& active, size_t blendMask, const std::string& bone)
     {
         osg::ref_ptr<ControllerType> animController;
         if (blendControllers.contains(node))
@@ -1169,7 +1176,16 @@ namespace MWRender
             return keyframeController->getAsCallback();
         }
         else
+        {
+            animController->setPose(nullptr, nullptr);
+            if (const auto& pose = active.mPose; pose && node != mAccumRoot)
+            {
+                const auto& tracks = pose->mSource->mControllerMap[blendMask];
+                if (const auto track = tracks.find(bone); track != tracks.end())
+                    animController->setPose(track->second, std::shared_ptr<const float>(pose, &pose->mWeight));
+            }
             return asCallback;
+        }
     }
 
     void Animation::resetActiveGroups()
@@ -1227,12 +1243,14 @@ namespace MWRender
                         if (dynamic_cast<NifOsg::MatrixTransform*>(node.get()))
                         {
                             callback = handleBlendTransform<NifAnimBlendController>(node, it->second,
-                                mAnimBlendControllers, stateData, animsrc->mAnimBlendRules, active->second);
+                                mAnimBlendControllers, stateData, animsrc->mAnimBlendRules, active->second, blendMask,
+                                it->first);
                         }
                         else if (dynamic_cast<osgAnimation::Bone*>(node.get()))
                         {
                             callback = handleBlendTransform<BoneAnimBlendController>(node, it->second,
-                                mBoneAnimBlendControllers, stateData, animsrc->mAnimBlendRules, active->second);
+                                mBoneAnimBlendControllers, stateData, animsrc->mAnimBlendRules, active->second,
+                                blendMask, it->first);
                         }
                     }
 
@@ -1264,6 +1282,58 @@ namespace MWRender
         AnimStateMap::iterator state(mStates.find(groupname));
         if (state != mStates.end())
             state->second.mSpeedMult = speedmult;
+    }
+
+    float Animation::getMovementPoseWeight(std::string_view group, std::string_view pose) const
+    {
+        const auto it = mStates.find(group);
+        if (it == mStates.end() || !it->second.mPose || it->second.mPose->mName != pose)
+            return 0.f;
+        return it->second.mPose->mWeight;
+    }
+
+    bool Animation::setMovementPose(std::string_view group, std::string_view pose, float weight)
+    {
+        const auto it = mStates.find(group);
+        if (it == mStates.end() || !Settings::game().mSmoothAnimTransitions)
+            return false;
+
+        AnimState& state = it->second;
+        if (state.mPose && state.mPose->mName != pose)
+            return false;
+        if (weight <= 0.f)
+        {
+            if (state.mPose)
+            {
+                state.mPose.reset();
+                resetActiveGroups();
+            }
+            return true;
+        }
+
+        if (!state.mPlaying || state.mPriority[BoneGroup_LowerBody] != MWMechanics::Priority_Movement
+            || getActiveGroup(BoneGroup_LowerBody) != group || state.mStartKey != "start" || state.mStopKey != "stop")
+            return false;
+
+        weight = std::min(weight, 1.f);
+        if (state.mPose)
+        {
+            state.mPose->mWeight = weight;
+            return true;
+        }
+
+        AnimState sample;
+        for (auto src = mAnimSources.rbegin(); src != mAnimSources.rend(); ++src)
+        {
+            if (!reset(sample, (*src)->getTextKeys(), pose, "start", "stop", 0.f, false))
+                continue;
+            if (sample.mStartTime != state.mStartTime || sample.mStopTime != state.mStopTime)
+                return false;
+            state.mPose = std::make_shared<MovementPose>(std::string(pose), *src, weight);
+            resetActiveGroups();
+            return true;
+        }
+        return false;
     }
 
     bool Animation::isPlaying(std::string_view groupname) const

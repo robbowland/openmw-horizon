@@ -200,6 +200,13 @@ namespace MWLua
         api["setSpeed"] = [](const SelfObject& object, std::string groupname, const FiniteFloat speed) {
             getMutableAnimationOrThrow(object)->adjustSpeedMult(groupname, speed);
         };
+        api["setMovementPose"] = [](const SelfObject& object, std::string_view group, std::string_view pose,
+                                     const FiniteFloat weight) {
+            return getMutableAnimationOrThrow(object)->setMovementPose(group, pose, weight);
+        };
+        api["getMovementPoseWeight"] = [](const LObject& object, std::string_view group, std::string_view pose) {
+            return getConstAnimationOrThrow(object)->getMovementPoseWeight(group, pose);
+        };
         api["getActiveGroup"] = [](const LObject& object, MWRender::BoneGroup boneGroup) -> std::string_view {
             if (boneGroup < 0 || boneGroup >= BoneGroup::Num_BoneGroups)
                 throw std::runtime_error("Invalid bonegroup: " + std::to_string(boneGroup));

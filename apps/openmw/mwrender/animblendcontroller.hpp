@@ -2,9 +2,11 @@
 #define OPENMW_MWRENDER_ANIMBLENDCONTROLLER_H
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 #include <osgAnimation/Bone>
 
@@ -74,9 +76,17 @@ namespace MWRender
 
         void operator()(NifOsg::MatrixTransform* node, osg::NodeVisitor* nv);
 
+        void setPose(osg::ref_ptr<SceneUtil::KeyframeController> track, std::shared_ptr<const float> weight)
+        {
+            mPoseTrack = std::move(track);
+            mPoseWeight = std::move(weight);
+        }
+
         osg::Callback* getAsCallback() { return this; }
 
     private:
+        osg::ref_ptr<SceneUtil::KeyframeController> mPoseTrack;
+        std::shared_ptr<const float> mPoseWeight;
         osg::Quat mBlendStartRot;
         osg::Vec3f mBlendStartTrans;
         float mBlendStartScale = 0.0f;
