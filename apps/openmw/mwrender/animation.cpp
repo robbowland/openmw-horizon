@@ -1188,7 +1188,7 @@ namespace MWRender
         }
     }
 
-    void Animation::resetActiveGroups()
+    void Animation::detachControllers()
     {
         // remove all previous external controllers from the scene graph
         for (auto it = mActiveControllers.begin(); it != mActiveControllers.end(); ++it)
@@ -1201,7 +1201,11 @@ namespace MWRender
         }
 
         mActiveControllers.clear();
+    }
 
+    void Animation::resetActiveGroups()
+    {
+        detachControllers();
         mAccumCtrl = nullptr;
 
         for (size_t blendMask = 0; blendMask < sNumBlendMasks; blendMask++)
@@ -2064,6 +2068,8 @@ namespace MWRender
 
     void Animation::setObjectRoot(const std::string& model, bool forceskeleton, bool baseonly, bool isCreature)
     {
+        // A retained bone can still run callbacks that borrow the old model root.
+        detachControllers();
         osg::ref_ptr<osg::StateSet> previousStateset;
         if (mObjectRoot)
         {
@@ -2081,7 +2087,6 @@ namespace MWRender
 
         mNodeMap.clear();
         mNodeMapCreated = false;
-        mActiveControllers.clear();
         mAccumRoot = nullptr;
         mAccumCtrl = nullptr;
 

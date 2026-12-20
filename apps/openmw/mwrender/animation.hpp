@@ -321,6 +321,8 @@ namespace MWRender
 
         const NodeMap& getNodeMap() const;
 
+        void detachControllers();
+
         /* Sets the appropriate animations on the bone groups based on priority by finding
          * the highest priority AnimationStates and linking the appropriate controllers stored
          * in the AnimationState to the corresponding nodes.
