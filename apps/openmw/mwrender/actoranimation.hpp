@@ -17,6 +17,7 @@
 
 #include "animation.hpp"
 #include "footikcontroller.hpp"
+#include "handikcontroller.hpp"
 #include "posturecontroller.hpp"
 
 namespace osg
@@ -75,11 +76,22 @@ namespace MWRender
         void addFootIkController();
         // local: the posture layer (bone turns from Lua over whatever plays); call from addControllers after foot IK
         void addPostureController();
+        // Hands on what they touch. Call it before every other controller of the root bone: the first added is the last
+        // to turn the bones, so nothing moves a hand off what it holds.
+        void addHandIkController();
+        /// The player's shadow body puts its hands where the body in view does.
+        void followHands(const ActorAnimation& other);
 
     public:
         /// local: turn a bone in the actor's model space over its animation, `degrees` about the model's x (pitch),
         /// y (roll) and z (yaw) axes, eased in over about `seconds`; no value eases it back out.
         void setBoneTurn(std::string_view bone, const std::optional<osg::Vec3f>& degrees, float seconds);
+
+        /// Sends a hand (0 left, 1 right) to a target, from wherever it is; no target lets go, over `release` seconds or
+        /// the target's own.
+        void setHandTarget(std::size_t side, std::optional<HandTarget> target, std::optional<float> release);
+        /// What a hand is doing, if it has a target.
+        const HandIkState::Hand* getHandTarget(std::size_t side) const;
 
     public:
         /// The inventory doll and other previews: no foot IK (they are not in the world).
@@ -142,6 +154,9 @@ namespace MWRender
         osg::ref_ptr<FootIkController> mFootIkLast; // the last one built: a rebuilt one takes over its legs
         std::shared_ptr<PostureState> mPostureState;
         osg::ref_ptr<PostureController> mPosture;
+        std::shared_ptr<HandIkState> mHands;
+        std::shared_ptr<HandIkBones> mHandBones;
+        osg::ref_ptr<HandIkController> mHandIk;
         FootIkKind mFootIkKind = FootIkKind::None;
         std::vector<osg::Vec3f> mFootIkHints; // each leg's bend, from its animation
         std::vector<float> mFootIkGround; // ground under each foot, from the body's ground plane, smoothed

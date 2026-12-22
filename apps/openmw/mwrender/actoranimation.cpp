@@ -847,6 +847,101 @@ namespace MWRender
         }
     }
 
+    void ActorAnimation::addHandIkController()
+    {
+        mHandIk = nullptr;
+        if (mHandBones)
+            mHandBones->restore();
+        if (!mHands || (!mHands->mHands[0].mTarget && !mHands->mHands[1].mTarget))
+            return;
+        auto root = getNodeMap().find("bip01");
+        if (root == getNodeMap().end())
+            return;
+        const auto bone = [&](const std::string& name) -> osg::MatrixTransform* {
+            const auto found = getNodeMap().find(name);
+            return found == getNodeMap().end() ? nullptr : found->second.get();
+        };
+        const auto active = [&](BoneGroup group) -> const AnimState* {
+            const auto found = mStates.find(getActiveGroup(group));
+            return found == mStates.end() ? nullptr : &found->second;
+        };
+        std::array<HandIkController::Arm, 2> arms;
+        for (std::size_t side = 0; side < arms.size(); ++side)
+        {
+            HandIkController::Arm& arm = arms[side];
+            const std::string prefix = side == 0 ? "bip01 l " : "bip01 r ";
+            arm.mUpperArm = bone(prefix + "upperarm");
+            arm.mForearm = bone(prefix + "forearm");
+            arm.mHand = bone(prefix + "hand");
+            if (!arm.mUpperArm || !arm.mForearm || !arm.mHand || arm.mUpperArm->getNumParents() == 0)
+            {
+                arm = HandIkController::Arm();
+                continue;
+            }
+            for (int digit = 0; digit < 5; ++digit)
+                for (int joint = 0; joint < 3; ++joint)
+                    if (osg::MatrixTransform* finger = bone(prefix + "finger" + std::to_string(digit)
+                            + (joint == 0 ? std::string() : std::to_string(joint))))
+                        arm.mFingers.push_back({ finger, digit, joint });
+            const BoneGroup group = side == 0 ? BoneGroup_LeftArm : BoneGroup_RightArm;
+            if (const AnimState* state = active(group))
+            {
+                arm.mPriority = state->mPriority[group];
+                arm.mGroup = state->mGroupname;
+            }
+            if (const AnimState* state = active(BoneGroup_Torso))
+                arm.mPriority = std::max(arm.mPriority, state->mPriority[BoneGroup_Torso]);
+        }
+        if (!mHandBones)
+            mHandBones = std::make_shared<HandIkBones>();
+        // the first-person view is taken from the camera node, a child of the head
+        osg::MatrixTransform* const eyes = bone("camera") ? bone("camera") : bone("bip01 head");
+        mHandIk = new HandIkController(
+            mObjectRoot.get(), eyes, mHands, mHandBones, std::move(arms), mPtr.getCellRef().getRefId().toString());
+        root->second->addUpdateCallback(mHandIk);
+        mActiveControllers.emplace_back(root->second, mHandIk);
+    }
+
+    void ActorAnimation::followHands(const ActorAnimation& other)
+    {
+        mHands = other.mHands;
+        if (!mHandIk && mHands && (mHands->mHands[0].mTarget || mHands->mHands[1].mTarget))
+            resetActiveGroups();
+    }
+
+    void ActorAnimation::setHandTarget(
+        std::size_t side, std::optional<HandTarget> target, std::optional<float> release)
+    {
+        if (!Settings::game().mHandIk)
+            return;
+        if (!mHands)
+        {
+            if (!target)
+                return;
+            mHands = std::make_shared<HandIkState>();
+        }
+        HandIkState::Hand& hand = mHands->mHands.at(side);
+        if (!target)
+        {
+            hand.mReleased = true;
+            if (hand.mTarget && release)
+                hand.mTarget->mRelease = *release;
+            return;
+        }
+        if (!hand.mPrevious)
+            hand.mPrevious = std::move(hand.mTarget);
+        hand.mTarget = std::move(target);
+        hand.mReleased = false;
+        // the hands have to be the last to turn the bones, so all the controllers go on again in order
+        if (!mHandIk)
+            resetActiveGroups();
+    }
+
+    const HandIkState::Hand* ActorAnimation::getHandTarget(std::size_t side) const
+    {
+        return mHands && mHands->mHands.at(side).mTarget ? &mHands->mHands[side] : nullptr;
+    }
+
     namespace
     {
         float approachLift(const MWPhysics::RayCastingInterface& rays, osg::Vec3f ankle, const osg::Vec3f& forward,

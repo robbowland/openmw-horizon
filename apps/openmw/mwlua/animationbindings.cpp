@@ -9,6 +9,8 @@
 #include <components/lua/utilpackage.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/finitevalues.hpp>
+#include <components/misc/strings/lower.hpp>
+#include <components/sceneutil/positionattitudetransform.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
@@ -66,6 +68,61 @@ namespace MWLua
             if (!anim)
                 throw std::runtime_error("Object has no animation");
             return anim;
+        }
+
+        std::size_t parseSide(std::string_view side)
+        {
+            if (side == "left")
+                return 0;
+            if (side == "right")
+                return 1;
+            throw std::runtime_error("Expected \"left\" or \"right\", got \"" + std::string(side) + "\"");
+        }
+
+        MWRender::HandTarget parseHandTarget(const sol::table& options)
+        {
+            const auto vector = [&](std::string_view name) -> std::optional<osg::Vec3f> {
+                const auto value = options.get<sol::optional<Misc::FiniteVec3f>>(name);
+                if (!value)
+                    return std::nullopt;
+                return Misc::Convert::toOsg(static_cast<glm::vec3>(*value));
+            };
+            const auto number = [&](std::string_view name) -> std::optional<float> {
+                const auto value = options.get<sol::optional<Misc::FiniteFloat>>(name);
+                if (!value)
+                    return std::nullopt;
+                return static_cast<float>(*value);
+            };
+            MWRender::HandTarget target;
+            const std::optional<osg::Vec3f> position = vector("position");
+            if (!position)
+                throw std::runtime_error("setHandTarget: position has to be a vector");
+            target.mPosition = *position;
+            target.mTo = vector("to");
+            target.mFollow = vector("follow");
+            target.mNormal = vector("normal");
+            target.mFingers = vector("fingers");
+            target.mElbow = vector("elbow");
+            const std::string touch = options.get_or<std::string>("touch", "palm");
+            if (touch == "palm")
+                target.mTouch = MWRender::HandTarget::Touch::Palm;
+            else if (touch == "fingers")
+                target.mTouch = MWRender::HandTarget::Touch::Fingers;
+            else if (touch == "grip")
+                target.mTouch = MWRender::HandTarget::Touch::Grip;
+            else if (touch == "wrist")
+                target.mTouch = MWRender::HandTarget::Touch::Wrist;
+            else
+                throw std::runtime_error("setHandTarget: touch is \"palm\", \"fingers\", \"grip\" or \"wrist\"");
+            target.mTurn = std::clamp(number("turn").value_or(1.f), 0.f, 1.f);
+            target.mWeight = std::clamp(number("weight").value_or(1.f), 0.f, 1.f);
+            target.mSeconds = std::max(number("seconds").value_or(target.mSeconds), 0.f);
+            target.mRelease = std::max(number("release").value_or(target.mSeconds), 0.f);
+            target.mCurl = number("curl");
+            target.mBelow = options.get_or("below", static_cast<int>(MWMechanics::Priority_Hit));
+            target.mGroup = Misc::StringUtils::lowerCase(options.get_or<std::string>("group", ""));
+            target.mToward = options.get_or("toward", false);
+            return target;
         }
 
         AnimationPriorities getPriorityArgument(const sol::table& args)
@@ -344,6 +401,88 @@ namespace MWLua
                         anim->setBoneTurn(bone, turn, seconds);
                 },
                 "setBoneTurnAction");
+        };
+        // Sends one of the actor's hands to something it touches, over whatever plays, and keeps it there every frame
+        // while the actor or the thing moves (setting "hand ik"). `side`: "left" or "right". `target`: a table, or nil to
+        // let go (over `seconds`, or the target's own `release`).
+        //   position  the point touched, and normal (out of the surface: the palm lies against it) and fingers (where they
+        //             point), in the axes of the world; or, with `object`, of that object, or its `bone`; or, with only
+        //             `bone`, of the actor's own bone; or, with the actor itself as `object`, of the actor
+        //   to        the hand slides along the line from position to here, level with
+        //   follow    this point in the actor's axes; without `to`, over the surface through position
+        //   touch     what is put there: "palm" (default), "fingers", "grip" (the middle of what a closing hand holds) or
+        //             "wrist"
+        //   turn      0 (the animation's own wrist) to 1 (default: the palm on the surface, as far as a wrist turns)
+        //   curl      degrees each finger joint bends (0 flat, about 60 a fist); nil: the animation's fingers
+        //   elbow     where the elbow points, in the actor's axes; nil: down and a little out
+        //   weight    0 to 1 (default)
+        //   seconds   to get there (default 0.3), or from the last target to this one; release: back (default the same)
+        //   below     gives way at once to an animation of this priority or higher on the arm or torso (default Hit)
+        //   group     only while this animation plays on the arm
+        //   toward    out of reach, the hand goes for it along the line of sight instead of letting go
+        api["setHandTarget"] = [context](const SelfObject& self, std::string_view sideName,
+                                   const sol::optional<sol::table>& options, sol::optional<Misc::FiniteFloat> seconds) {
+            const std::size_t side = parseSide(sideName);
+            if (!options)
+            {
+                std::optional<float> release;
+                if (seconds)
+                    release = static_cast<float>(*seconds);
+                context.mLuaManager->addAction(
+                    [object = Object(self), side, release] {
+                        if (auto* anim = dynamic_cast<MWRender::ActorAnimation*>(getShownAnimation(object)))
+                            anim->setHandTarget(side, std::nullopt, release);
+                    },
+                    "releaseHandAction");
+                return;
+            }
+            MWRender::HandTarget target = parseHandTarget(*options);
+            const std::string bone = Misc::StringUtils::lowerCase(options->get_or<std::string>("bone", ""));
+            const sol::optional<Object> frame = options->get<sol::optional<Object>>("object");
+            const bool other = frame && frame->id() != self.id();
+            using Frame = MWRender::HandTarget::Frame;
+            if (other)
+                target.mFrame = bone.empty() ? Frame::Object : Frame::ObjectBone;
+            else if (!bone.empty())
+                target.mFrame = Frame::ActorBone;
+            else if (frame)
+                target.mFrame = Frame::Actor;
+            target.mBone = other ? std::string() : bone;
+            context.mLuaManager->addAction(
+                [object = Object(self), side, target = std::move(target), other = other ? *frame : Object(), bone] {
+                    auto* anim = dynamic_cast<MWRender::ActorAnimation*>(getShownAnimation(object));
+                    if (!anim)
+                        return;
+                    MWRender::HandTarget found = target;
+                    if (found.mFrame == Frame::Object)
+                    {
+                        const MWWorld::Ptr& ptr = other.ptrOrEmpty();
+                        found.mNode = ptr.isEmpty() ? nullptr : ptr.getRefData().getBaseNode();
+                    }
+                    else if (found.mFrame == Frame::ObjectBone)
+                    {
+                        const MWRender::Animation* holder = getShownAnimation(other);
+                        found.mNode = holder ? holder->getNode(bone) : nullptr;
+                    }
+                    anim->setHandTarget(side, std::move(found), std::nullopt);
+                },
+                "setHandTargetAction");
+        };
+        // What a hand with a target is doing: { weight = 0 to 1, reaches = is the target within reach, stretch = its
+        // distance from the shoulder over the arm's length, transform = the hand bone's place and turn in the world as
+        // last drawn }; nil without one
+        api["getHandTarget"] = [](const SelfObject& self, std::string_view sideName,
+                                   sol::this_state state) -> sol::object {
+            const auto* anim = dynamic_cast<const MWRender::ActorAnimation*>(getConstAnimationOrThrow(self));
+            const MWRender::HandIkState::Hand* hand = anim ? anim->getHandTarget(parseSide(sideName)) : nullptr;
+            if (!hand)
+                return sol::nil;
+            sol::table result(state, sol::create);
+            result["weight"] = hand->mWeight;
+            result["reaches"] = !hand->mLetGo;
+            result["stretch"] = hand->mStretch;
+            result["transform"] = LuaUtil::asTransform(Misc::Convert::toGlm(osg::Matrixf(hand->mToWorld)));
+            return result;
         };
         // local: an expression over an NPC's own talk and blink: `weight` (0-1) added to the head's morph targets of
         // `role`, the head's text-key range they move most in ("blink": the eyelids, "talk": the mouth; a head may

@@ -1177,6 +1177,7 @@ namespace MWRender
             }
             // local: the first-person body's legs (FBA; vanilla first person has none)
             mFootIkFirstPerson = true;
+            addHandIkController();
             addFootIkController();
             addPostureController();
         }
@@ -1184,6 +1185,7 @@ namespace MWRender
         {
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
             mFootIkFirstPerson = false;
+            addHandIkController();
             addFootIkController();
             addPostureController();
         }
@@ -1408,6 +1410,7 @@ namespace MWRender
             showWeapons(body.mShowWeapons);
         if (mShowCarriedLeft != body.mShowCarriedLeft)
             showCarriedLeft(body.mShowCarriedLeft);
+        followHands(body);
         // the turns first (runAnimation sets the spine and head from them), the times again after it
         mirrorStates(body);
         runAnimation(duration);
