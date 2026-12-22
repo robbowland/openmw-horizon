@@ -46,6 +46,15 @@ namespace
 
 namespace SceneUtil
 {
+    bool isSolidCaster(const osg::StateSet& stateSet)
+    {
+        const auto* const alphaFunc
+            = static_cast<const osg::AlphaFunc*>(stateSet.getAttribute(osg::StateAttribute::ALPHAFUNC));
+        return !(stateSet.getMode(GL_BLEND) & osg::StateAttribute::ON)
+            && (alphaFunc == nullptr || alphaFunc->getFunction() == GL_ALWAYS)
+            && stateSet.getAttribute(osg::StateAttribute::FRONTFACE) == nullptr
+            && stateSet.getUniform("skinned") == nullptr && stateSet.getUniform("shadowCasterFloor") == nullptr;
+    }
 
     ShadowsBin::ShadowsBin(const CastingPrograms& castingPrograms, osg::Program* opaqueCastingProgram)
     {

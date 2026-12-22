@@ -61,6 +61,7 @@
 #include "apps/openmw/mwworld/esmstore.hpp"
 
 #include "detailclip.hpp"
+#include "shadowcasters.hpp"
 #include "vismask.hpp"
 #include "windowlights.hpp"
 #include "distantlights.hpp"
@@ -1037,8 +1038,9 @@ namespace MWRender
 
         const osg::Vec3f worldCenter
             = osg::Vec3f(center.x(), center.y(), 0) * static_cast<float>(getCellSize(mWorldspace));
-        osg::ref_ptr<osg::Group> group = new osg::Group;
+        osg::ref_ptr<ObjectsWithCasters> group = new ObjectsWithCasters;
         osg::ref_ptr<osg::Group> mergeGroup = new osg::Group;
+        std::vector<osg::Node*> unmerged;
         std::vector<osg::ref_ptr<const osg::Node>> templateRefs;
         osgUtil::StateToCompile stateToCompile(0, nullptr);
         CopyOp copyop(activeGrid, copyMask);
@@ -1171,10 +1173,9 @@ namespace MWRender
                     }
                 }
 
-                // Merged instances are flattened, so their merged drawables are culled instead (below).
-                if (detailClip && !merge)
-                    trans->addCullCallback(detailClip->createObjectCullCallback());
-                osg::Group* const attachTo = merge ? mergeGroup : group;
+                if (!merge)
+                    unmerged.push_back(trans.get());
+                osg::Group* const attachTo = merge ? mergeGroup.get() : group.get();
                 attachTo->addChild(trans);
                 ++numinstances;
             }
@@ -1211,26 +1212,6 @@ namespace MWRender
 
             optimizer.optimize(mergeGroup, options);
 
-            if (detailClip)
-            {
-                // Merged drawables are new objects of this chunk, so they can carry their own cull callbacks.
-                struct AddCullCallbacks : osg::NodeVisitor
-                {
-                    explicit AddCullCallbacks(DetailClip& clip)
-                        : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
-                        , mClip(clip)
-                    {
-                    }
-                    void apply(osg::Drawable& drawable) override
-                    {
-                        if (!drawable.getCullCallback())
-                            drawable.setCullCallback(mClip.createDrawableCullCallback());
-                    }
-                    DetailClip& mClip;
-                } visitor(*detailClip);
-                mergeGroup->accept(visitor);
-            }
-
             group->addChild(mergeGroup);
 
             if (mDebugBatches)
@@ -1243,6 +1224,42 @@ namespace MWRender
                 stateToCompile._mode = osgUtil::GLObjectsVisitor::COMPILE_DISPLAY_LISTS;
                 mergeGroup->accept(stateToCompile);
             }
+        }
+
+        // The sun's shadows end within the active grid. Before the detail clip, whose callbacks are for the main view.
+        if (activeGrid && Settings::shadows().mEnableShadows && Settings::shadows().mObjectShadows)
+        {
+            const osg::ref_ptr<osg::Group> casters = createShadowCasters(*group);
+            group->setCasters(casters);
+            if (compile)
+            {
+                stateToCompile._mode = osgUtil::GLObjectsVisitor::COMPILE_DISPLAY_LISTS;
+                casters->accept(stateToCompile);
+            }
+        }
+
+        if (detailClip)
+        {
+            for (osg::Node* object : unmerged)
+                object->addCullCallback(detailClip->createObjectCullCallback());
+
+            // Merged instances are flattened, and their merged drawables are new objects of this chunk, so those can carry
+            // their own cull callbacks.
+            struct AddCullCallbacks : osg::NodeVisitor
+            {
+                explicit AddCullCallbacks(DetailClip& clip)
+                    : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+                    , mClip(clip)
+                {
+                }
+                void apply(osg::Drawable& drawable) override
+                {
+                    if (!drawable.getCullCallback())
+                        drawable.setCullCallback(mClip.createDrawableCullCallback());
+                }
+                DetailClip& mClip;
+            } visitor(*detailClip);
+            mergeGroup->accept(visitor);
         }
 
         osgUtil::IncrementalCompileOperation* const ico = mSceneManager->getIncrementalCompileOperation();

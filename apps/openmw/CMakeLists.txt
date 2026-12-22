@@ -23,7 +23,7 @@ add_openmw_dir (mwrender
     bulletdebugdraw globalmap characterpreview camera localmap water terrainstorage ripplesimulation
     renderbin actoranimation landmanager navmesh actorspaths recastmesh fogmanager objectpaging distantlights pagingchunk groundcover
     postprocessor pingpongcull luminancecalculator pingpongcanvas transparentpass opaqueblit waterawaretransparentbin precipitationocclusion ripples
-    actorutil distortion animationpriority bonegroup blendmask animblendcontroller occlusionculling drawcensus materialsort detailclip texturereport
+    actorutil distortion animationpriority bonegroup blendmask animblendcontroller occlusionculling drawcensus materialsort shadowcasters detailclip texturereport
     lampshadows windowlights terrainheightshadows
     )
 

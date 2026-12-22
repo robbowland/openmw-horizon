@@ -15,6 +15,10 @@ namespace SceneUtil
 {
     class Material;
 
+    /// Whether objects with this state cast the same shadow as any other: their shape alone matters, not their texture.
+    /// ShadowsBin draws such objects without their state.
+    bool isSolidCaster(const osg::StateSet& stateSet);
+
     /// renderbin which culls redundant state for shadow map rendering
     class ShadowsBin : public osgUtil::RenderBin
     {
