@@ -1,6 +1,8 @@
 #include "actoranimation.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdlib>
+#include <limits>
 #include <utility>
 
 #include <osg/Group>
@@ -845,6 +847,140 @@ namespace MWRender
             }
             addPostureController();
         }
+    }
+
+    osg::MatrixTransform* ActorAnimation::getLayerRoot()
+    {
+        if (auto found = getNodeMap().find("bip01"); found != getNodeMap().end())
+            return found->second.get();
+        // Scribs, crabs, netch, cliff racers: the highest bone the clips move.
+        osg::MatrixTransform* highest = nullptr;
+        std::size_t depth = std::numeric_limits<std::size_t>::max();
+        for (const auto& [node, controller] : mActiveControllers)
+        {
+            osg::Transform* transform = node->asTransform();
+            osg::MatrixTransform* bone = transform ? transform->asMatrixTransform() : nullptr;
+            const osg::NodePathList paths = node->getParentalNodePaths(mObjectRoot.get());
+            if (bone && !paths.empty() && paths.front().size() < depth)
+            {
+                highest = bone;
+                depth = paths.front().size();
+            }
+        }
+        return highest;
+    }
+
+    void ActorAnimation::addBoneSprings()
+    {
+        osg::MatrixTransform* root = mSprings && mSprings->isNeeded() ? getLayerRoot() : nullptr;
+        if (root == nullptr)
+            return;
+        std::array<int, sNumBlendMasks> priorities;
+        priorities.fill(-1);
+        for (const auto& [name, state] : mStates)
+            for (std::size_t group = 0; group < sNumBlendMasks; ++group)
+                if (state.blendMaskContains(group))
+                    priorities[group]
+                        = std::max(priorities[group], state.mPriority[static_cast<BoneGroup>(group)]);
+        mSprings->setClipPriorities(priorities);
+        root->addUpdateCallback(mSprings);
+        mActiveControllers.emplace_back(root, mSprings);
+    }
+
+    void ActorAnimation::updateBoneSprings()
+    {
+        if (!mSprings || !mSprings->isNeeded())
+            return;
+        bindBoneSprings();
+        const osg::Vec3f away = mPtr.getRefData().getPosition().asVec3()
+            - MWMechanics::getPlayer().getRefData().getPosition().asVec3();
+        mSprings->setPlace(away.length2() < 2500.f * 2500.f, MWBase::Environment::get().getWorld()->isOnGround(mPtr));
+    }
+
+    void ActorAnimation::bindBoneSprings()
+    {
+        // (a creature walks on two legs or on four: foot IK finds out once it has seen it move)
+        const std::size_t knownLegs = mFootIk ? mFootIk->getLegs().size() : 0;
+        const osg::MatrixTransform* root = getLayerRoot();
+        if (root == nullptr || (mSprings->isBound(mObjectRoot) && mSpringLegs == knownLegs))
+            return;
+        mSpringLegs = knownLegs;
+        std::map<std::string, BoneSprings::Bone> bones;
+        for (const std::string& name : mSprings->getBones())
+            if (const auto found = getNodeMap().find(name); found != getNodeMap().end())
+                bones[name] = BoneSprings::Bone{ found->second, detectBlendMask(found->second, name) };
+        std::vector<FootIkController::Leg> legs;
+        if (mFootIk)
+            legs = mFootIk->getLegs();
+        else
+            for (const std::string side : { "bip01 l ", "bip01 r " })
+            {
+                const auto thigh = getNodeMap().find(side + "thigh");
+                const auto calf = getNodeMap().find(side + "calf");
+                const auto foot = getNodeMap().find(side + "foot");
+                if (thigh == getNodeMap().end() || calf == getNodeMap().end() || foot == getNodeMap().end())
+                    continue;
+                FootIkController::Leg& leg = legs.emplace_back();
+                leg.mThigh = thigh->second;
+                leg.mCalf = calf->second;
+                leg.mFoot = foot->second;
+            }
+        mSprings->bind(mObjectRoot, root, bones, legs);
+    }
+
+    BoneSprings& ActorAnimation::getSprings()
+    {
+        if (!mSprings)
+            mSprings = new BoneSprings;
+        return *mSprings;
+    }
+
+    void ActorAnimation::setBoneSpring(std::string_view bone, const std::optional<BoneSpring>& spring)
+    {
+        BoneSprings& springs = getSprings();
+        const bool running = springs.isNeeded();
+        springs.setSpring(Misc::StringUtils::lowerCase(bone), spring);
+        if (springs.isNeeded() && !running)
+            resetActiveGroups(); // puts its callback in its place among the others
+    }
+
+    void ActorAnimation::setBodyShift(const osg::Vec3f& units, float seconds)
+    {
+        BoneSprings& springs = getSprings();
+        const bool running = springs.isNeeded();
+        springs.shiftBody(units, seconds);
+        if (springs.isNeeded() && !running)
+            resetActiveGroups();
+    }
+
+    void ActorAnimation::pushBody(const osg::Vec3f& velocity, const osg::Vec3f& at)
+    {
+        if (mSprings)
+            mSprings->push(velocity, at);
+    }
+
+    void ActorAnimation::pushBone(std::string_view bone, const osg::Vec3f& velocity)
+    {
+        const std::string name = Misc::StringUtils::lowerCase(bone);
+        lendBoneSpring(name);
+        mSprings->pushBone(name, velocity);
+    }
+
+    void ActorAnimation::turnBone(std::string_view bone, const osg::Vec3f& degrees)
+    {
+        const std::string name = Misc::StringUtils::lowerCase(bone);
+        lendBoneSpring(name);
+        mSprings->turnBone(name, degrees * static_cast<float>(osg::PI / 180.0));
+    }
+
+    void ActorAnimation::lendBoneSpring(const std::string& bone)
+    {
+        BoneSprings& springs = getSprings();
+        const bool running = springs.isNeeded();
+        springs.lendSpring(bone);
+        if (!running)
+            resetActiveGroups();
+        bindBoneSprings();
     }
 
     namespace

@@ -9,6 +9,7 @@
 #include <components/lua/utilpackage.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/finitevalues.hpp>
+#include <components/misc/strings/lower.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
@@ -93,6 +94,40 @@ namespace MWLua
             }
 
             return Priority::Priority_Default;
+        }
+
+        MWRender::BoneSpring readBoneSpring(const sol::table& options)
+        {
+            const auto number = [&](std::string_view name, float lowest, float highest, float unless) {
+                const auto given = options.get<sol::optional<Misc::FiniteFloat>>(name);
+                return given ? std::clamp(static_cast<float>(*given), lowest, highest) : unless;
+            };
+            MWRender::BoneSpring spring;
+            spring.mFrequency = number("frequency", 0.1f, 20.f, spring.mFrequency);
+            spring.mDamping = number("damping", 0.f, 1.f, spring.mDamping);
+            spring.mLag = number("lag", 0.f, 3.f, spring.mLag);
+            spring.mLean = number("lean", 0.f, 1.f, spring.mLean);
+            spring.mLevel = number("level", 0.f, 1.f, spring.mLevel);
+            spring.mGive = number("give", 0.f, 100.f, spring.mGive);
+            spring.mLimit = osg::DegreesToRadians(number("limit", 0.f, 90.f, osg::RadiansToDegrees(spring.mLimit)));
+            spring.mShift = number("shift", 0.f, 50.f, spring.mShift);
+            if (const auto follows = options.get<sol::optional<std::string>>("follows"))
+            {
+                if (*follows != "bone" && *follows != "actor")
+                    throw std::runtime_error("setBoneSpring: `follows` is \"bone\" or \"actor\"");
+                spring.mFollowsBone = *follows == "bone";
+            }
+            if (const auto below = options.get<sol::optional<Priority>>("below"))
+                spring.mBelow = *below;
+            if (const auto grips = options.get<sol::optional<std::string>>("grips"))
+                spring.mGrips = Misc::StringUtils::lowerCase(*grips);
+            if (const auto weightAt = options.get<sol::optional<glm::vec3>>("weightAt"))
+            {
+                spring.mWeightAt = Misc::Convert::toOsg(*weightAt);
+                if (spring.mWeightAt->length() < 1.f)
+                    throw std::runtime_error("setBoneSpring: `weightAt` is at least one unit from the joint");
+            }
+            return spring;
         }
     }
 
@@ -344,6 +379,53 @@ namespace MWLua
                         anim->setBoneTurn(bone, turn, seconds);
                 },
                 "setBoneTurnAction");
+        };
+        // local: weight for any bone, a push on the body and a shift of it over planted feet (Stranger in a Strange
+        // Land: Body Weight); files/lua_api/openmw/animation.lua describes the options
+        api["setBoneSpring"] = [context](const SelfObject& object, std::string_view bone,
+                                   const sol::optional<sol::table>& options) {
+            std::optional<MWRender::BoneSpring> spring;
+            if (options)
+                spring = readBoneSpring(*options);
+            context.mLuaManager->addAction(
+                [object = Object(object), bone = std::string(bone), spring = std::move(spring)] {
+                    if (auto* anim = dynamic_cast<MWRender::ActorAnimation*>(getShownAnimation(object)))
+                        anim->setBoneSpring(bone, spring);
+                },
+                "setBoneSpringAction");
+        };
+        api["pushBody"] = [context](const SelfObject& object, const sol::optional<glm::vec3>& velocityIn,
+                              const sol::table& options) {
+            const auto bone = options.get<sol::optional<std::string>>("bone");
+            const auto at = options.get<sol::optional<glm::vec3>>("at");
+            const auto turn = options.get<sol::optional<glm::vec3>>("turn");
+            if (!bone && !at)
+                throw std::runtime_error("pushBody: expected a `bone` or a place, `at`");
+            context.mLuaManager->addAction(
+                [object = Object(object), velocity = Misc::Convert::toOsg(velocityIn.value_or(glm::vec3())),
+                    bone = std::string(bone.value_or("")), at = Misc::Convert::toOsg(at.value_or(glm::vec3())),
+                    turn = Misc::Convert::toOsg(turn.value_or(glm::vec3()))] {
+                    auto* anim = dynamic_cast<MWRender::ActorAnimation*>(getShownAnimation(object));
+                    if (anim == nullptr)
+                        return;
+                    if (bone.empty())
+                        return anim->pushBody(velocity, at);
+                    if (velocity != osg::Vec3f())
+                        anim->pushBone(bone, velocity);
+                    if (turn != osg::Vec3f())
+                        anim->turnBone(bone, turn);
+                },
+                "pushBodyAction");
+        };
+        api["setBodyShift"] = [context](const SelfObject& object, const sol::optional<glm::vec3>& units,
+                                  const sol::optional<Misc::FiniteFloat>& seconds) {
+            context.mLuaManager->addAction(
+                [object = Object(object), units = Misc::Convert::toOsg(units.value_or(glm::vec3())),
+                    seconds = seconds ? static_cast<float>(*seconds) : 0.4f] {
+                    if (auto* anim = dynamic_cast<MWRender::ActorAnimation*>(getShownAnimation(object)))
+                        anim->setBodyShift(units, seconds);
+                },
+                "setBodyShiftAction");
         };
         // local: an expression over an NPC's own talk and blink: `weight` (0-1) added to the head's morph targets of
         // `role`, the head's text-key range they move most in ("blink": the eyelids, "talk": the mouth; a head may

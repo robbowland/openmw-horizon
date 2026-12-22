@@ -915,6 +915,7 @@ namespace MWRender
         osg::Vec3f ret = Animation::runAnimation(timepassed);
         updateSlopePose(timepassed);
         updateFootIk(timepassed);
+        updateBoneSprings();
 
         mHeadAnimationTime->update(timepassed);
         mFaceMorphs.update(timepassed);
@@ -1184,6 +1185,7 @@ namespace MWRender
         {
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
             mFootIkFirstPerson = false;
+            addBoneSprings(); // (third person only: the first-person view hangs from the head)
             addFootIkController();
             addPostureController();
         }

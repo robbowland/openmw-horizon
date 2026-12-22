@@ -47,6 +47,7 @@ namespace MWRender
     void CreatureAnimation::addControllers()
     {
         Animation::addControllers();
+        addBoneSprings();
         addFootIkController();
         addPostureController();
     }
@@ -57,6 +58,7 @@ namespace MWRender
         const osg::Vec3f movement = ActorAnimation::runAnimation(duration);
         updateSlopePose(duration);
         updateFootIk(duration);
+        updateBoneSprings();
         return movement;
     }
 
@@ -286,6 +288,7 @@ namespace MWRender
         Animation::addControllers();
         if (mObjectRoot)
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
+        addBoneSprings();
         addFootIkController();
         addPostureController();
     }
@@ -295,6 +298,7 @@ namespace MWRender
         osg::Vec3f ret = Animation::runAnimation(duration);
         updateSlopePose(duration);
         updateFootIk(duration);
+        updateBoneSprings();
 
         WeaponAnimation::configureControllers(mPtr.getRefData().getPosition().rot[0] + getBodyPitchRadians());
 

@@ -23,6 +23,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwlua/testmwscriptbindings.cpp
 
     mwphysics/testscriptedcollisions.cpp
+    mwrender/testbonesprings.cpp
     mwrender/testfacemorphs.cpp
     mwrender/testpagingchunk.cpp
 
