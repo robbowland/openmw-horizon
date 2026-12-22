@@ -451,9 +451,6 @@ namespace SceneUtil
     void LightManager::updateMaxLights(int maxLights)
     {
         setMaxLights(maxLights);
-
-        getStateSet()->removeUniform("LightBuffer");
-        getStateSet()->addUniform(generateLightBufferUniform());
     }
 
     void LightManager::updateSettings(float lightRadiusMultiplier, float maximumLightDistance, float lightFadeStart)
@@ -481,8 +478,6 @@ namespace SceneUtil
     {
         mClusteredLighting = false;
         setMaxLights(targetLights);
-
-        getOrCreateStateSet()->addUniform(generateLightBufferUniform());
 
         mCullCallback->reset();
     }
