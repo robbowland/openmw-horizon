@@ -522,27 +522,23 @@ namespace LuaUtil
             return std::move(res);
     }
 
-    sol::function LuaState::loadScriptAndCache(const VFS::Path::Normalized& path)
+    sol::protected_function LuaState::loadScriptAndCache(const VFS::Path::Normalized& path)
     {
-        auto iter = mCompiledScripts.find(path);
-        if (iter != mCompiledScripts.end())
-        {
-            sol::load_result res = mSol.load(iter->second.as_string_view(), path.value(), sol::load_mode::binary);
-            // Unless we have memory corruption issues, the bytecode is valid at this point, but loading might still
-            // fail because we've hit our Lua memory cap
-            if (!res.valid())
-                throw std::runtime_error("Lua error: " + res.get<std::string>());
-            return res;
-        }
-        sol::function res = loadFromVFS(path);
-        mCompiledScripts[path] = res.dump();
-        return res;
+        auto maker = mScriptMakers.find(path);
+        if (maker == mScriptMakers.end())
+            maker = mScriptMakers.emplace(path, loadScriptMaker(path)).first;
+        return call(maker->second).get<sol::protected_function>();
     }
 
-    sol::function LuaState::loadFromVFS(const VFS::Path::Normalized& path)
+    sol::protected_function LuaState::loadScriptMaker(const VFS::Path::Normalized& path)
     {
-        std::string fileContent(std::istreambuf_iterator<char>(*mVFS->get(path)), {});
-        sol::load_result res = mSol.load(fileContent, path.value(), sol::load_mode::text);
+        std::string source(std::istreambuf_iterator<char>(*mVFS->get(path)), {});
+        // Lua skips a byte order mark only at the very start
+        if (source.starts_with("\xEF\xBB\xBF"))
+            source.erase(0, 3);
+        // On the script's first line, so that its lines keep their numbers in error messages
+        sol::load_result res
+            = mSol.load("return function(...) " + source + "\nend", path.value(), sol::load_mode::text);
         if (!res.valid())
             throw std::runtime_error(std::string("Lua error: ") += res.get<sol::error>().what());
         return res;

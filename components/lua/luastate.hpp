@@ -160,7 +160,7 @@ namespace LuaUtil
             const std::string& envName = "unnamed", const std::map<std::string, sol::main_object>& packages = {},
             const sol::main_object& hiddenData = sol::nil);
 
-        void dropScriptCache() { mCompiledScripts.clear(); }
+        void dropScriptCache() { mScriptMakers.clear(); }
 
         const ScriptsConfiguration& getConfiguration() const { return *mConf; }
 
@@ -168,7 +168,6 @@ namespace LuaUtil
         // directly.
         void addInternalLibSearchPath(const std::filesystem::path& path) { mLibSearchPaths.push_back(path); }
         sol::function loadInternalLib(std::string_view libName);
-        sol::function loadFromVFS(const VFS::Path::Normalized& path);
         sol::environment newInternalLibEnvironment();
 
         uint64_t getTotalMemoryUsage() const { return mSol.memory_used(); }
@@ -193,7 +192,8 @@ namespace LuaUtil
         friend sol::protected_function_result call(
             ScriptId scriptId, const sol::protected_function& fn, Args&&... args);
 
-        sol::function loadScriptAndCache(const VFS::Path::Normalized& path);
+        sol::protected_function loadScriptAndCache(const VFS::Path::Normalized& path);
+        sol::protected_function loadScriptMaker(const VFS::Path::Normalized& path);
         static void countHook(lua_State* state, lua_Debug* ar);
         static void* trackingAllocator(void* ud, void* ptr, size_t osize, size_t nsize);
 
@@ -221,7 +221,10 @@ namespace LuaUtil
         sol::state_view mSol;
         const ScriptsConfiguration* mConf;
         sol::table mSandboxEnv;
-        std::map<VFS::Path::Normalized, sol::bytecode> mCompiledScripts;
+        // Each call of a maker returns its script as a new function. A script runs once for every object it is attached
+        // to; made this way, all its runs share their compiled functions, so LuaJIT compiles them to machine code once
+        // instead of once for every object.
+        std::map<VFS::Path::Normalized, sol::protected_function> mScriptMakers;
         std::map<std::string, sol::object> mCommonPackages;
         const VFS::Manager* mVFS;
         std::vector<std::filesystem::path> mLibSearchPaths;

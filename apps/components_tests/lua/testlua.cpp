@@ -23,6 +23,10 @@ return {
 
     TestingOpenMW::VFSTestFile invalidScriptFile("Invalid script");
 
+    constexpr VFS::Path::NormalizedView byteOrderMarkPath("byteordermark.lua");
+
+    TestingOpenMW::VFSTestFile byteOrderMarkFile("\xEF\xBB\xBFlocal message = 'second line'\nerror(message)");
+
     constexpr VFS::Path::NormalizedView testsPath("bbb/tests.lua");
 
     TestingOpenMW::VFSTestFile testsFile(R"X(
@@ -123,6 +127,7 @@ return {
             { counterPath, &counterFile },
             { testsPath, &testsFile },
             { invalidPath, &invalidScriptFile },
+            { byteOrderMarkPath, &byteOrderMarkFile },
             { bigPath, &bigScriptFile },
             { requireBigPath, &requireBigScriptFile },
             { metaIndexErrorPath, &metaIndexErrorFile },
@@ -178,6 +183,12 @@ return {
     {
         const VFS::Path::Normalized path("invalid.lua");
         EXPECT_ERROR(mLua.runInNewSandbox(path), "[string \"invalid.lua\"]:1:");
+    }
+
+    TEST_F(LuaStateTest, ByteOrderMark)
+    {
+        const VFS::Path::Normalized path(byteOrderMarkPath);
+        EXPECT_ERROR(mLua.runInNewSandbox(path), "[string \"byteordermark.lua\"]:2: second line");
     }
 
     TEST_F(LuaStateTest, CustomRequire)
