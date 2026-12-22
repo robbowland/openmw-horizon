@@ -26,6 +26,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwrender/testbonesprings.cpp
     mwrender/testfacemorphs.cpp
     mwrender/testpagingchunk.cpp
+    mwrender/testposturecontroller.cpp
 
     mwscript/testscripts.cpp
 

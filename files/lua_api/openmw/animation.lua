@@ -389,6 +389,30 @@
 -- @param openmw.core#GameObject actor
 
 
+---
+-- Turns a bone over whatever animation plays: a posture or a short gesture. The turn is made in the actor's own frame
+-- about the bone's pivot, after the animation has posed the bone and before the feet are fitted to the ground.
+-- Can only be used on self.
+--
+-- Scripts that turn the same bone each name a `layer`. The layers of a bone are applied one after another in the order
+-- of their names, whichever script called last: the unnamed layer first, then `'aim'`, then `'breath'`. Each layer eases at its own pace.
+--
+-- A turn stays until its layer is set again. A call without `degrees` eases that layer out and leaves the others.
+-- All layers end at once when the actor leaves the loaded cells or is disabled, and when Lua scripts are reloaded, so set
+-- a lasting turn in `onActive`. A change of equipment or of the player's view keeps them. Removing a script from an
+-- actor does not end its turns: ease them out first.
+-- @function [parent=#animation] setBoneTurn
+-- @param openmw.core#GameObject actor
+-- @param #string boneName
+-- @param openmw.util#Vector3 degrees (optional) about the actor's own axes: x pitch (positive leans back and lifts the chin), y roll (positive to the actor's right) and z yaw (positive turns left).
+-- @param #number seconds (optional, 0.3) About the time to reach the turn; 0 takes it at once.
+-- @param #string layer (optional) This script's name for its own share of the turn.
+-- @usage -- Look down, whatever the race's own posture is
+-- anim.setBoneTurn(self, 'Bip01 Head', util.vector3(-20, 0, 0), 0.4, 'wounded')
+-- -- later:
+-- anim.setBoneTurn(self, 'Bip01 Head', nil, 0.4, 'wounded')
+
+
 
 
 return nil

@@ -85,8 +85,12 @@ namespace MWRender
 
     public:
         /// local: turn a bone in the actor's model space over its animation, `degrees` about the model's x (pitch),
-        /// y (roll) and z (yaw) axes, eased in over about `seconds`; no value eases it back out.
-        void setBoneTurn(std::string_view bone, const std::optional<osg::Vec3f>& degrees, float seconds);
+        /// y (roll) and z (yaw) axes, eased in over about `seconds`; no value eases it back out. Turns on one bone in
+        /// different layers add up (PostureState).
+        void setBoneTurn(std::string_view bone, const std::optional<osg::Vec3f>& degrees, float seconds,
+            std::string_view layer);
+        /// local: drops every layer's turns at once (the scripts that set them are gone)
+        void clearBoneTurns();
 
         /// local: give a bone weight, or take it away again (BoneSpring).
         void setBoneSpring(std::string_view bone, const std::optional<BoneSpring>& spring);

@@ -373,16 +373,18 @@ namespace MWLua
         // local: a posture or gesture over whatever plays: the bone turned in the actor's model space, `degrees` a
         // vector of degrees about the model's x (pitch), y (roll) and z (yaw) axes, eased in over about `seconds`
         // (default 0.3; 0: at once); nil eases it back out (Stranger in a Strange Land: race posture and habits).
-        // Pitch: positive bends forward (the chin down), negative leans back (the chest out, the chin up): QA 2026-11-26
+        // `layer` names the script's own share of the bone. Directions: files/lua_api/openmw/animation.lua
         api["setBoneTurn"] = [context](const SelfObject& object, std::string_view bone,
-                                 sol::optional<glm::vec3> degrees, sol::optional<float> seconds) {
+                                 sol::optional<glm::vec3> degrees, sol::optional<float> seconds,
+                                 sol::optional<std::string_view> layer) {
             std::optional<osg::Vec3f> turn;
             if (degrees)
                 turn = Misc::Convert::toOsg(*degrees);
             context.mLuaManager->addAction(
-                [object = Object(object), bone = std::string(bone), turn, seconds = seconds.value_or(0.3f)] {
+                [object = Object(object), bone = std::string(bone), turn, seconds = seconds.value_or(0.3f),
+                    layer = std::string(layer.value_or(""))] {
                     if (auto* anim = dynamic_cast<MWRender::ActorAnimation*>(getShownAnimation(object)))
-                        anim->setBoneTurn(bone, turn, seconds);
+                        anim->setBoneTurn(bone, turn, seconds, layer);
                 },
                 "setBoneTurnAction");
         };
