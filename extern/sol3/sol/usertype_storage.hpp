@@ -1085,7 +1085,10 @@ namespace sol { namespace u_detail {
 			case submetatable_type::value:
 			case submetatable_type::const_value:
 			default:
-				if constexpr (std::is_destructible_v<T>) {
+				// OpenMW: a finalizer that does nothing still costs a call for every object
+				if constexpr (std::is_trivially_destructible_v<T>) {
+				}
+				else if constexpr (std::is_destructible_v<T>) {
 					stack::set_field<false, true>(L_, meta_function::garbage_collect, detail::make_destructor<T>(), t.stack_index());
 				}
 				else {

@@ -173,7 +173,6 @@ namespace MWWorld
         {
         }
         explicit SafePtr(const Ptr& ptr);
-        virtual ~SafePtr() = default;
         Id id() const { return mId; }
 
         std::string toString() const;

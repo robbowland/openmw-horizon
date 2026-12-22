@@ -191,7 +191,8 @@ namespace sol {
 			int index = 0;
 			detail::indexed_insert insert_fx(l, index);
 			detail::insert_default_registrations<T>(insert_fx, detail::property_always_true);
-			if constexpr (!std::is_pointer_v<X>) {
+			// OpenMW: a finalizer that does nothing still costs a call for every object
+			if constexpr (!std::is_pointer_v<X> && !std::is_trivially_destructible_v<T>) {
 				l[index] = luaL_Reg { to_string(meta_function::garbage_collect).c_str(), detail::make_destructor<T>() };
 			}
 			luaL_setfuncs(L, l, 0);
