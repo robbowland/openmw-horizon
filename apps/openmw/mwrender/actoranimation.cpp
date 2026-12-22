@@ -794,13 +794,13 @@ namespace MWRender
     void ActorAnimation::addPostureController()
     {
         mPosture = nullptr;
-        if (!mPostureState || mPostureState->mTurns.empty())
+        if (!mPostureState || mPostureState->mBones.empty())
             return;
         auto root = getNodeMap().find("bip01");
         if (root == getNodeMap().end())
             return;
         std::map<std::string, osg::ref_ptr<osg::MatrixTransform>> bones;
-        for (const auto& [name, turn] : mPostureState->mTurns)
+        for (const auto& [name, layers] : mPostureState->mBones)
         {
             auto found = getNodeMap().find(name);
             if (found != getNodeMap().end())
@@ -813,26 +813,14 @@ namespace MWRender
         mActiveControllers.emplace_back(root->second, mPosture);
     }
 
-    void ActorAnimation::setBoneTurn(std::string_view bone, const std::optional<osg::Vec3f>& degrees, float seconds)
+    void ActorAnimation::setBoneTurn(
+        std::string_view bone, const std::optional<osg::Vec3f>& degrees, float seconds, std::string_view layer)
     {
         if (!mPostureState)
             mPostureState = std::make_shared<PostureState>();
-        std::string name = Misc::StringUtils::lowerCase(bone);
-        const bool known = mPostureState->mTurns.count(name) > 0;
-        PostureState::Turn& turn = mPostureState->mTurns[name];
-        turn.mSeconds = std::max(seconds, 0.f);
-        if (degrees)
-        {
-            const osg::Vec3f r = *degrees * static_cast<float>(osg::PI / 180.0);
-            turn.mTarget = osg::Quat(r.x(), osg::Vec3f(1.f, 0.f, 0.f), r.y(), osg::Vec3f(0.f, 1.f, 0.f), r.z(),
-                osg::Vec3f(0.f, 0.f, 1.f));
-        }
-        else
-            turn.mTarget = osg::Quat();
-        if (turn.mSeconds <= 0.f)
-            turn.mCurrent = turn.mTarget;
+        const bool newBone = mPostureState->setTurn(bone, degrees, seconds, layer);
         // a new bone needs the controller rebuilt to reach it
-        if (!known || !mPosture)
+        if (newBone || !mPosture)
         {
             if (mPosture)
             {
@@ -845,6 +833,14 @@ namespace MWRender
             }
             addPostureController();
         }
+    }
+
+    void ActorAnimation::clearBoneTurns()
+    {
+        if (!mPostureState)
+            return;
+        for (auto& [bone, layers] : mPostureState->mBones)
+            layers.clear();
     }
 
     void ActorAnimation::addHandIkController()
