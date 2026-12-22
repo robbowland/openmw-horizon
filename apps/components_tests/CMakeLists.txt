@@ -102,6 +102,7 @@ file(GLOB UNITTEST_SRC_FILES
     terrain/testquadtreenode.cpp
 
     resource/testfgfilemanager.cpp
+    resource/testkeyframemanager.cpp
     resource/testmultiobjectcache.cpp
     resource/testobjectcache.cpp
     resource/testresourcesystem.cpp

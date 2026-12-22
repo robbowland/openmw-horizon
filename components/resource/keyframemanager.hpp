@@ -1,13 +1,16 @@
 #ifndef OPENMW_COMPONENTS_KEYFRAMEMANAGER_H
 #define OPENMW_COMPONENTS_KEYFRAMEMANAGER_H
 
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include <osg/ref_ptr>
 #include <osgAnimation/BasicAnimationManager>
 
 #include <components/sceneutil/keyframe.hpp>
+#include <components/vfs/pathutil.hpp>
 
 #include "resourcemanager.hpp"
 
@@ -59,11 +62,18 @@ namespace Resource
         /// @note Throws an exception if the resource is not found.
         std::shared_ptr<const SceneUtil::KeyframeHolder> get(VFS::Path::NormalizedView name);
 
+        /// Retrieve only the text keys, empty if the resource has nothing to play. They are kept for good: they are
+        /// small, and an actor needs those of every animation of its skeleton but plays few.
+        /// @note Throws an exception if the resource is not found.
+        std::shared_ptr<const SceneUtil::TextKeyMap> getTextKeys(VFS::Path::NormalizedView name);
+
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
 
     private:
         SceneManager* mSceneManager;
         const ToUTF8::StatelessUtf8Encoder* mEncoder;
+        std::mutex mTextKeysMutex;
+        std::map<VFS::Path::Normalized, std::shared_ptr<const SceneUtil::TextKeyMap>, std::less<>> mTextKeys;
     };
 
 }

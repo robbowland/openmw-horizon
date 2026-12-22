@@ -3,8 +3,11 @@
 #ifndef OPENMW_COMPONENTS_NIF_NIFFILE_HPP
 #define OPENMW_COMPONENTS_NIF_NIFFILE_HPP
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <memory>
+#include <string>
 #include <vector>
 
 #include <components/files/istreamptr.hpp>
@@ -77,6 +80,13 @@ namespace Nif
         /// Number of roots
         std::size_t numRoots() const { return mFile->mRoots.size(); }
 
+        /// The first record of a type, or nullptr.
+        const Record* findRecord(RecordType type) const
+        {
+            const auto found = std::ranges::find(mFile->mRecords, type, [](const auto& r) { return r->mRecordType; });
+            return found == mFile->mRecords.end() ? nullptr : found->get();
+        }
+
         /// Get the name of the file
         const VFS::Path::Normalized& getFilename() const { return mFile->mPath; }
 
@@ -120,6 +130,12 @@ namespace Nif
         bool& mUseSkinning;
         const ToUTF8::StatelessUtf8Encoder* mEncoder;
 
+        /// Read the header and the records, until there is one of each type in the list unless it is empty.
+        void readRecords(NIFStream& nif, std::vector<RecordType> until);
+
+        /// Read the roots, then let the records find each other.
+        void linkRecords(NIFStream& nif);
+
         static std::atomic_bool sLoadUnsupportedFiles;
         static std::atomic_bool sWriteNifDebugLog;
 
@@ -133,6 +149,10 @@ namespace Nif
 
         /// Parse the file
         void parse(Files::IStreamPtr&& stream);
+
+        /// Read the file's records in order until there is one of each of the given types. Records are left unlinked,
+        /// the file gets no roots and no hash. For what stands at the start of a file whose rest is large.
+        void readUntil(Files::IStreamPtr&& stream, std::vector<RecordType> types);
 
         /// Get a given record
         Record* getRecord(size_t index) const { return mRecords.at(index).get(); }

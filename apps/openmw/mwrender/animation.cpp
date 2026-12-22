@@ -526,6 +526,9 @@ namespace MWRender
 
     struct Animation::AnimSource
     {
+        std::shared_ptr<const SceneUtil::TextKeyMap> mTextKeys;
+
+        /// Empty until needed: see getKeyframes.
         std::shared_ptr<const SceneUtil::KeyframeHolder> mKeyframes;
 
         /// The file and the skeleton, for the warning about a bone the skeleton lacks.
@@ -535,10 +538,13 @@ namespace MWRender
         /// Empty until one of the animations plays: see Animation::getControllers.
         std::optional<std::array<ControllerMap, sNumBlendMasks>> mControllerMaps;
 
-        const SceneUtil::TextKeyMap& getTextKeys() const;
+        const SceneUtil::TextKeyMap& getTextKeys() const { return *mTextKeys; }
+
+        /// Loads the file the first time and keeps it. Without any controller if it is damaged.
+        const SceneUtil::KeyframeHolder& getKeyframes(Resource::KeyframeManager& manager);
 
         /// The file's own controller of a bone, or nullptr. It is shared by every actor: only for reading its keys.
-        const SceneUtil::KeyframeController* findController(std::string_view bone) const;
+        const SceneUtil::KeyframeController* findController(std::string_view bone, Resource::KeyframeManager& manager);
 
         std::shared_ptr<const SceneUtil::AnimBlendRules> mAnimBlendRules;
     };
@@ -689,14 +695,27 @@ namespace MWRender
         return 0;
     }
 
-    const SceneUtil::TextKeyMap& Animation::AnimSource::getTextKeys() const
+    const SceneUtil::KeyframeHolder& Animation::AnimSource::getKeyframes(Resource::KeyframeManager& manager)
     {
-        return mKeyframes->mTextKeys;
+        if (mKeyframes == nullptr)
+        {
+            try
+            {
+                mKeyframes = manager.get(mName);
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "Failed to load animation " << mName << ": " << e.what();
+                mKeyframes = std::make_shared<SceneUtil::KeyframeHolder>();
+            }
+        }
+        return *mKeyframes;
     }
 
-    const SceneUtil::KeyframeController* Animation::AnimSource::findController(std::string_view bone) const
+    const SceneUtil::KeyframeController* Animation::AnimSource::findController(
+        std::string_view bone, Resource::KeyframeManager& manager)
     {
-        for (const auto& [name, controller] : mKeyframes->mKeyframeControllers)
+        for (const auto& [name, controller] : getKeyframes(manager).mKeyframeControllers)
             if (Misc::StringUtils::ciEqual(name, bone))
                 return controller;
         return nullptr;
@@ -708,7 +727,8 @@ namespace MWRender
         {
             source.mControllerMaps.emplace();
             const NodeMap& nodeMap = getNodeMap();
-            for (const auto& [name, controller] : source.mKeyframes->mKeyframeControllers)
+            for (const auto& [name, controller] :
+                source.getKeyframes(*mResourceSystem->getKeyframeManager()).mKeyframeControllers)
             {
                 std::string bonename = Misc::StringUtils::lowerCase(name);
                 NodeMap::const_iterator found = nodeMap.find(bonename);
@@ -786,14 +806,15 @@ namespace MWRender
         if (!mResourceSystem->getVFS()->exists(kfname))
             return nullptr;
 
-        std::shared_ptr<const SceneUtil::KeyframeHolder> keyframes = mResourceSystem->getKeyframeManager()->get(kfname);
+        Resource::KeyframeManager& keyframeManager = *mResourceSystem->getKeyframeManager();
+        std::shared_ptr<const SceneUtil::TextKeyMap> textKeys = keyframeManager.getTextKeys(kfname);
 
-        if (keyframes == nullptr || keyframes->mTextKeys.empty() || keyframes->mKeyframeControllers.empty())
+        if (textKeys->empty())
             return nullptr;
 
         std::shared_ptr<AnimSource> animsrc = std::make_shared<AnimSource>();
 
-        animsrc->mKeyframes = std::move(keyframes);
+        animsrc->mTextKeys = std::move(textKeys);
         animsrc->mName = kfname;
         animsrc->mBaseModel = baseModel;
 
@@ -815,7 +836,7 @@ namespace MWRender
                 found = nodeMap.find(name);
                 if (found == nodeMap.end())
                     continue;
-                if (animsrc->findController(name) != nullptr)
+                if (animsrc->findController(name, keyframeManager) != nullptr)
                 {
                     mAccumRoot = found->second;
                     break;
@@ -1449,7 +1470,9 @@ namespace MWRender
         float velocity = 0.0f;
         const SceneUtil::TextKeyMap& keys = (*animsrc)->getTextKeys();
 
-        if (const SceneUtil::KeyframeController* controller = (*animsrc)->findController(mAccumRoot->getName()))
+        Resource::KeyframeManager& keyframeManager = *mResourceSystem->getKeyframeManager();
+        if (const SceneUtil::KeyframeController* controller
+            = (*animsrc)->findController(mAccumRoot->getName(), keyframeManager))
             velocity = calcAnimVelocity(keys, controller, mAccumulate, groupname);
 
         // If there's no velocity, keep looking
@@ -1462,9 +1485,11 @@ namespace MWRender
             while (!(velocity > 1.0f) && ++animiter != mAnimSources.rend())
             {
                 const SceneUtil::TextKeyMap& keys2 = (*animiter)->getTextKeys();
+                if (!keys2.hasGroupStart(groupname))
+                    continue;
 
                 if (const SceneUtil::KeyframeController* controller
-                    = (*animiter)->findController(mAccumRoot->getName()))
+                    = (*animiter)->findController(mAccumRoot->getName(), keyframeManager))
                     velocity = calcAnimVelocity(keys2, controller, mAccumulate, groupname);
             }
         }

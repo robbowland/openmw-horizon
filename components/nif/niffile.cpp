@@ -538,14 +538,27 @@ namespace Nif
 
     void Reader::parse(Files::IStreamPtr&& stream)
     {
-        const bool writeDebug = sWriteNifDebugLog;
-        if (writeDebug)
+        if (sWriteNifDebugLog)
             Log(Debug::Verbose) << "NIF Debug: Reading file: '" << mFilename << "'";
 
         const std::array<std::uint64_t, 2> fileHash = Files::getHash(mFilename, *stream);
         mHash.append(reinterpret_cast<const char*>(fileHash.data()), fileHash.size() * sizeof(std::uint64_t));
 
         NIFStream nif(*this, std::move(stream), mEncoder);
+        readRecords(nif, {});
+        linkRecords(nif);
+    }
+
+    void Reader::readUntil(Files::IStreamPtr&& stream, std::vector<RecordType> types)
+    {
+        NIFStream nif(*this, std::move(stream), mEncoder);
+        readRecords(nif, std::move(types));
+    }
+
+    void Reader::readRecords(NIFStream& nif, std::vector<RecordType> until)
+    {
+        const bool readAll = until.empty();
+        const bool writeDebug = sWriteNifDebugLog;
 
         // Check the header string
         std::string head = nif.getVersionString();
@@ -693,8 +706,15 @@ namespace Nif
             r->mRecordIndex = static_cast<unsigned>(i);
             r->read(&nif);
             mRecords.push_back(std::move(r));
-        }
 
+            std::erase(until, mRecords.back()->mRecordType);
+            if (!readAll && until.empty())
+                return;
+        }
+    }
+
+    void Reader::linkRecords(NIFStream& nif)
+    {
         // Determine which records are roots
         const std::uint32_t rootsCount = nif.get<uint32_t>();
         mRoots.reserve(rootsCount);

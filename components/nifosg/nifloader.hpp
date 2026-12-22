@@ -8,6 +8,7 @@
 namespace SceneUtil
 {
     struct KeyframeHolder;
+    class TextKeyMap;
 }
 
 namespace osg
@@ -33,6 +34,10 @@ namespace NifOsg
         /// if so.
         static osg::ref_ptr<osg::Node> load(
             Nif::FileView file, Resource::ImageManager* imageManager, Resource::BgsmFileManager* materialManager);
+
+        /// Load the text keys alone from the given kf file, of which the records up to the first text keys and the
+        /// first keyframe controller are enough. None if it lacks either.
+        static void loadTextKeys(Nif::FileView kf, SceneUtil::TextKeyMap& target);
 
         /// Load keyframe controllers from the given kf file.
         static void loadKf(Nif::FileView kf, SceneUtil::KeyframeHolder& target);

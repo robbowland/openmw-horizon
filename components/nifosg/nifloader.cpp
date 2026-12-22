@@ -3045,6 +3045,13 @@ namespace NifOsg
         return impl.load(file);
     }
 
+    void Loader::loadTextKeys(Nif::FileView kf, SceneUtil::TextKeyMap& target)
+    {
+        const Nif::Record* textKeys = kf.findRecord(Nif::RC_NiTextKeyExtraData);
+        if (textKeys != nullptr && kf.findRecord(Nif::RC_NiKeyframeController) != nullptr)
+            extractTextKeys(static_cast<const Nif::NiTextKeyExtraData*>(textKeys), target);
+    }
+
     void Loader::loadKf(Nif::FileView kf, SceneUtil::KeyframeHolder& target)
     {
         LoaderImpl impl(kf.getFilename(), kf.getVersion(), kf.getUserVersion(), kf.getBethVersion());

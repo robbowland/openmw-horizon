@@ -236,6 +236,30 @@ namespace Resource
         return loaded;
     }
 
+    std::shared_ptr<const SceneUtil::TextKeyMap> KeyframeManager::getTextKeys(VFS::Path::NormalizedView name)
+    {
+        {
+            const std::lock_guard lock(mTextKeysMutex);
+            if (const auto found = mTextKeys.find(name); found != mTextKeys.end())
+                return found->second;
+        }
+
+        auto textKeys = std::make_shared<SceneUtil::TextKeyMap>();
+        constexpr VFS::Path::ExtensionView kf("kf");
+        if (name.extension() == kf)
+        {
+            Nif::NIFFile file(name);
+            Nif::Reader reader(file, mEncoder);
+            reader.readUntil(mVFS->get(name), { Nif::RC_NiTextKeyExtraData, Nif::RC_NiKeyframeController });
+            NifOsg::Loader::loadTextKeys(file, *textKeys);
+        }
+        else if (const auto keyframes = get(name); !keyframes->mKeyframeControllers.empty())
+            *textKeys = keyframes->mTextKeys;
+
+        const std::lock_guard lock(mTextKeysMutex);
+        return mTextKeys.emplace(name, std::move(textKeys)).first->second;
+    }
+
     void KeyframeManager::reportStats(unsigned int frameNumber, osg::Stats* stats) const
     {
         Resource::reportStats("Keyframe", frameNumber, mCache->getStats(), *stats);
