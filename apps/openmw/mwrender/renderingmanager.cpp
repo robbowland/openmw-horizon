@@ -94,6 +94,7 @@
 #include "navmesh.hpp"
 #include "npcanimation.hpp"
 #include "objectpaging.hpp"
+#include "materialsort.hpp"
 #include "occlusionculling.hpp"
 #include "pathgrid.hpp"
 #include "postprocessor.hpp"
@@ -447,6 +448,7 @@ namespace MWRender
             mResourceSystem->getSceneManager()->getShaderManager().reserveGlobalTextureUnits(
                 Shader::ShaderManager::Slot::OpaqueColorTexture));
         rootNode->addCullCallback(mPerViewUniformStateUpdater);
+        rootNode->addCullCallback(new SortByMaterial);
 
         mPostProcessor = new PostProcessor(*this, viewer, mRootNode, resourceSystem->getVFS());
         resourceSystem->getSceneManager()->setOpaqueDepthTex(

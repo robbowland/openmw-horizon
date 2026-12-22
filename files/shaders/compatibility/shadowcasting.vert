@@ -2,19 +2,12 @@
 
 #if @opaqueShadowCaster
 
-// local (horizon140): skinned as the other casters are (rigs skinned on the GPU set `skinned`)
-uniform bool skinned;
-
-#include "lib/core/skinning.glsl"
-
 void main(void)
 {
-    // Opaque casters need only clip-space position and user clip-plane distance.
-    vec4 vertex = gl_Vertex;
-    if (skinned)
-        vertex = skinMatrix() * gl_Vertex;
-    gl_Position = gl_ModelViewProjectionMatrix * vertex;
-    gl_ClipVertex = gl_ModelViewMatrix * vertex;
+    // Opaque casters need only clip-space position and user clip-plane distance. Rigs skinned on the GPU never come here
+    // (ShadowsBin keeps their state): the 4 KB of bones would be copied for every house and rock drawn.
+    gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+    gl_ClipVertex = gl_ModelViewMatrix * gl_Vertex;
 }
 
 #else
