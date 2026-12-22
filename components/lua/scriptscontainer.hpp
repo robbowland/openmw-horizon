@@ -243,7 +243,7 @@ namespace LuaUtil
             {
                 try
                 {
-                    LuaUtil::call({ this, handler.mScriptId }, handler.mFn, args...);
+                    LuaUtil::callHandler({ this, handler.mScriptId }, handler.mFn, args...);
                 }
                 catch (std::exception& e)
                 {

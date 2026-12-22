@@ -768,12 +768,12 @@ namespace LuaUtil
                 auto it = script.mRegisteredCallbacks.find(callbackName);
                 if (it == script.mRegisteredCallbacks.end())
                     throw std::logic_error("Callback '" + callbackName + "' doesn't exist");
-                LuaUtil::call({ this, t.mScriptId }, it->second, t.mArg);
+                LuaUtil::callHandler({ this, t.mScriptId }, it->second, t.mArg);
             }
             else
             {
                 int64_t id = std::get<int64_t>(t.mCallback);
-                LuaUtil::call({ this, t.mScriptId }, script.mTemporaryCallbacks.at(id));
+                LuaUtil::callHandler({ this, t.mScriptId }, script.mTemporaryCallbacks.at(id));
                 script.mTemporaryCallbacks.erase(id);
             }
         }

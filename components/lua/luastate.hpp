@@ -188,9 +188,7 @@ namespace LuaUtil
     private:
         template <typename... Args>
         friend sol::protected_function_result call(const sol::protected_function& fn, Args&&... args);
-        template <typename... Args>
-        friend sol::protected_function_result call(
-            ScriptId scriptId, const sol::protected_function& fn, Args&&... args);
+        friend class ScriptUsageScope;
 
         sol::protected_function loadScriptAndCache(const VFS::Path::Normalized& path);
         sol::protected_function loadScriptMaker(const VFS::Path::Normalized& path);
@@ -232,7 +230,8 @@ namespace LuaUtil
         static bool sProfilerEnabled;
     };
 
-    // LuaUtil::call should be used for every call of every Lua function.
+    // LuaUtil::call, or LuaUtil::callHandler when the results don't matter, should be used for every call of every Lua
+    // function.
     // 1) It is a workaround for a bug in `sol`. See https://github.com/ThePhD/sol2/issues/1078
     // 2) When called with ScriptId it tracks resource usage (scriptId refers to the script that is responsible for this
     // call).
@@ -280,37 +279,54 @@ namespace LuaUtil
         }
     };
 
-    // Lua must be initialized through LuaUtil::LuaState, otherwise this function will segfault.
+    // While it lives, the resources that Lua uses are counted for `scriptId`.
+    // Lua must be initialized through LuaUtil::LuaState, otherwise the constructor will segfault.
+    class ScriptUsageScope
+    {
+    public:
+        ScriptUsageScope(const ScriptId& scriptId, lua_State* state)
+            : mTimer(scriptId)
+        {
+            if (!LuaState::sProfilerEnabled || !scriptId.mContainer)
+                return;
+            (void)lua_getallocf(state, reinterpret_cast<void**>(&mLuaState));
+            mLuaState->mActiveScriptIdStack.push_back(scriptId);
+            mLuaState->mWatchdogInstructionCounter = 0;
+        }
+
+        ~ScriptUsageScope()
+        {
+            if (mLuaState)
+                mLuaState->mActiveScriptIdStack.pop_back();
+        }
+
+        ScriptUsageScope(const ScriptUsageScope&) = delete;
+        ScriptUsageScope& operator=(const ScriptUsageScope&) = delete;
+
+    private:
+        ScriptTimer mTimer;
+        LuaState* mLuaState = nullptr;
+    };
+
     template <typename... Args>
     sol::protected_function_result call(ScriptId scriptId, const sol::protected_function& fn, Args&&... args)
     {
-        const ScriptTimer timer(scriptId);
-        LuaState* luaState = nullptr;
-        if (LuaState::sProfilerEnabled && scriptId.mContainer)
-        {
-            (void)lua_getallocf(fn.lua_state(), reinterpret_cast<void**>(&luaState));
-            luaState->mActiveScriptIdStack.push_back(scriptId);
-            luaState->mWatchdogInstructionCounter = 0;
-        }
-        try
-        {
-            auto res = LuaState::throwIfError(fn(std::forward<Args>(args)...));
-            if (luaState)
-                luaState->mActiveScriptIdStack.pop_back();
-            return res;
-        }
-        catch (std::exception&)
-        {
-            if (luaState)
-                luaState->mActiveScriptIdStack.pop_back();
-            throw;
-        }
-        catch (...)
-        {
-            if (luaState)
-                luaState->mActiveScriptIdStack.pop_back();
-            throw std::runtime_error("Unknown error");
-        }
+        const ScriptUsageScope usage(scriptId, fn.lua_state());
+        return call(fn, std::forward<Args>(args)...);
+    }
+
+    // Calls `fn` and drops its results. The engine calls script handlers thousands of times per frame. Pushing the
+    // function straight from its reference saves the registry references that a conversion to sol::protected_function
+    // makes and releases for every call.
+    template <typename... Args>
+    void callHandler(ScriptId scriptId, const sol::main_reference& fn, const Args&... args)
+    {
+        lua_State* const state = fn.lua_state();
+        const ScriptUsageScope usage(scriptId, state);
+        fn.push(state);
+        const int argumentCount = sol::stack::multi_push_reference(state, args...);
+        if (lua_pcall(state, argumentCount, 0, 0) != 0)
+            throw std::runtime_error(std::string("Lua error: ") += sol::stack::pop<sol::error>(state).what());
     }
 
     // work around for a (likely) sol3 bug
