@@ -146,7 +146,7 @@ Video Settings
    :title: vertex buffer hint
    :type: string
    :range: display lists, vertex buffer objects, vertex array objects
-   :default: display lists
+   :default: vertex array objects
    :location: :bdg-success:`Launcher > Display`
 
    This setting determines how OpenMW passes meshes to the graphics driver.
