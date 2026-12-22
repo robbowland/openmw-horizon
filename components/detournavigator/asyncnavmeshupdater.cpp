@@ -596,7 +596,8 @@ namespace DetourNavigator
             if (preparedNavMeshData == nullptr)
             {
                 Log(Debug::Debug) << "Null navmesh data for job " << job.mId;
-                return markAsEmpty(job, navMeshCacheItem);
+                const UpdateNavMeshStatus status = navMeshCacheItem.lock()->markAsEmpty(job.mChangedTile);
+                return handleUpdateNavMeshStatus(status, job, navMeshCacheItem, *recastMesh);
             }
 
             if (job.mChangeType == ChangeType::update)
@@ -649,7 +650,8 @@ namespace DetourNavigator
         if (preparedNavMeshData == nullptr)
         {
             Log(Debug::Debug) << "Null navmesh data for job " << job.mId;
-            return markAsEmpty(job, navMeshCacheItem);
+            const UpdateNavMeshStatus status = navMeshCacheItem.lock()->markAsEmpty(job.mChangedTile);
+            return handleUpdateNavMeshStatus(status, job, navMeshCacheItem, *job.mRecastMesh);
         }
 
         auto cachedNavMeshData = mNavMeshTilesCache.set(
@@ -679,7 +681,8 @@ namespace DetourNavigator
         const GuardedNavMeshCacheItem& navMeshCacheItem, const RecastMesh& recastMesh)
     {
         const Version navMeshVersion = navMeshCacheItem.lockConst()->getVersion();
-        mRecastMeshManager.get().reportNavMeshChange(job.mChangedTile, recastMesh.getVersion(), navMeshVersion);
+        mRecastMeshManager.get().reportNavMeshTile(
+            job.mChangedTile, recastMesh.getVersion(), status != UpdateNavMeshStatus::ignored);
 
         if (status == UpdateNavMeshStatus::removed || status == UpdateNavMeshStatus::lost)
         {

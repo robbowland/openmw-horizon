@@ -115,6 +115,34 @@ namespace
                 std::pair(TilePosition(1, 0), ChangeType::remove)));
     }
 
+    TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest,
+        update_object_moving_back_and_forth_should_change_tiles_only_while_their_navmesh_changes)
+    {
+        TileCachedRecastMeshManager manager(mSettings);
+        const btBoxShape boxShape(btVector3(20, 20, 100));
+        const CollisionShape shape(mInstance, boxShape, mObjectTransform);
+        const TilePosition tile(0, 0);
+        manager.setWorldspace(mWorldspace, nullptr);
+        manager.setRange(TilesPositionsRange{ .mBegin = tile, .mEnd = TilePosition(1, 1) }, nullptr);
+        manager.addObject(ObjectId(&boxShape), shape, btTransform::getIdentity(), AreaType::AreaType_ground, nullptr);
+        const auto move = [&](float x) {
+            return manager.updateObject(ObjectId(&boxShape),
+                btTransform(btMatrix3x3::getIdentity(), btVector3(x, 0, 0)), AreaType::AreaType_ground, nullptr);
+        };
+        const auto rebuild = [&](bool changed) {
+            manager.reportNavMeshTile(tile, manager.getMesh(mWorldspace, tile)->getVersion(), changed);
+        };
+        rebuild(true);
+        EXPECT_TRUE(move(10));
+        rebuild(false);
+        EXPECT_TRUE(move(0));
+        rebuild(false);
+        EXPECT_FALSE(move(10));
+        EXPECT_FALSE(move(0));
+        rebuild(true);
+        EXPECT_TRUE(move(10));
+    }
+
     TEST_F(DetourNavigatorTileCachedRecastMeshManagerTest, object_removals_report_types)
     {
         TileCachedRecastMeshManager manager(mSettings);

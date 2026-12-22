@@ -74,7 +74,9 @@ namespace DetourNavigator
 
         std::size_t getRevision() const { return mRevision; }
 
-        void reportNavMeshChange(const TilePosition& tilePosition, Version recastMeshVersion, Version navMeshVersion);
+        /// Tells the objects of a rebuilt tile whether its navmesh came out different, so that ones moving without
+        /// effect on it (a swinging sign) stop asking for rebuilds.
+        void reportNavMeshTile(const TilePosition& tilePosition, Version recastMeshVersion, bool changed);
 
         void addChangedTile(const TilePosition& tilePosition);
 
@@ -83,12 +85,6 @@ namespace DetourNavigator
         TileCachedRecastMeshManagerStats getStats() const;
 
     private:
-        struct Report
-        {
-            std::size_t mRevision;
-            Version mNavMeshVersion;
-        };
-
         struct ObjectData
         {
             RecastMeshObject mObject;
@@ -96,8 +92,8 @@ namespace DetourNavigator
             CommulativeAabb mAabb;
             std::size_t mGeneration = 0;
             std::size_t mRevision = 0;
-            std::optional<Report> mLastNavMeshReportedChange;
-            std::optional<Report> mLastNavMeshReport;
+            // counts the rebuilds that changed the navmesh of a tile the object is in, none before the first rebuild
+            std::optional<std::size_t> mNavMeshChanges;
         };
 
         struct WaterData
