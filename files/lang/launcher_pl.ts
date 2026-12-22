@@ -211,6 +211,10 @@
         <translation>Obramowanie okna</translation>
     </message>
     <message>
+        <source>Vertex Array Objects</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Disabled</source>
         <translation>Wyłączona</translation>
     </message>
@@ -249,6 +253,22 @@
     <message>
         <source>Vertical Synchronization</source>
         <translation>Synchronizacja pionowa</translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;How meshes are passed to the graphics driver. Depending on the driver, any of these can be the fastest.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vertex Buffer Hint</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Display Lists</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vertex Buffer Objects</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

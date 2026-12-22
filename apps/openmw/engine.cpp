@@ -46,6 +46,7 @@
 #include <components/stereo/stereomanager.hpp>
 
 #include <components/sceneutil/glextensions.hpp>
+#include <components/sceneutil/vertexbufferhint.hpp>
 #include <components/sceneutil/workqueue.hpp>
 
 #include <components/files/configurationmanager.hpp>
@@ -882,6 +883,8 @@ void OMW::Engine::createWindow()
     osg::ref_ptr<IdentifyOpenGLOperation> identifyOp = new IdentifyOpenGLOperation();
     realizeOperations->add(identifyOp);
     realizeOperations->add(new SceneUtil::GetGLExtensionsOperation());
+    realizeOperations->add(new SceneUtil::SetVertexBufferHintOperation(
+        SceneUtil::parseVertexBufferHint(Settings::video().mVertexBufferHint.get())));
 
     if (Debug::shouldDebugOpenGL())
         realizeOperations->add(new Debug::EnableGLDebugOperation());

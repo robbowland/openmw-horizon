@@ -113,7 +113,7 @@ namespace Terrain
             renderInfo.getState()->apply();
 
             glViewport(0, 0, compositeMap.mTexture->getTextureWidth(), compositeMap.mTexture->getTextureHeight());
-            drw->drawImplementation(renderInfo);
+            drw->draw(renderInfo);
 
             if (stateset)
                 renderInfo.getState()->popStateSet();

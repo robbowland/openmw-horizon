@@ -12,7 +12,6 @@
 #include <osg/ComputeBoundsVisitor>
 #include <osg/Geometry>
 #include <osg/Program>
-#include <osg/VertexAttribDivisor>
 #include <osgUtil/CullVisitor>
 
 #include <components/debug/debuglog.hpp>
@@ -22,6 +21,7 @@
 #include <components/misc/convert.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
+#include <components/sceneutil/perinstanceattributes.hpp>
 #include <components/sceneutil/templateref.hpp>
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
@@ -265,6 +265,7 @@ namespace MWRender
                 osg::ref_ptr<osg::Vec2Array> shapes = new osg::Vec2Array(static_cast<unsigned>(mInstances.size()));
                 std::fill(shapes->begin(), shapes->end(), mShape);
                 geom.setVertexAttribArray(1, shapes.get(), osg::Array::BIND_PER_VERTEX);
+                geom.setDrawCallback(new SceneUtil::PerInstanceAttributesDrawCallback({ 1, 6, 7 }));
 
                 geom.addCullCallback(new InstancedComputeNearFarCullCallback(mInstances, mChunkPosition, originalBox));
             }
@@ -551,9 +552,6 @@ namespace MWRender
         }
         else
             mStateset->setRenderBinDetails(RenderBin_AlphaTested, "RenderBin", osg::StateSet::OVERRIDE_RENDERBIN_DETAILS);
-        mStateset->setAttribute(new osg::VertexAttribDivisor(6, 1));
-        mStateset->setAttribute(new osg::VertexAttribDivisor(7, 1));
-        mStateset->setAttribute(new osg::VertexAttribDivisor(1, 1));
 
         mProgramTemplate = mSceneManager->getShaderManager().getProgramTemplate()
             ? Shader::ShaderManager::cloneProgram(mSceneManager->getShaderManager().getProgramTemplate())

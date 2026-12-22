@@ -5,10 +5,10 @@
 
 #include <osg/Group>
 #include <osg/Program>
-#include <osg/VertexAttribDivisor>
 #include <osgUtil/CullVisitor>
 
 #include "nodecallback.hpp"
+#include "perinstanceattributes.hpp"
 
 namespace SceneUtil
 {
@@ -119,11 +119,9 @@ namespace SceneUtil
         // Display lists do not support instancing
         geometry->setUseDisplayList(false);
         geometry->setUseVertexBufferObjects(true);
+        geometry->setDrawCallback(new PerInstanceAttributesDrawCallback({ sOriginAttribute, sUpAttribute }));
 
         osg::ref_ptr<osg::Group> group = new osg::Group;
-        osg::StateSet* stateset = group->getOrCreateStateSet();
-        stateset->setAttribute(new osg::VertexAttribDivisor(sOriginAttribute, 1));
-        stateset->setAttribute(new osg::VertexAttribDivisor(sUpAttribute, 1));
         group->addChild(geometry);
         group->addCullCallback(new SmallBillboardsCullCallback(box, radius));
         return group;

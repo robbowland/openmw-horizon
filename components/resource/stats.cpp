@@ -9,6 +9,8 @@
 #include <vector>
 
 #include <osg/PolygonMode>
+#include <osg/Version>
+#include <osg/VertexArrayState>
 
 #include <osgText/Font>
 #include <osgText/Text>
@@ -517,6 +519,11 @@ namespace Resource
                 }
 
                 text->setText(viewStr.str());
+
+#if !defined(OSGOS_VERSION) || OSGOS_VERSION < 2
+                // osgText doesn't tell the vertex array state that setText() replaced its arrays
+                renderInfo.getState()->getCurrentVertexArrayState()->setRequiresSetArrays(true);
+#endif
 
                 text->drawImplementation(renderInfo);
             }
