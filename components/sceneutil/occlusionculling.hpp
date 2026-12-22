@@ -26,14 +26,13 @@ namespace SceneUtil
 
         /// Rasterize terrain into the full buffer AND the terrain-only snapshot.
         /// Call this only for terrain, before any building occluders are added.
-        void rasterizeTerrainOccluder(const std::vector<osg::Vec3f>& worldPositions, const std::vector<unsigned int>& indices);
+        void rasterizeTerrainOccluder(
+            const std::vector<osg::Vec3f>& worldPositions, const std::vector<unsigned int>& indices);
 
-        /// Rasterize world-space triangles as occluders into the full buffer only (not the terrain snapshot).
-        /// Use for buildings.
-        void rasterizeOccluder(const std::vector<osg::Vec3f>& worldPositions, const std::vector<unsigned int>& indices);
-
-        /// Rasterize a world-space AABB as an occluder (12 triangles for 6 faces).
-        void rasterizeAABBOccluder(const osg::BoundingBox& worldBB);
+        /// Rasterize a building's world-space triangles, which lie inside `bounds`, into the full buffer only (not the
+        /// terrain snapshot), unless none of them could show in it. Counts it among the building occluders if it did.
+        void rasterizeOccluder(const osg::BoundingBox& bounds, const std::vector<osg::Vec3f>& worldPositions,
+            const std::vector<unsigned int>& indices);
 
         /// Test against the terrain-only depth buffer.
         /// Use for cells and buildings — prevents buildings from false-occluding each other.
@@ -64,12 +63,6 @@ namespace SceneUtil
         unsigned int getNumBuildingOccluders() const { return mNumBuildingOccluders; }
         unsigned int getNumBuildingTris() const { return mNumBuildingTris; }
         unsigned int getNumBuildingVerts() const { return mNumBuildingVerts; }
-        void incrementBuildingOccluders(unsigned int tris, unsigned int verts)
-        {
-            ++mNumBuildingOccluders;
-            mNumBuildingTris += tris;
-            mNumBuildingVerts += verts;
-        }
 
         /// Write the per-pixel depth buffer to depthData (width*height floats, bottom-to-top).
         void computePixelDepthBuffer(float* depthData) const;
@@ -77,7 +70,12 @@ namespace SceneUtil
         void getResolution(unsigned int& width, unsigned int& height) const;
 
     private:
-        bool testVisibleAABBImpl(MaskedOcclusionCulling* moc, const osg::BoundingBox& worldBB) const;
+        /// `backFaces`: which triangles to leave out, a MaskedOcclusionCulling::BackfaceWinding.
+        void renderTriangles(MaskedOcclusionCulling* moc, const std::vector<osg::Vec3f>& worldPositions,
+            const std::vector<unsigned int>& indices, int backFaces) const;
+
+        /// How a box shows in the buffer: a MaskedOcclusionCulling::CullingResult.
+        int testAABB(MaskedOcclusionCulling* moc, const osg::BoundingBox& worldBB) const;
 
         MaskedOcclusionCulling* mMOC;
         MaskedOcclusionCulling* mMOCTerrainOnly; // terrain-only snapshot for building visibility tests

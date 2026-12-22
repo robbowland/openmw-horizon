@@ -1,15 +1,14 @@
 #include "occlusionculling.hpp"
 
 #include <algorithm>
-#include <cmath>
-#include <queue>
-#include <unordered_set>
+#include <limits>
 
 #include <osg/AlphaFunc>
 #include <osg/BoundingBox>
 #include <osg/BoundingSphere>
 #include <osg/Camera>
 #include <osg/ComputeBoundsVisitor>
+#include <osg/FrontFace>
 #include <osg/Geometry>
 #include <osg/Group>
 #include <osg/NodeVisitor>
@@ -53,11 +52,7 @@ namespace
             if (!geom)
                 return;
 
-            // Skip alpha-tested drawables (e.g. tree leaf billboards) —
-            // their transparent regions would cause false occlusion.
-            // NIF loader applies AlphaFunc to the parent Group, not the Geometry itself,
-            // so check both the drawable and its immediate parent.
-            if (hasAlphaTest(drawable, getNodePath()))
+            if (!hidesWhatIsBehind(getNodePath()))
                 return;
 
             const auto* verts = dynamic_cast<const osg::Vec3Array*>(geom->getVertexArray());
@@ -73,65 +68,56 @@ namespace
                 mVertices.push_back(v * matrix);
 
             for (unsigned int p = 0; p < geom->getNumPrimitiveSets(); ++p)
-                collectTriangles(geom->getPrimitiveSet(p), baseVertex);
+                collectTriangles(geom->getPrimitiveSet(p), baseVertex, verts->size());
         }
 
         std::vector<osg::Vec3f> mVertices;
         std::vector<unsigned int> mIndices;
 
     private:
-        // The parent comes from the traversal path, not node.getParents(): object paging copies only the nodes of
+        // See-through drawables, such as leaves and glass, hide nothing. Those with a clockwise front are left out
+        // too: the culler takes clockwise triangles for the back.
+        // The parents come from the traversal path, not node.getParents(): object paging copies only the nodes of
         // a template and shares its drawables, so while one chunk is built here, another thread copying the same
         // template adds parents to the shared drawable, and reading its parent list could crash.
-        static bool hasAlphaTest(const osg::Node& node, const osg::NodePath& path)
+        static bool hidesWhatIsBehind(const osg::NodePath& path)
         {
-            if (const auto* ss = node.getStateSet())
-                if (ss->getAttribute(osg::StateAttribute::ALPHAFUNC))
-                    return true;
-            if (path.size() >= 2)
-                if (const auto* ss = path[path.size() - 2]->getStateSet())
-                    if (ss->getAttribute(osg::StateAttribute::ALPHAFUNC))
-                        return true;
-            return false;
+            return std::ranges::none_of(path, [](const osg::Node* node) {
+                const osg::StateSet* const state = node->getStateSet();
+                if (state == nullptr)
+                    return false;
+                const auto* const frontFace
+                    = static_cast<const osg::FrontFace*>(state->getAttribute(osg::StateAttribute::FRONTFACE));
+                return state->getAttribute(osg::StateAttribute::ALPHAFUNC) != nullptr
+                    || (state->getMode(GL_BLEND) & osg::StateAttribute::ON) != 0
+                    || (frontFace != nullptr && frontFace->getMode() == osg::FrontFace::CLOCKWISE);
+            });
         }
 
-        void collectTriangles(const osg::PrimitiveSet* pset, unsigned int baseVertex)
+        void collectTriangles(const osg::PrimitiveSet* pset, unsigned int baseVertex, std::size_t vertexCount)
         {
-            unsigned int count = pset->getNumIndices();
+            const auto add = [&](unsigned int i, unsigned int j, unsigned int k) {
+                const unsigned int corners[] = { pset->index(i), pset->index(j), pset->index(k) };
+                // A broken file may name vertices that do not exist.
+                if (std::ranges::max(corners) >= vertexCount)
+                    return;
+                for (const unsigned int corner : corners)
+                    mIndices.push_back(baseVertex + corner);
+            };
+            const unsigned int count = pset->getNumIndices();
             switch (pset->getMode())
             {
                 case GL_TRIANGLES:
                     for (unsigned int i = 0; i + 2 < count; i += 3)
-                    {
-                        mIndices.push_back(baseVertex + pset->index(i));
-                        mIndices.push_back(baseVertex + pset->index(i + 1));
-                        mIndices.push_back(baseVertex + pset->index(i + 2));
-                    }
+                        add(i, i + 1, i + 2);
                     break;
                 case GL_TRIANGLE_STRIP:
                     for (unsigned int i = 0; i + 2 < count; ++i)
-                    {
-                        if (i % 2 == 0)
-                        {
-                            mIndices.push_back(baseVertex + pset->index(i));
-                            mIndices.push_back(baseVertex + pset->index(i + 1));
-                            mIndices.push_back(baseVertex + pset->index(i + 2));
-                        }
-                        else
-                        {
-                            mIndices.push_back(baseVertex + pset->index(i + 1));
-                            mIndices.push_back(baseVertex + pset->index(i));
-                            mIndices.push_back(baseVertex + pset->index(i + 2));
-                        }
-                    }
+                        add(i + i % 2, i + 1 - i % 2, i + 2);
                     break;
                 case GL_TRIANGLE_FAN:
                     for (unsigned int i = 1; i + 1 < count; ++i)
-                    {
-                        mIndices.push_back(baseVertex + pset->index(0));
-                        mIndices.push_back(baseVertex + pset->index(i));
-                        mIndices.push_back(baseVertex + pset->index(i + 1));
-                    }
+                        add(0, i, i + 1);
                     break;
                 default:
                     break;
@@ -142,10 +128,9 @@ namespace
     };
 }
 
-
 namespace MWRender
 {
-    OccluderMesh buildSimplifiedMesh(osg::Node* node, int gridRes, float shrinkFactor)
+    OccluderMesh buildOccluderMesh(osg::Node* node, int gridRes, float shrinkFactor)
     {
         OccluderMesh mesh;
 
@@ -162,78 +147,29 @@ namespace MWRender
 
         for (const auto& v : cmv.mVertices)
             mesh.aabb.expandBy(v);
-        const unsigned int res = static_cast<unsigned int>(gridRes);
-        float dx = mesh.aabb.xMax() - mesh.aabb.xMin();
-        float dy = mesh.aabb.yMax() - mesh.aabb.yMin();
-        float dz = mesh.aabb.zMax() - mesh.aabb.zMin();
-        float maxDim = std::max({ dx, dy, dz });
-        float cellSize = maxDim / res;
+        const osg::Vec3f size = mesh.aabb._max - mesh.aabb._min;
+        const float detail = std::max({ size.x(), size.y(), size.z() }) / gridRes;
 
-        if (cellSize > 0)
+        // Only triangles the object is drawn with, not merged or averaged ones: those bulge past its surface in places
+        // and would hide what stands against it, such as a window or a plant by the wall.
+        constexpr unsigned int unused = std::numeric_limits<unsigned int>::max();
+        std::vector<unsigned int> newIndices(cmv.mVertices.size(), unused);
+        for (size_t i = 0; i + 2 < cmv.mIndices.size(); i += 3)
         {
-            unsigned int resX = std::max(1u, static_cast<unsigned int>(std::ceil(dx / cellSize)));
-            unsigned int resY = std::max(1u, static_cast<unsigned int>(std::ceil(dy / cellSize)));
-
-            struct CellData
+            const unsigned int* const triangle = &cmv.mIndices[i];
+            const osg::Vec3f& corner = cmv.mVertices[triangle[0]];
+            const osg::Vec3f doubleArea = (cmv.mVertices[triangle[1]] - corner) ^ (cmv.mVertices[triangle[2]] - corner);
+            if (!(doubleArea.length() >= detail * detail))
+                continue;
+            for (int k = 0; k < 3; ++k)
             {
-                osg::Vec3f sum;
-                unsigned int count = 0;
-                unsigned int newIndex = 0;
-            };
-            std::unordered_map<unsigned int, CellData> cells;
-            std::vector<unsigned int> vertexRemap(cmv.mVertices.size());
-
-            for (size_t i = 0; i < cmv.mVertices.size(); ++i)
-            {
-                const osg::Vec3f& v = cmv.mVertices[i];
-                float fx = (v.x() - mesh.aabb.xMin()) / cellSize;
-                float fy = (v.y() - mesh.aabb.yMin()) / cellSize;
-                float fz = (v.z() - mesh.aabb.zMin()) / cellSize;
-                unsigned int gx = std::min(static_cast<unsigned int>(std::max(fx, 0.0f)), resX - 1);
-                unsigned int gy = std::min(static_cast<unsigned int>(std::max(fy, 0.0f)), resY - 1);
-                unsigned int gz = std::min(static_cast<unsigned int>(std::max(fz, 0.0f)), res - 1);
-                unsigned int cellId = gx + gy * resX + gz * resX * resY;
-
-                auto& cell = cells[cellId];
-                cell.sum += v;
-                cell.count++;
-                vertexRemap[i] = cellId;
-            }
-
-            unsigned int nextIdx = 0;
-            for (auto& [id, cell] : cells)
-            {
-                cell.newIndex = nextIdx++;
-                mesh.vertices.push_back(cell.sum / static_cast<float>(cell.count));
-            }
-
-            std::unordered_set<uint64_t> seen;
-            for (size_t i = 0; i + 2 < cmv.mIndices.size(); i += 3)
-            {
-                unsigned int a = cells[vertexRemap[cmv.mIndices[i]]].newIndex;
-                unsigned int b = cells[vertexRemap[cmv.mIndices[i + 1]]].newIndex;
-                unsigned int c = cells[vertexRemap[cmv.mIndices[i + 2]]].newIndex;
-
-                // Reject degenerate triangles
-                if (a == b || b == c || a == c)
-                    continue;
-
-                // Canonical form: rotate min index to front, then ensure consistent order
-                unsigned int tri[3] = { a, b, c };
-                if (tri[1] < tri[0] && tri[1] < tri[2])
-                    std::rotate(tri, tri + 1, tri + 3);
-                else if (tri[2] < tri[0] && tri[2] < tri[1])
-                    std::rotate(tri, tri + 2, tri + 3);
-                if (tri[1] > tri[2])
-                    std::swap(tri[1], tri[2]);
-
-                uint64_t key = (uint64_t(tri[0]) << 42) | (uint64_t(tri[1]) << 21) | uint64_t(tri[2]);
-                if (seen.insert(key).second)
+                unsigned int& index = newIndices[triangle[k]];
+                if (index == unused)
                 {
-                    mesh.indices.push_back(a);
-                    mesh.indices.push_back(b);
-                    mesh.indices.push_back(c);
+                    index = static_cast<unsigned int>(mesh.vertices.size());
+                    mesh.vertices.push_back(cmv.mVertices[triangle[k]]);
                 }
+                mesh.indices.push_back(index);
             }
         }
 
@@ -483,9 +419,7 @@ namespace MWRender
                             if (mMaxTriangles > 0 && mCuller->getNumBuildingTris() + newTris > mMaxTriangles)
                                 continue;
 
-                            mCuller->rasterizeOccluder(occMesh.vertices, occMesh.indices);
-                            mCuller->incrementBuildingOccluders(newTris,
-                                static_cast<unsigned int>(occMesh.vertices.size()));
+                            mCuller->rasterizeOccluder(occMesh.aabb, occMesh.vertices, occMesh.indices);
                         }
                         break;
                     }
@@ -552,7 +486,7 @@ namespace MWRender
             meshRes = std::clamp(
                 static_cast<int>(mOccluderMeshResolution * scale), mOccluderMeshResolution, mOccluderMaxMeshResolution);
         }
-        OccluderMesh mesh = buildSimplifiedMesh(node, meshRes, mOccluderShrinkFactor);
+        OccluderMesh mesh = buildOccluderMesh(node, meshRes, mOccluderShrinkFactor);
 
         if (mesh.indices.empty() && !mesh.aabb.valid())
         {
@@ -598,8 +532,7 @@ namespace MWRender
         unsigned int newTris = static_cast<unsigned int>(mesh.indices.size() / 3);
         if (mMaxTriangles == 0 || mCuller->getNumBuildingTris() + newTris <= mMaxTriangles)
         {
-            mCuller->rasterizeOccluder(mesh.vertices, mesh.indices);
-            mCuller->incrementBuildingOccluders(newTris, static_cast<unsigned int>(mesh.vertices.size()));
+            mCuller->rasterizeOccluder(mesh.aabb, mesh.vertices, mesh.indices);
         }
     }
 
@@ -658,9 +591,7 @@ namespace MWRender
                                         && mCuller->getNumBuildingTris() + newTris > mMaxTriangles)
                                         continue;
 
-                                    mCuller->rasterizeOccluder(occMesh.vertices, occMesh.indices);
-                                    mCuller->incrementBuildingOccluders(
-                                        newTris, static_cast<unsigned int>(occMesh.vertices.size()));
+                                    mCuller->rasterizeOccluder(occMesh.aabb, occMesh.vertices, occMesh.indices);
                                 }
                                 break; // Only one PagedOccluderData per chunk
                             }
@@ -696,7 +627,7 @@ namespace MWRender
 
         // Pass 1b (occlusion cull large objects): every large occluder in the cell is now in the
         // buffer, so test each large object against it. An object cannot hide itself (the test
-        // uses its nearest depth), but a simplified mesh can close an arch or doorway.
+        // uses its nearest depth).
         if (mCullLargeObjects)
         {
             for (unsigned int i = 0; i < numChildren; ++i)
@@ -729,13 +660,15 @@ namespace MWRender
 
             // Never occlude doors — they sit flush against building surfaces
             // and are easily falsely hidden by the parent building's AABB occluder
-            bool skipOcclusion = false;
-            child->getUserValue("skipOcclusion", skipOcclusion);
+            const auto skipOcclusion = [&] {
+                bool skip = false;
+                return child->getUserValue("skipOcclusion", skip) && skip;
+            };
 
             osg::BoundingBox childBB;
             childBB.expandBy(bs);
 
-            if (skipOcclusion || mCuller->testVisibleAABB(childBB))
+            if (mCuller->testVisibleAABB(childBB) || skipOcclusion())
                 child->accept(*cv);
             // else: occluded — skip
         }

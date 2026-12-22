@@ -20,18 +20,15 @@ namespace MWRender
     struct OccluderMesh
     {
         osg::BoundingBox aabb;
-        std::vector<osg::Vec3f> vertices; // world-space, shrunk toward centroid
+        std::vector<osg::Vec3f> vertices; // world-space
         std::vector<unsigned int> indices; // triangle indices from actual geometry
     };
 
-    /// Build a simplified occluder mesh from an OSG node's geometry.
-    /// Collects world-space triangles, applies vertex clustering on a coarse 3D grid,
-    /// and shrinks the result toward the centroid for conservative occlusion.
-    /// @param node        Source node to collect geometry from
-    /// @param gridRes     Grid resolution for vertex clustering (higher = more detail)
-    /// @param shrinkFactor How much to shrink toward centroid (0..1, 1 = no shrink)
-    /// @return Simplified mesh with AABB, or empty mesh if no geometry found
-    OccluderMesh buildSimplifiedMesh(osg::Node* node, int gridRes, float shrinkFactor);
+    /// Picks the triangles of an object that are worth drawing into the occlusion buffer, in world space.
+    /// @param gridRes      Leaves out triangles smaller than half a square with this many to the object's longest axis
+    /// @param shrinkFactor How much to shrink toward the centroid (0..1, 1 = no shrink)
+    /// @return The triangles with the bounds of the whole object
+    OccluderMesh buildOccluderMesh(osg::Node* node, int gridRes, float shrinkFactor);
 
     /// Stored on paged chunk nodes (UserDataContainer) to provide sub-object
     /// occluder meshes for MOC rasterization during cull traversal.

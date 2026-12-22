@@ -3,7 +3,8 @@
 #include <MaskedOcclusionCulling.h>
 
 #include <algorithm>
-#include <cmath>
+#include <array>
+#include <limits>
 
 namespace SceneUtil
 {
@@ -64,212 +65,109 @@ namespace SceneUtil
     void OcclusionCuller::rasterizeTerrainOccluder(
         const std::vector<osg::Vec3f>& worldPositions, const std::vector<unsigned int>& indices)
     {
-        // Terrain goes into both buffers so buildings can be tested against terrain-only
+        if (!mFrameActive || worldPositions.empty() || indices.empty())
+            return;
+
+        // Terrain can be seen from below at its edges, so both sides of it count.
+        // It goes into both buffers so buildings can be tested against terrain-only
         // depth (via testVisibleAABBTerrainOnly). Rasterize once into the terrain-only
         // buffer and merge it into the (freshly cleared) full buffer.
         if (!mMOCTerrainOnly)
         {
-            rasterizeOccluder(worldPositions, indices);
+            renderTriangles(mMOC, worldPositions, indices, MaskedOcclusionCulling::BACKFACE_NONE);
             return;
         }
-        if (!mFrameActive || worldPositions.empty() || indices.empty())
-            return;
-
-        const int numTris = static_cast<int>(indices.size()) / 3;
-        if (numTris <= 0)
-            return;
-
-        const unsigned int vertexCount = static_cast<unsigned int>(worldPositions.size());
-        for (const auto idx : indices)
-            if (idx >= vertexCount)
-                return;
-
-        for (const auto& v : worldPositions)
-        {
-            float w = mVPFloat[3] * v.x() + mVPFloat[7] * v.y() + mVPFloat[11] * v.z() + mVPFloat[15];
-            if (!std::isfinite(w) || std::abs(w) < 1e-6f)
-                return;
-        }
-
-        MaskedOcclusionCulling::VertexLayout vtxLayout(12, 4, 8);
-        mMOCTerrainOnly->RenderTriangles(reinterpret_cast<const float*>(worldPositions.data()), indices.data(), numTris,
-            mVPFloat, MaskedOcclusionCulling::BACKFACE_NONE, MaskedOcclusionCulling::CLIP_PLANE_ALL, vtxLayout);
+        renderTriangles(mMOCTerrainOnly, worldPositions, indices, MaskedOcclusionCulling::BACKFACE_NONE);
         mMOC->MergeBuffer(mMOCTerrainOnly);
     }
 
-    void OcclusionCuller::rasterizeOccluder(
-        const std::vector<osg::Vec3f>& worldPositions, const std::vector<unsigned int>& indices)
+    void OcclusionCuller::renderTriangles(MaskedOcclusionCulling* moc, const std::vector<osg::Vec3f>& worldPositions,
+        const std::vector<unsigned int>& indices, int backFaces) const
     {
-        if (!mFrameActive || worldPositions.empty() || indices.empty())
-            return;
-
-        const int numTris = static_cast<int>(indices.size()) / 3;
-        if (numTris <= 0)
-            return;
-
-        // Validate all vertex indices are in range to prevent out-of-bounds reads.
-        const unsigned int vertexCount = static_cast<unsigned int>(worldPositions.size());
-        for (const auto idx : indices)
-        {
-            if (idx >= vertexCount)
-                return;
-        }
-
-        // Pre-transform check: skip triangles with vertices that would produce
-        // extreme clip-space coordinates (w near zero after VP transform).
-        for (const auto& v : worldPositions)
-        {
-            float w = mVPFloat[3] * v.x() + mVPFloat[7] * v.y() + mVPFloat[11] * v.z() + mVPFloat[15];
-            if (!std::isfinite(w) || std::abs(w) < 1e-6f)
-                return;
-        }
-
         // Vec3f layout: stride=12 bytes, yOffset=4, zOffset=8
         // MOC treats (x,y,z) as (x,y,w_component) and transforms via the VP matrix
-        MaskedOcclusionCulling::VertexLayout vtxLayout(12, 4, 8);
-
-        mMOC->RenderTriangles(reinterpret_cast<const float*>(worldPositions.data()), indices.data(), numTris, mVPFloat,
-            MaskedOcclusionCulling::BACKFACE_NONE, // terrain can be seen from below at edges
-            MaskedOcclusionCulling::CLIP_PLANE_ALL, vtxLayout);
+        const MaskedOcclusionCulling::VertexLayout vtxLayout(12, 4, 8);
+        moc->RenderTriangles(reinterpret_cast<const float*>(worldPositions.data()), indices.data(),
+            static_cast<int>(indices.size() / 3), mVPFloat,
+            static_cast<MaskedOcclusionCulling::BackfaceWinding>(backFaces), MaskedOcclusionCulling::CLIP_PLANE_ALL,
+            vtxLayout);
     }
 
-    void OcclusionCuller::rasterizeAABBOccluder(const osg::BoundingBox& worldBB)
+    void OcclusionCuller::rasterizeOccluder(const osg::BoundingBox& bounds,
+        const std::vector<osg::Vec3f>& worldPositions, const std::vector<unsigned int>& indices)
     {
-        if (!mFrameActive)
+        // An occluder off the screen, or wholly behind what is already in the buffer, adds nothing to it.
+        if (!mFrameActive || indices.empty() || testAABB(mMOC, bounds) != MaskedOcclusionCulling::VISIBLE)
             return;
 
-        // 8 corners of the AABB
-        const osg::Vec3f verts[8] = {
-            osg::Vec3f(worldBB.xMin(), worldBB.yMin(), worldBB.zMin()), // 0
-            osg::Vec3f(worldBB.xMax(), worldBB.yMin(), worldBB.zMin()), // 1
-            osg::Vec3f(worldBB.xMin(), worldBB.yMax(), worldBB.zMin()), // 2
-            osg::Vec3f(worldBB.xMax(), worldBB.yMax(), worldBB.zMin()), // 3
-            osg::Vec3f(worldBB.xMin(), worldBB.yMin(), worldBB.zMax()), // 4
-            osg::Vec3f(worldBB.xMax(), worldBB.yMin(), worldBB.zMax()), // 5
-            osg::Vec3f(worldBB.xMin(), worldBB.yMax(), worldBB.zMax()), // 6
-            osg::Vec3f(worldBB.xMax(), worldBB.yMax(), worldBB.zMax()), // 7
-        };
-
-        // 12 triangles (6 faces x 2 tris)
-        static const unsigned int indices[36] = {
-            // -Z face
-            0,
-            1,
-            3,
-            0,
-            3,
-            2,
-            // +Z face
-            4,
-            6,
-            7,
-            4,
-            7,
-            5,
-            // -Y face
-            0,
-            4,
-            5,
-            0,
-            5,
-            1,
-            // +Y face
-            2,
-            3,
-            7,
-            2,
-            7,
-            6,
-            // -X face
-            0,
-            2,
-            6,
-            0,
-            6,
-            4,
-            // +X face
-            1,
-            5,
-            7,
-            1,
-            7,
-            3,
-        };
-
-        MaskedOcclusionCulling::VertexLayout vtxLayout(12, 4, 8);
-
-        mMOC->RenderTriangles(reinterpret_cast<const float*>(verts), indices, 12, mVPFloat,
-            MaskedOcclusionCulling::BACKFACE_NONE, // both sides, nearest depth wins
-            MaskedOcclusionCulling::CLIP_PLANE_ALL, vtxLayout);
-
+        // The back of a wall is not drawn, so it must not hide anything either.
+        renderTriangles(mMOC, worldPositions, indices, MaskedOcclusionCulling::BACKFACE_CW);
         ++mNumBuildingOccluders;
+        mNumBuildingTris += static_cast<unsigned int>(indices.size() / 3);
+        mNumBuildingVerts += static_cast<unsigned int>(worldPositions.size());
     }
 
-    bool OcclusionCuller::testVisibleAABBImpl(MaskedOcclusionCulling* moc, const osg::BoundingBox& worldBB) const
+    int OcclusionCuller::testAABB(MaskedOcclusionCulling* moc, const osg::BoundingBox& worldBB) const
     {
-        const osg::Vec3f corners[8] = {
-            osg::Vec3f(worldBB.xMin(), worldBB.yMin(), worldBB.zMin()),
-            osg::Vec3f(worldBB.xMax(), worldBB.yMin(), worldBB.zMin()),
-            osg::Vec3f(worldBB.xMin(), worldBB.yMax(), worldBB.zMin()),
-            osg::Vec3f(worldBB.xMax(), worldBB.yMax(), worldBB.zMin()),
-            osg::Vec3f(worldBB.xMin(), worldBB.yMin(), worldBB.zMax()),
-            osg::Vec3f(worldBB.xMax(), worldBB.yMin(), worldBB.zMax()),
-            osg::Vec3f(worldBB.xMin(), worldBB.yMax(), worldBB.zMax()),
-            osg::Vec3f(worldBB.xMax(), worldBB.yMax(), worldBB.zMax()),
-        };
+        // Clip coordinates of the box's corner at its minimum, and what its three edges from there add to them.
+        // Doubles, as world coordinates reach hundreds of thousands of units.
+        const osg::Matrixd& m = mViewProjection;
+        const osg::Vec3d min = worldBB._min;
+        const osg::Vec3d size = osg::Vec3d(worldBB._max) - min;
+        constexpr std::array<int, 3> xyw = { 0, 1, 3 };
+        double corner[3];
+        double edge[3][3];
+        for (int i = 0; i < 3; ++i)
+        {
+            corner[i] = min.x() * m(0, xyw[i]) + min.y() * m(1, xyw[i]) + min.z() * m(2, xyw[i]) + m(3, xyw[i]);
+            for (int axis = 0; axis < 3; ++axis)
+                edge[axis][i] = size[axis] * m(axis, xyw[i]);
+        }
 
+        enum Outside : unsigned int
+        {
+            Left = 1,
+            Right = 2,
+            Below = 4,
+            Above = 8,
+            Behind = 16,
+        };
+        unsigned int outsideAll = Left | Right | Below | Above | Behind;
+        unsigned int outsideAny = 0;
         float ndcMinX = 1.0f, ndcMinY = 1.0f;
         float ndcMaxX = -1.0f, ndcMaxY = -1.0f;
         float wMin = std::numeric_limits<float>::max();
-        bool anyInFront = false;
-
-        const double* m = mViewProjection.ptr();
         for (int i = 0; i < 8; ++i)
         {
-            // Transform to clip space: pos * ViewProjection
-            double x = corners[i].x(), y = corners[i].y(), z = corners[i].z();
-            float cx = static_cast<float>(x * m[0] + y * m[4] + z * m[8] + m[12]);
-            float cy = static_cast<float>(x * m[1] + y * m[5] + z * m[9] + m[13]);
-            float cw = static_cast<float>(x * m[3] + y * m[7] + z * m[11] + m[15]);
-
-            if (cw > 0.0f)
-            {
-                anyInFront = true;
-                float invW = 1.0f / cw;
-                float ndcX = cx * invW;
-                float ndcY = cy * invW;
-                ndcMinX = std::min(ndcMinX, ndcX);
-                ndcMinY = std::min(ndcMinY, ndcY);
-                ndcMaxX = std::max(ndcMaxX, ndcX);
-                ndcMaxY = std::max(ndcMaxY, ndcY);
-                wMin = std::min(wMin, cw);
-            }
-            else
-            {
-                // Corner is behind camera — conservatively expand to full screen
-                ndcMinX = -1.0f;
-                ndcMinY = -1.0f;
-                ndcMaxX = 1.0f;
-                ndcMaxY = 1.0f;
-                anyInFront = true; // still test it
-                wMin = std::min(wMin, 0.0001f);
-            }
+            double clip[3] = { corner[0], corner[1], corner[2] };
+            for (int axis = 0; axis < 3; ++axis)
+                if (i & (1 << axis))
+                    for (int j = 0; j < 3; ++j)
+                        clip[j] += edge[axis][j];
+            const auto [x, y, w] = clip;
+            const unsigned int outside = (x < -w ? Left : 0) | (x > w ? Right : 0) | (y < -w ? Below : 0)
+                | (y > w ? Above : 0) | (w <= 0 ? Behind : 0);
+            outsideAll &= outside;
+            outsideAny |= outside;
+            if (w <= 0)
+                continue;
+            const float ndcX = static_cast<float>(x / w);
+            const float ndcY = static_cast<float>(y / w);
+            ndcMinX = std::min(ndcMinX, ndcX);
+            ndcMinY = std::min(ndcMinY, ndcY);
+            ndcMaxX = std::max(ndcMaxX, ndcX);
+            ndcMaxY = std::max(ndcMaxY, ndcY);
+            wMin = std::min(wMin, static_cast<float>(w));
         }
 
-        if (!anyInFront)
-            return true; // entirely behind camera, let frustum culling handle it
+        if (outsideAll != 0)
+            return MaskedOcclusionCulling::VIEW_CULLED;
+        // The box reaches behind the camera, so nothing in the buffer is nearer than all of it.
+        if (outsideAny & Behind)
+            return MaskedOcclusionCulling::VISIBLE;
 
-        // Clamp to NDC range
-        ndcMinX = std::max(ndcMinX, -1.0f);
-        ndcMinY = std::max(ndcMinY, -1.0f);
-        ndcMaxX = std::min(ndcMaxX, 1.0f);
-        ndcMaxY = std::min(ndcMaxY, 1.0f);
-
-        if (ndcMinX >= ndcMaxX || ndcMinY >= ndcMaxY)
-            return true; // degenerate rect, assume visible
-
-        auto result = moc->TestRect(ndcMinX, ndcMinY, ndcMaxX, ndcMaxY, wMin);
-        return result != MaskedOcclusionCulling::OCCLUDED;
+        return moc->TestRect(
+            std::max(ndcMinX, -1.0f), std::max(ndcMinY, -1.0f), std::min(ndcMaxX, 1.0f), std::min(ndcMaxY, 1.0f), wMin);
     }
 
     bool OcclusionCuller::testVisibleAABBTerrainOnly(const osg::BoundingBox& worldBB) const
@@ -278,7 +176,7 @@ namespace SceneUtil
             return true;
         // No mNumTested/mNumOccluded tracking for terrain-only tests — those stats
         // are for the main (full) buffer tests used to measure culling effectiveness.
-        return testVisibleAABBImpl(mMOCTerrainOnly, worldBB);
+        return testAABB(mMOCTerrainOnly, worldBB) == MaskedOcclusionCulling::VISIBLE;
     }
 
     bool OcclusionCuller::testVisibleAABB(const osg::BoundingBox& worldBB) const
@@ -287,10 +185,10 @@ namespace SceneUtil
             return true;
 
         ++mNumTested;
-        const bool visible = testVisibleAABBImpl(mMOC, worldBB);
-        if (!visible)
+        const int result = testAABB(mMOC, worldBB);
+        if (result == MaskedOcclusionCulling::OCCLUDED)
             ++mNumOccluded;
-        return visible;
+        return result == MaskedOcclusionCulling::VISIBLE;
     }
 
     void OcclusionCuller::computePixelDepthBuffer(float* depthData) const

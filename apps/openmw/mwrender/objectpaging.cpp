@@ -1144,7 +1144,7 @@ namespace MWRender
                             adaptiveRes = std::clamp(
                                 static_cast<int>(occluderMeshRes * scale), occluderMeshRes, occluderMaxMeshRes);
                         }
-                        auto occMesh = buildSimplifiedMesh(trans, adaptiveRes, occluderShrinkFactor);
+                        auto occMesh = buildOccluderMesh(trans, adaptiveRes, occluderShrinkFactor);
                         if (!occMesh.indices.empty())
                         {
                             // Offset from chunk-relative to world-space
