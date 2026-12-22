@@ -144,8 +144,9 @@ namespace Terrain
             int origSizeX = static_cast<int>(mMaxX - mMinX);
             int origSizeY = static_cast<int>(mMaxY - mMinY);
 
-            // Dividing a quad tree only works well for powers of two, so round up to the nearest one
-            int size = Misc::nextPowerOfTwo(std::max(origSizeX, origSizeY));
+            // Dividing a quad tree only works well for powers of two, so round up to the nearest one. At least two, so
+            // that every cell is a node below the root.
+            int size = std::max(2, Misc::nextPowerOfTwo(std::max(origSizeX, origSizeY)));
 
             float centerX = (mMinX + mMaxX) / 2.f + (size - origSizeX) / 2.f;
             float centerY = (mMinY + mMaxY) / 2.f + (size - origSizeY) / 2.f;
@@ -153,7 +154,6 @@ namespace Terrain
             mRootNode = new RootNode(static_cast<float>(size), osg::Vec2f(centerX, centerY));
             addChildren(mRootNode);
 
-            mRootNode->initNeighbours();
             float cellWorldSize = mStorage->getCellWorldSize(mWorldspace);
             mRootNode->setInitialBound(
                 osg::BoundingSphere(osg::BoundingBox(osg::Vec3(mMinX * cellWorldSize, mMinY * cellWorldSize, 0),
@@ -182,26 +182,8 @@ namespace Terrain
 
         osg::ref_ptr<QuadTreeNode> addChild(QuadTreeNode* parent, ChildDirection direction, float size)
         {
-            float halfSize = size / 2.f;
-            osg::Vec2f center;
-            switch (direction)
-            {
-                case SW:
-                    center = parent->getCenter() + osg::Vec2f(-halfSize, -halfSize);
-                    break;
-                case SE:
-                    center = parent->getCenter() + osg::Vec2f(halfSize, -halfSize);
-                    break;
-                case NW:
-                    center = parent->getCenter() + osg::Vec2f(-halfSize, halfSize);
-                    break;
-                case NE:
-                    center = parent->getCenter() + osg::Vec2f(halfSize, halfSize);
-                    break;
-                default:
-                    break;
-            }
-
+            const float halfSize = size / 2.f;
+            const osg::Vec2f center = getChildCenter(*parent, direction, size);
             osg::ref_ptr<QuadTreeNode> node = new QuadTreeNode(parent, direction, size, center);
 
             if (center.x() - halfSize > mMaxX || center.x() + halfSize < mMinX || center.y() - halfSize > mMaxY
@@ -214,32 +196,18 @@ namespace Terrain
                 return node;
             }
 
-            // Do not add child nodes for default cells without data.
             // size = 1 means that the single shape covers the whole cell.
-            if (node->getSize() == 1
-                && !mStorage->hasData(ESM::ExteriorCellLocation(
-                    static_cast<int>(center.x() - 0.5f), static_cast<int>(center.y() - 0.5f), mWorldspace)))
-                return node;
+            if (node->getSize() == 1)
+            {
+                // Do not add child nodes for default cells without data.
+                if (!mStorage->hasData(ESM::ExteriorCellLocation(
+                        static_cast<int>(center.x() - 0.5f), static_cast<int>(center.y() - 0.5f), mWorldspace)))
+                    return node;
+                return new CellNode(parent, direction, center, mMinSize, mStorage->getCellWorldSize(mWorldspace));
+            }
 
-            if (node->getSize() <= mMinSize)
-            {
-                // We arrived at a leaf.
-                // Since the tree is used for LOD level selection instead of culling, we do not need to load the actual
-                // height data here.
-                constexpr float minZ = -std::numeric_limits<float>::max();
-                constexpr float maxZ = std::numeric_limits<float>::max();
-                float cellWorldSize = mStorage->getCellWorldSize(mWorldspace);
-                osg::BoundingBox boundingBox(
-                    osg::Vec3f((center.x() - halfSize) * cellWorldSize, (center.y() - halfSize) * cellWorldSize, minZ),
-                    osg::Vec3f((center.x() + halfSize) * cellWorldSize, (center.y() + halfSize) * cellWorldSize, maxZ));
-                node->setBoundingBox(boundingBox);
-                return node;
-            }
-            else
-            {
-                addChildren(node);
-                return node;
-            }
+            addChildren(node);
+            return node;
         }
 
         osg::ref_ptr<RootNode> getRootNode() { return mRootNode; }

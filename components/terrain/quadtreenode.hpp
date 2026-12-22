@@ -1,6 +1,8 @@
 #ifndef OPENMW_COMPONENTS_TERRAIN_QUADTREENODE_H
 #define OPENMW_COMPONENTS_TERRAIN_QUADTREENODE_H
 
+#include <mutex>
+
 #include <osg/Group>
 
 #include "defs.hpp"
@@ -64,8 +66,8 @@ namespace Terrain
         /// Get neighbour node in this direction
         QuadTreeNode* getNeighbour(Direction dir);
 
-        /// Initialize neighbours - do this after the quadtree is built
-        void initNeighbours();
+        /// Builds the child nodes if they are only built when needed. Call it before looking at the children.
+        virtual void ensureChildren() {}
 
         void setBoundingBox(const osg::BoundingBox& boundingBox);
         const osg::BoundingBox& getBoundingBox() const;
@@ -83,8 +85,6 @@ namespace Terrain
     private:
         QuadTreeNode* mParent;
 
-        QuadTreeNode* mNeighbours[4];
-
         ChildDirection mDirection;
 
         osg::BoundingBox mBoundingBox;
@@ -92,6 +92,26 @@ namespace Terrain
         float mSize;
         osg::Vec2f mCenter;
     };
+
+    /// A cell with terrain. The nodes inside it, down to `minSize`, are built when a view first comes near enough to
+    /// look at them: a large mod list has tens of thousands of cells and few are ever approached.
+    class CellNode : public QuadTreeNode
+    {
+    public:
+        CellNode(
+            QuadTreeNode* parent, ChildDirection dir, const osg::Vec2f& center, float minSize, float cellWorldSize);
+
+        /// Safe to call from several threads: the views of the cull and preload threads share the tree.
+        void ensureChildren() override;
+
+    private:
+        const float mMinSize;
+        const float mCellWorldSize;
+        std::once_flag mChildrenBuilt;
+    };
+
+    /// Center in cell coordinates of the child of a node, given the child's size
+    osg::Vec2f getChildCenter(const QuadTreeNode& parent, ChildDirection direction, float childSize);
 
 }
 
