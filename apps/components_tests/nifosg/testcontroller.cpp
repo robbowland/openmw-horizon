@@ -25,6 +25,25 @@ TEST(NifOsgUVControllerTest, updatesEveryTextureUnit)
     }
 }
 
+// A large mod list keeps tens of millions of these in memory.
+static_assert(sizeof(Nif::QuaternionKeyMap::MapType::value_type) == 5 * sizeof(float));
+
+TEST(NifOsgQuaternionInterpolatorTest, keysKeepTheRotationOfTheFileAndTurnEvenlyBetweenThem)
+{
+    const osg::Quat start(0.f, 0.f, 0.f, 1.f);
+    const osg::Quat stop(0.6f, 0.f, 0.f, 0.8f);
+    auto keys = std::make_shared<Nif::QuaternionKeyMap>();
+    keys->mInterpolationType = Nif::InterpolationType_Linear;
+    keys->mKeys = { { 1.f, Nif::KeyT<osg::Quat>(start) }, { 2.f, Nif::KeyT<osg::Quat>(stop) } };
+    const NifOsg::QuaternionInterpolator interpolator(keys);
+
+    EXPECT_EQ(interpolator.interpKey(0.f), start);
+    EXPECT_EQ(interpolator.interpKey(2.f), stop);
+    osg::Quat half;
+    half.slerp(0.5, start, stop);
+    EXPECT_EQ(interpolator.interpKey(1.5f), half);
+}
+
 namespace
 {
     struct FixedSource : SceneUtil::ControllerSource

@@ -27,8 +27,22 @@ namespace Nif
     struct KeyT
     {
         T mValue;
-        T mInTan; // Only for Quadratic interpolation, and never for QuaternionKeyList
-        T mOutTan; // Only for Quadratic interpolation, and never for QuaternionKeyList
+        T mInTan{}; // Only for Quadratic interpolation, and never for QuaternionKeyList
+        T mOutTan{}; // Only for Quadratic interpolation, and never for QuaternionKeyList
+    };
+
+    /// Rotation keys are interpolated without tangents whatever their type, and they are by far the most numerous. They
+    /// keep the four floats of the file rather than the doubles of osg::Quat: 20 bytes with the time, not 104.
+    template <>
+    struct KeyT<osg::Quat>
+    {
+        osg::Vec4f mValue;
+
+        KeyT() = default;
+        explicit KeyT(const osg::Quat& value)
+            : mValue(value.asVec4())
+        {
+        }
     };
 
     template <typename T>
@@ -100,8 +114,13 @@ namespace Nif
                 nif->readVectorOfRecords(count, readTCBKey, tcbKeys);
                 generateTCBTangents(tcbKeys);
                 for (TCBKey<T>& tcbKey : tcbKeys)
-                    mKeys.emplace_back(tcbKey.mTime,
-                        KeyType{ std::move(tcbKey.mValue), std::move(tcbKey.mInTan), std::move(tcbKey.mOutTan) });
+                {
+                    if constexpr (std::is_same_v<T, osg::Quat>)
+                        mKeys.emplace_back(tcbKey.mTime, KeyType(tcbKey.mValue));
+                    else
+                        mKeys.emplace_back(tcbKey.mTime,
+                            KeyType{ std::move(tcbKey.mValue), std::move(tcbKey.mInTan), std::move(tcbKey.mOutTan) });
+                }
             }
             else if (mInterpolationType == InterpolationType_XYZ)
             {
@@ -122,7 +141,7 @@ namespace Nif
         }
 
     private:
-        static void readValue(NIFStream& nif, KeyType& key) { key.mValue = (nif.*getValue)(); }
+        static void readValue(NIFStream& nif, KeyType& key) { key = KeyType{ (nif.*getValue)() }; }
 
         static void readValuePair(NIFStream& nif, std::pair<float, KeyType>& value)
         {
