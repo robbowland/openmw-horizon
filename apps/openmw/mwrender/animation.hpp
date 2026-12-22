@@ -199,6 +199,9 @@ namespace MWRender
         typedef std::map<std::string, AnimState, std::less<>> AnimStateMap;
         AnimStateMap mStates;
 
+        /// Controllers by the name of their bone, in lower case.
+        typedef std::map<std::string, osg::ref_ptr<SceneUtil::KeyframeController>> ControllerMap;
+
         typedef std::vector<std::shared_ptr<AnimSource>> AnimSourceList;
         AnimSourceList mAnimSources;
 
@@ -330,6 +333,11 @@ namespace MWRender
         void resetActiveGroups();
 
         size_t detectBlendMask(const osg::Node* node, const std::string& controllerName) const;
+
+        /// Returns this actor's own controllers for the bones of one blend mask. They are copied from the file the first
+        /// time one of its animations plays: an actor has every animation of its skeleton at hand (thousands of files
+        /// with a large mod list) and plays few of them.
+        ControllerMap& getControllers(AnimSource& source, size_t blendMask);
 
         /* Updates the position of the accum root node for the given time, and
          * returns the wanted movement vector from the previous time. */

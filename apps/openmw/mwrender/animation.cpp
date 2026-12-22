@@ -2,8 +2,10 @@
 #include "footikcontroller.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <limits>
+#include <optional>
 
 #include <osg/BlendFunc>
 #include <osg/Matrix>
@@ -195,7 +197,7 @@ namespace
         return false;
     }
 
-    float calcAnimVelocity(const SceneUtil::TextKeyMap& keys, SceneUtil::KeyframeController* nonaccumctrl,
+    float calcAnimVelocity(const SceneUtil::TextKeyMap& keys, const SceneUtil::KeyframeController* nonaccumctrl,
         const osg::Vec3f& accum, std::string_view groupname)
     {
         float starttime = std::numeric_limits<float>::max();
@@ -526,11 +528,17 @@ namespace MWRender
     {
         std::shared_ptr<const SceneUtil::KeyframeHolder> mKeyframes;
 
-        typedef std::map<std::string, osg::ref_ptr<SceneUtil::KeyframeController>> ControllerMap;
+        /// The file and the skeleton, for the warning about a bone the skeleton lacks.
+        VFS::Path::Normalized mName;
+        std::string mBaseModel;
 
-        ControllerMap mControllerMap[sNumBlendMasks];
+        /// Empty until one of the animations plays: see Animation::getControllers.
+        std::optional<std::array<ControllerMap, sNumBlendMasks>> mControllerMaps;
 
         const SceneUtil::TextKeyMap& getTextKeys() const;
+
+        /// The file's own controller of a bone, or nullptr. It is shared by every actor: only for reading its keys.
+        const SceneUtil::KeyframeController* findController(std::string_view bone) const;
 
         std::shared_ptr<const SceneUtil::AnimBlendRules> mAnimBlendRules;
     };
@@ -686,6 +694,44 @@ namespace MWRender
         return mKeyframes->mTextKeys;
     }
 
+    const SceneUtil::KeyframeController* Animation::AnimSource::findController(std::string_view bone) const
+    {
+        for (const auto& [name, controller] : mKeyframes->mKeyframeControllers)
+            if (Misc::StringUtils::ciEqual(name, bone))
+                return controller;
+        return nullptr;
+    }
+
+    Animation::ControllerMap& Animation::getControllers(AnimSource& source, size_t blendMask)
+    {
+        if (!source.mControllerMaps.has_value())
+        {
+            source.mControllerMaps.emplace();
+            const NodeMap& nodeMap = getNodeMap();
+            for (const auto& [name, controller] : source.mKeyframes->mKeyframeControllers)
+            {
+                std::string bonename = Misc::StringUtils::lowerCase(name);
+                NodeMap::const_iterator found = nodeMap.find(bonename);
+                if (found == nodeMap.end())
+                {
+                    Log(Debug::Warning) << "Warning: addAnimSource: can't find bone '" + bonename << "' in "
+                                        << source.mBaseModel << " (referenced by " << source.mName << ")";
+                    continue;
+                }
+
+                const size_t boneMask = detectBlendMask(found->second, controller->getName());
+
+                // clone the controller, because each Animation needs its own ControllerSource
+                osg::ref_ptr<SceneUtil::KeyframeController> cloned
+                    = osg::clone(controller.get(), osg::CopyOp::SHALLOW_COPY);
+                cloned->setSource(mAnimationTimePtr[boneMask]);
+
+                (*source.mControllerMaps)[boneMask].emplace(std::move(bonename), std::move(cloned));
+            }
+        }
+        return (*source.mControllerMaps)[blendMask];
+    }
+
     void Animation::loadAdditionalAnimations(VFS::Path::NormalizedView model, const std::string& baseModel)
     {
         constexpr VFS::Path::NormalizedView meshes("meshes/");
@@ -719,10 +765,19 @@ namespace MWRender
         if (kfname.extension() == nif)
             kfname.changeExtension(kf);
 
+        const std::size_t sources = mAnimSources.size();
+
         addSingleAnimSource(kfname, baseModel);
 
         if (Settings::game().mUseAdditionalAnimSources)
             loadAdditionalAnimations(kfname, baseModel);
+
+        // Once for all the files, as it visits the whole model.
+        if (mAnimSources.size() != sources)
+        {
+            SceneUtil::AssignControllerSourcesVisitor assignVisitor(mAnimationTimePtr[0]);
+            mObjectRoot->accept(assignVisitor);
+        }
     }
 
     std::shared_ptr<Animation::AnimSource> Animation::addSingleAnimSource(
@@ -739,32 +794,8 @@ namespace MWRender
         std::shared_ptr<AnimSource> animsrc = std::make_shared<AnimSource>();
 
         animsrc->mKeyframes = std::move(keyframes);
-
-        const NodeMap& nodeMap = getNodeMap();
-        const auto& controllerMap = animsrc->mKeyframes->mKeyframeControllers;
-        for (SceneUtil::KeyframeHolder::KeyframeControllerMap::const_iterator it = controllerMap.begin();
-             it != controllerMap.end(); ++it)
-        {
-            std::string bonename = Misc::StringUtils::lowerCase(it->first);
-            NodeMap::const_iterator found = nodeMap.find(bonename);
-            if (found == nodeMap.end())
-            {
-                Log(Debug::Warning) << "Warning: addAnimSource: can't find bone '" + bonename << "' in " << baseModel
-                                    << " (referenced by " << kfname << ")";
-                continue;
-            }
-
-            osg::Node* node = found->second;
-
-            size_t blendMask = detectBlendMask(node, it->second->getName());
-
-            // clone the controller, because each Animation needs its own ControllerSource
-            osg::ref_ptr<SceneUtil::KeyframeController> cloned
-                = osg::clone(it->second.get(), osg::CopyOp::SHALLOW_COPY);
-            cloned->setSource(mAnimationTimePtr[blendMask]);
-
-            animsrc->mControllerMap[blendMask].insert(std::make_pair(bonename, cloned));
-        }
+        animsrc->mName = kfname;
+        animsrc->mBaseModel = baseModel;
 
         mAnimSources.push_back(animsrc);
 
@@ -772,31 +803,23 @@ namespace MWRender
         for (const std::string& group : mAnimSources.back()->getTextKeys().getGroups())
             mSupportedAnimations.insert(group);
 
-        SceneUtil::AssignControllerSourcesVisitor assignVisitor(mAnimationTimePtr[0]);
-        mObjectRoot->accept(assignVisitor);
-
         // Determine the movement accumulation bone if necessary
         if (!mAccumRoot)
         {
             // Priority matters! bip01 is preferred.
             static const std::initializer_list<std::string_view> accumRootNames = { "bip01", "root bone" };
+            const NodeMap& nodeMap = getNodeMap();
             NodeMap::const_iterator found = nodeMap.end();
             for (const std::string_view& name : accumRootNames)
             {
                 found = nodeMap.find(name);
                 if (found == nodeMap.end())
                     continue;
-                for (SceneUtil::KeyframeHolder::KeyframeControllerMap::const_iterator it = controllerMap.begin();
-                     it != controllerMap.end(); ++it)
+                if (animsrc->findController(name) != nullptr)
                 {
-                    if (Misc::StringUtils::ciEqual(it->first, name))
-                    {
-                        mAccumRoot = found->second;
-                        break;
-                    }
-                }
-                if (mAccumRoot)
+                    mAccumRoot = found->second;
                     break;
+                }
             }
         }
 
@@ -1180,7 +1203,7 @@ namespace MWRender
             animController->setPose(nullptr, nullptr);
             if (const auto& pose = active.mPose; pose && node != mAccumRoot)
             {
-                const auto& tracks = pose->mSource->mControllerMap[blendMask];
+                const auto& tracks = getControllers(*pose->mSource, blendMask);
                 if (const auto track = tracks.find(bone); track != tracks.end())
                     animController->setPose(track->second, std::shared_ptr<const float>(pose, &pose->mWeight));
             }
@@ -1233,11 +1256,11 @@ namespace MWRender
                 const AnimBlendStateData stateData
                     = { .mGroupname = active->second.mGroupname, .mStartKey = active->second.mStartKey };
 
-                for (AnimSource::ControllerMap::iterator it = animsrc->mControllerMap[blendMask].begin();
-                     it != animsrc->mControllerMap[blendMask].end(); ++it)
+                ControllerMap& controllers = getControllers(*animsrc, blendMask);
+                for (ControllerMap::iterator it = controllers.begin(); it != controllers.end(); ++it)
                 {
                     osg::ref_ptr<osg::Node> node = getNodeMap().at(
-                        it->first); // this should not throw, we already checked for the node existing in addAnimSource
+                        it->first); // this should not throw, we already checked for the node existing in getControllers
 
                     const bool useSmoothAnims = Settings::game().mSmoothAnimTransitions;
 
@@ -1426,15 +1449,8 @@ namespace MWRender
         float velocity = 0.0f;
         const SceneUtil::TextKeyMap& keys = (*animsrc)->getTextKeys();
 
-        const AnimSource::ControllerMap& ctrls = (*animsrc)->mControllerMap[0];
-        for (AnimSource::ControllerMap::const_iterator it = ctrls.begin(); it != ctrls.end(); ++it)
-        {
-            if (Misc::StringUtils::ciEqual(it->first, mAccumRoot->getName()))
-            {
-                velocity = calcAnimVelocity(keys, it->second, mAccumulate, groupname);
-                break;
-            }
-        }
+        if (const SceneUtil::KeyframeController* controller = (*animsrc)->findController(mAccumRoot->getName()))
+            velocity = calcAnimVelocity(keys, controller, mAccumulate, groupname);
 
         // If there's no velocity, keep looking
         if (!(velocity > 1.0f))
@@ -1447,15 +1463,9 @@ namespace MWRender
             {
                 const SceneUtil::TextKeyMap& keys2 = (*animiter)->getTextKeys();
 
-                const AnimSource::ControllerMap& ctrls2 = (*animiter)->mControllerMap[0];
-                for (AnimSource::ControllerMap::const_iterator it = ctrls2.begin(); it != ctrls2.end(); ++it)
-                {
-                    if (Misc::StringUtils::ciEqual(it->first, mAccumRoot->getName()))
-                    {
-                        velocity = calcAnimVelocity(keys2, it->second, mAccumulate, groupname);
-                        break;
-                    }
-                }
+                if (const SceneUtil::KeyframeController* controller
+                    = (*animiter)->findController(mAccumRoot->getName()))
+                    velocity = calcAnimVelocity(keys2, controller, mAccumulate, groupname);
             }
         }
 
