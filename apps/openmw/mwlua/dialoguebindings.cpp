@@ -133,9 +133,7 @@ namespace
             {
                 return nullptr;
             }
-            ESM::Dialogue::InfoContainer::const_iterator iter{ dialogueRecord.mInfo.cbegin() };
-            std::advance(iter, LuaUtil::fromLuaIndex(index));
-            return &(*iter);
+            return &dialogueRecord.mInfo[LuaUtil::fromLuaIndex(index)];
         };
         recordInfosBindingsClass[sol::meta_function::ipairs] = lua["ipairsForArray"].template get<sol::function>();
         recordInfosBindingsClass[sol::meta_function::pairs] = lua["ipairsForArray"].template get<sol::function>();

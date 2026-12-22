@@ -1,9 +1,8 @@
 #ifndef OPENMW_ESM_DIAL_H
 #define OPENMW_ESM_DIAL_H
 
-#include <list>
-#include <map>
 #include <string>
+#include <vector>
 
 #include "components/esm/defs.hpp"
 #include "components/esm/refid.hpp"
@@ -24,7 +23,7 @@ namespace ESM
 
     struct Dialogue
     {
-        using InfoContainer = std::list<DialInfo>;
+        using InfoContainer = std::vector<DialInfo>;
 
         constexpr static RecNameInts sRecordId = REC_DIAL;
         /// Return a string descriptor for this record type. Currently used for debugging / error logs only.
@@ -45,9 +44,6 @@ namespace ESM
         Type mType;
         InfoContainer mInfo;
         InfoOrder<DialInfo> mInfoOrder;
-
-        // Parameters: Info ID, (Info iterator, Deleted flag)
-        typedef std::map<ESM::RefId, std::pair<InfoContainer::iterator, bool>> LookupMap;
 
         void load(ESMReader& esm, bool& isDeleted);
         ///< Loads all sub-records of Dialogue record

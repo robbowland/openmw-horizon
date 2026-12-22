@@ -118,6 +118,6 @@ namespace ESM
     void Dialogue::setUp()
     {
         mInfoOrder.removeDeleted();
-        mInfoOrder.extractOrderedInfo(mInfo);
+        mInfo = mInfoOrder.takeOrderedInfo();
     }
 }

@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace ESM
 {
@@ -84,10 +85,13 @@ namespace ESM
             }
         }
 
-        void extractOrderedInfo(std::list<T>& info)
+        std::vector<T> takeOrderedInfo()
         {
-            info = mOrderedInfo;
+            std::vector<T> info(
+                std::make_move_iterator(mOrderedInfo.begin()), std::make_move_iterator(mOrderedInfo.end()));
+            mOrderedInfo.clear();
             mInfoPositions.clear();
+            return info;
         }
 
     private:
