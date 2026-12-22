@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -51,7 +54,7 @@ void ESM4::AcousticSpace::load(ESM4::Reader& reader)
                 reader.getFormId(mAmbientLoopSounds.emplace_back());
                 break;
             case ESM::fourCC("RDAT"):
-                reader.getFormId(mSoundRegion);
+                reader.getFormId(mRegion);
                 break;
             case ESM::fourCC("INAM"):
                 reader.get(mIsInterior);

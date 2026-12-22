@@ -1466,10 +1466,13 @@ namespace MWRender
         mSky->setMoonColour(false);
 
         notifyWorldSpaceChanged();
-        if (mObjectPaging)
-            mObjectPaging->clear();
-        if (mLandmarkPaging)
-            mLandmarkPaging->clear();
+        for (const auto& chunk : mWorldspaceChunks)
+        {
+            if (chunk.second.mObjectPaging != nullptr)
+                chunk.second.mObjectPaging->clear();
+            if (chunk.second.mLandmarkPaging != nullptr)
+                chunk.second.mLandmarkPaging->clear();
+        }
     }
 
     MWRender::Animation* RenderingManager::getAnimation(const MWWorld::Ptr& ptr)
@@ -2149,32 +2152,44 @@ namespace MWRender
     }
     bool RenderingManager::pagingEnableObject(int type, const MWWorld::ConstPtr& ptr, bool enabled)
     {
-        if (!ptr.isInCell() || !ptr.getCell()->isExterior() || !mObjectPaging)
+        if (!ptr.isInCell() || !ptr.getCell()->isExterior())
             return false;
+
+        WorldspaceChunkMgr& chunkMgr = getWorldspaceChunkMgr(ptr.getCell()->getCell()->getWorldSpace());
+        ObjectPaging* paging = chunkMgr.mObjectPaging.get();
+        if (!paging)
+            return false;
+
         const osg::Vec2i cell(ptr.getCell()->getCell()->getGridX(), ptr.getCell()->getCell()->getGridY());
-        bool rebuild = mObjectPaging->enableObject(
+        bool rebuild = paging->enableObject(
             type, ptr.getCellRef().getRefNum(), ptr.getCellRef().getPosition().asVec3(), cell, enabled);
-        if (mLandmarkPaging
-            && mLandmarkPaging->enableObject(
+        if (chunkMgr.mLandmarkPaging
+            && chunkMgr.mLandmarkPaging->enableObject(
                 type, ptr.getCellRef().getRefNum(), ptr.getCellRef().getPosition().asVec3(), cell, enabled))
             rebuild = true;
         if (rebuild)
         {
-            mTerrain->rebuildViews();
+            chunkMgr.mTerrain->rebuildViews();
             return true;
         }
         return false;
     }
     void RenderingManager::pagingBlacklistObject(int type, const MWWorld::ConstPtr& ptr)
     {
-        if (!ptr.isInCell() || !ptr.getCell()->isExterior() || !mObjectPaging)
+        if (!ptr.isInCell() || !ptr.getCell()->isExterior())
             return;
+
+        WorldspaceChunkMgr& chunkMgr = getWorldspaceChunkMgr(ptr.getCell()->getCell()->getWorldSpace());
+        ObjectPaging* paging = chunkMgr.mObjectPaging.get();
+        if (!paging)
+            return;
+
         ESM::RefNum refnum = ptr.getCellRef().getRefNum();
         if (!refnum.hasContentFile())
             return;
-        if (mObjectPaging->blacklistObject(type, refnum, ptr.getCellRef().getPosition().asVec3(),
+        if (paging->blacklistObject(type, refnum, ptr.getCellRef().getPosition().asVec3(),
                 osg::Vec2i(ptr.getCell()->getCell()->getGridX(), ptr.getCell()->getCell()->getGridY())))
-            mTerrain->rebuildViews();
+            chunkMgr.mTerrain->rebuildViews();
     }
     bool RenderingManager::pagingUnlockCache()
     {

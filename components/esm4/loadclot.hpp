@@ -1,4 +1,7 @@
 /*
+  This file is a modified version of cc9cii's work, and includes changes made by others
+  under OpenMW's license. The original copyright notice is preserved below.
+
   Copyright (C) 2016, 2018-2020 cc9cii
 
   This software is provided 'as-is', without any express or implied
@@ -65,7 +68,7 @@ namespace ESM4
 
         float mBoundRadius;
 
-        std::uint32_t mClothingFlags; // see Armor::ArmorFlags for the values
+        std::uint32_t mClothingFlags; // see Armor::ArmorFlags enums for the values
         ESM::FormId mScriptId;
         std::uint16_t mEnchantmentPoints;
         ESM::FormId mEnchantment;

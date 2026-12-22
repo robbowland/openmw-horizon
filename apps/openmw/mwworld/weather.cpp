@@ -661,13 +661,23 @@ namespace MWWorld
     {
         if (mInitial.empty())
         {
-            for (const Weather* weather : mShared)
-                mInitial.push_back(*weather);
+            // store initial state
+            mInitial.reserve(mShared.size());
+            for (Weather* weather : mShared)
+                mInitial.push_back(std::move(*weather));
+            mShared.clear();
+            mStatic.clear();
+            for (const Weather& weather : mInitial)
+                insertStatic(weather);
         }
-        mShared.clear();
-        mStatic.clear();
-        for (const Weather& weather : mInitial)
-            insertStatic(weather);
+        else
+        {
+            // We should use a regular Store implementation if we want new weathers at runtime
+            assert(mInitial.size() == mShared.size());
+            // restore initial state without invalidating pointers
+            for (const Weather& weather : mInitial)
+                mStatic[weather.mId] = weather;
+        }
     }
 
     const Weather* WeatherStore::search(ESM::RefId id) const
@@ -702,6 +712,8 @@ namespace MWWorld
 
     void WeatherStore::eraseStatic(ESM::RefId id)
     {
+        if (!mInitial.empty())
+            throw std::runtime_error("Called WeatherStore::eraseStatic post init");
         const auto found = mStatic.find(id);
         if (found == mStatic.end())
             return;
@@ -869,7 +881,9 @@ namespace MWWorld
     {
         MWWorld::ConstPtr player = MWMechanics::getPlayer();
 
-        if (!paused || mFastForward)
+        const bool skippingTime = paused && mFastForward;
+
+        if (!paused || skippingTime)
         {
             // Add new transitions when either the player's current external region changes.
             if (updateWeatherTime() || updateWeatherRegion(player.getCell()->getCell()->getRegion()))
@@ -1017,6 +1031,10 @@ namespace MWWorld
         mRendering.setSunColour(result.mSunColor, result.mSunColor, result.mGlareView * glareFade);
 
         mRendering.getSkyManager()->setWeather(result);
+
+        // Skipping time might change the weather every frame, let the loops catch up once it's over
+        if (skippingTime)
+            return;
 
         // Play sounds
         if (mPlayingAmbientSoundID != result.getAmbientLoopSoundID())

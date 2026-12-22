@@ -1145,6 +1145,8 @@ namespace MWMechanics
             }
             if (!hasHitKey)
             {
+                mAttackHitOnStartKey = true;
+
                 // State update doesn't expect the start key to be the hit key,
                 // so we have to do this early.
                 prepareHit();
@@ -1525,6 +1527,7 @@ namespace MWMechanics
             {
                 mAttackStrength = -1.f;
                 mReadyToHit = false;
+                mAttackHitOnStartKey = false;
 
                 // Randomize attacks for non-bipedal creatures
                 if (!cls.isBipedal(mPtr)
@@ -1573,6 +1576,7 @@ namespace MWMechanics
                         world->breakInvisibility(mPtr);
                         // Enchanted items by default do not use casting animations
                         world->castSpell(mPtr);
+                        mCanCast = false;
                         // Spellcasting animation needs to "play" for at least one frame to reset the aiming factor
                         animPlaying = true;
                         mUpperBodyState = UpperBodyState::Casting;
@@ -1773,6 +1777,28 @@ namespace MWMechanics
 
             if (mWeaponTypeId == ESM::WeaponType::PickProbe || isRandomAttackAnimation(mCurrentWeapon))
                 mUpperBodyState = UpperBodyState::AttackEnd;
+        }
+
+        // If the actor turns invisible (e.g. drink an invisibility potion), break invisibility when attacking or
+        // casting a spell.
+        // The invisibility break is delayed to allow the invisibility sound and VFX to play before the actor becomes
+        // visible. This is consistent with Morrowind.exe's behavior.
+        if (stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Invisibility).getMagnitude() > 0.f)
+        {
+            const bool projectileAttack = mAttackType == "shoot"
+                && (weapclass == ESM::WeaponType::Ranged || weapclass == ESM::WeaponType::Thrown);
+            const bool attackEndCanBreakInvisibility
+                = projectileAttack || (!mAttackHitOnStartKey && isRandomAttackAnimation(mCurrentWeapon));
+            const bool isAttacking = mReadyToHit
+                && (mUpperBodyState == UpperBodyState::AttackRelease
+                    || (mUpperBodyState == UpperBodyState::AttackEnd && (attackEndCanBreakInvisibility)));
+            const bool isCasting = mUpperBodyState == UpperBodyState::Casting && mCanCast;
+
+            mInvisibilityDelayedBreak = (isAttacking || isCasting);
+        }
+        else
+        {
+            mInvisibilityDelayedBreak = false;
         }
 
         if (mUpperBodyState == UpperBodyState::AttackRelease)
@@ -2004,6 +2030,13 @@ namespace MWMechanics
         osg::Vec3f movement(0.f, 0.f, 0.f);
         bool isMoving = false;
         float speed = 0.f;
+
+        // Break invisibility if the character is attacking or casting a spell while invisible.
+        if (mInvisibilityDelayedBreak)
+        {
+            world->breakInvisibility(mPtr);
+            mInvisibilityDelayedBreak = false;
+        }
 
         updateMagicEffects();
 
