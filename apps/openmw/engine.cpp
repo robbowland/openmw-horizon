@@ -591,12 +591,16 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         mWorld->updateFocusObject();
     }
 
+    // The scripts' update, the rays behind the sound and the culling run side by side: none of them changes the world.
+    mSoundManager->startTracing();
+
     // if there is a separate Lua thread, it starts the update now
     mLuaWorker->allowUpdate(statsEpoch, frameNumber, frameStats);
 
     mViewer->renderingTraversals();
 
     mLuaWorker->finishUpdate(statsEpoch, frameNumber, frameStats);
+    mSoundManager->finishTracing();
 
     // QA: OPENMW_LUA_PROFILE_LOG=<seconds> logs the Lua profiler table (the debug window's tab) at that interval.
     // Needs [Lua] lua profiler = true. The Lua state is idle here.

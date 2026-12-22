@@ -55,6 +55,9 @@ namespace MWSound
 
         Acoustics();
 
+        /// Whether the listener jumped since the last update (a door, a teleport, the start).
+        bool isElsewhere(const glm::vec3& listener) const;
+
         /// Traces the next segments and eases the reverb towards what they give. A jump of the listener (a door, a
         /// teleport) forgets the old place, traces a burst and takes the new reverb without easing.
         void update(const glm::vec3& listener, float duration);

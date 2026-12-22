@@ -459,6 +459,12 @@ namespace MWSound
         }
     }
 
+    bool Acoustics::isElsewhere(const glm::vec3& listener) const
+    {
+        return !mHaveListener
+            || (Misc::Convert::toOsg(listener) - mLastListener).length2() > sJumpDistance * sJumpDistance;
+    }
+
     void Acoustics::update(const glm::vec3& listenerPosition, float duration)
     {
         const osg::Vec3f listener = Misc::Convert::toOsg(listenerPosition);
@@ -476,7 +482,7 @@ namespace MWSound
             return;
         }
 
-        const bool jumped = !mHaveListener || (listener - mLastListener).length2() > sJumpDistance * sJumpDistance;
+        const bool jumped = isElsewhere(listenerPosition);
         mHaveListener = true;
         mLastListener = listener;
         if (jumped)

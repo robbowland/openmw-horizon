@@ -65,7 +65,7 @@ namespace MWSound
         constexpr float sSoundCullDistance = 2000.f;
         // occlusion tests (five rays each) per update, and how often a sound is tested again; a sound that was
         // blocked also traces its ways round (about 65 rays), of which fewer fit in an update
-        constexpr int sOcclusionTestsPerUpdate = 6;
+        constexpr std::size_t sOcclusionTestsPerUpdate = 6;
         constexpr int sBlockedTestsPerUpdate = 2;
         constexpr float sOcclusionInterval = 0.2f;
 
@@ -1209,7 +1209,10 @@ namespace MWSound
     {
         if (!sound.getUseEnv() || Settings::sound().mSoundOcclusion <= 0.0f)
             return;
-        sound.setOcclusion(mAcoustics.startOcclusion(mListenerPos, sound.getPosition(), emitter));
+        {
+            const std::lock_guard lock(mAcousticsMutex);
+            sound.setOcclusion(mAcoustics.startOcclusion(mListenerPos, sound.getPosition(), emitter));
+        }
         if (Acoustics::logging())
         {
             const glm::vec3& pos = sound.getPosition();
@@ -1244,8 +1247,7 @@ namespace MWSound
         return Settings::sound().mEnvironmentReverb > 0.0f ? mAcoustics.shelter() : 0.f;
     }
 
-    void SoundManager::updateOcclusion(
-        SoundBase& sound, const MWWorld::ConstPtr& emitter, float duration, int& budget, int& blockedBudget)
+    void SoundManager::updateOcclusion(SoundBase& sound, float duration)
     {
         if (!sound.getUseEnv())
             return;
@@ -1253,18 +1255,6 @@ namespace MWSound
         {
             sound.setOcclusion(Occlusion());
             return;
-        }
-        // sounds beyond their range are silent anyway
-        const float range = sound.getMaxDistance();
-        const bool blocked = sound.getOcclusionTarget().mBlocked > 0.0f;
-        if (budget > 0 && (!blocked || blockedBudget > 0) && sound.getOcclusionAge() >= sOcclusionInterval
-            && Misc::distance2(sound.getPosition(), mListenerPos) < range * range)
-        {
-            --budget;
-            if (blocked)
-                --blockedBudget;
-            sound.setOcclusionTarget(mAcoustics.occlusion(mListenerPos, sound.getPosition(), emitter));
-            mAcoustics.remember(mListenerPos, sound.getPosition(), sound.getOcclusionTarget());
         }
         sound.updateOcclusion(duration);
         // the room it reverberates in is heard from where it is heard
@@ -1276,6 +1266,108 @@ namespace MWSound
             if (distance > 1.0f)
                 mAcoustics.hearRoom(occlusion.mRoom, heard / distance, occlusion.mElsewhere * sound.getRealVolume());
         }
+    }
+
+    template <class Function>
+    void SoundManager::forEachActiveSound(Function&& function)
+    {
+        for (const auto& [ref, active] : mActiveSounds)
+            for (const SoundBufferRefPair& sound : active.mList)
+                function(*sound.first, MWWorld::ConstPtr(ref));
+        // speech is aimed at the head already
+        for (const auto& [ref, say] : mActiveSaySounds)
+            function(*say.mStream, MWWorld::ConstPtr());
+    }
+
+    std::vector<SoundManager::OcclusionTest> SoundManager::getOcclusionTests()
+    {
+        std::vector<OcclusionTest> tests;
+        if (Settings::sound().mSoundOcclusion <= 0.0f)
+            return tests;
+
+        int blockedBudget = sBlockedTestsPerUpdate;
+        const auto addIfDue = [&](SoundBase& sound, const MWWorld::ConstPtr& emitter) {
+            // sounds beyond their range are silent anyway
+            const float range = sound.getMaxDistance();
+            const bool blocked = sound.getOcclusionTarget().mBlocked > 0.0f;
+            if (tests.size() == sOcclusionTestsPerUpdate || (blocked && blockedBudget == 0) || !sound.getIs3D()
+                || !sound.getUseEnv() || sound.getOcclusionAge() < sOcclusionInterval
+                || Misc::distance2(sound.getPosition(), mListenerPos) >= range * range)
+                return;
+            if (blocked)
+                --blockedBudget;
+            tests.push_back({ &sound, sound.getPosition(), emitter, {} });
+        };
+        forEachActiveSound(addIfDue);
+        return tests;
+    }
+
+    void SoundManager::trace(float duration, std::vector<OcclusionTest>& tests)
+    {
+        {
+            const std::lock_guard lock(mAcousticsMutex);
+            mAcoustics.update(mListenerPos, duration);
+        }
+        for (OcclusionTest& test : tests)
+        {
+            const std::lock_guard lock(mAcousticsMutex);
+            test.mResult = mAcoustics.occlusion(mListenerPos, test.mPosition, test.mEmitter);
+            mAcoustics.remember(mListenerPos, test.mPosition, test.mResult);
+        }
+    }
+
+    class SoundManager::Tracing : public SceneUtil::WorkItem
+    {
+    public:
+        Tracing(SoundManager& manager, float duration, std::vector<OcclusionTest>&& tests)
+            : mManager(manager)
+            , mDuration(duration)
+            , mTests(std::move(tests))
+        {
+        }
+
+        void doWork() override
+        {
+            try
+            {
+                mManager.trace(mDuration, mTests);
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "Failed to trace sounds: " << e.what();
+            }
+        }
+
+        const std::vector<OcclusionTest>& getTests() const { return mTests; }
+
+    private:
+        SoundManager& mManager;
+        float mDuration;
+        std::vector<OcclusionTest> mTests;
+    };
+
+    void SoundManager::startTracing()
+    {
+        if (mTraceDuration == 0.0f)
+            return;
+        mTracing = std::make_shared<Tracing>(*this, mTraceDuration, getOcclusionTests());
+        mTraceDuration = 0.0f;
+        mTracingThread.addWorkItem(mTracing);
+    }
+
+    void SoundManager::finishTracing()
+    {
+        if (mTracing == nullptr)
+            return;
+        mTracing->waitTillDone();
+        // A script may have stopped a tested voice meanwhile, so only sounds still there are written to.
+        const std::vector<OcclusionTest>& tests = mTracing->getTests();
+        forEachActiveSound([&](SoundBase& sound, const MWWorld::ConstPtr&) {
+            const auto test = std::ranges::find(tests, &sound, &OcclusionTest::mSound);
+            if (test != tests.end())
+                sound.setOcclusionTarget(test->mResult);
+        });
+        mTracing = nullptr;
     }
 
     void SoundManager::updateSounds(float duration)
@@ -1318,11 +1410,12 @@ namespace MWSound
             const auto* cell = player.getCell()->getCell();
             mAcoustics.setOutdoors(cell->isExterior() || cell->isQuasiExterior());
         }
-        mAcoustics.update(mListenerPos, duration);
+        // In another place the old one's reverb and occlusions no longer count, so its first paths can't wait.
+        if (mAcoustics.isElsewhere(mListenerPos))
+            mAcoustics.update(mListenerPos, duration);
+        mTraceDuration = duration;
         if (const auto reverb = mAcoustics.takeReverbUpdate())
             mOutput->updateReverb(*reverb);
-        int occlusionBudget = sOcclusionTestsPerUpdate;
-        int blockedBudget = sBlockedTestsPerUpdate;
 
         updateMusic(duration);
 
@@ -1353,7 +1446,7 @@ namespace MWSound
                     }
 
                     cull3DSound(sound);
-                    updateOcclusion(*sound, ptr, duration, occlusionBudget, blockedBudget);
+                    updateOcclusion(*sound, duration);
                 }
 
                 if (!sound->updateFade(duration) || !mOutput->isSoundPlaying(sound))
@@ -1394,8 +1487,7 @@ namespace MWSound
                 }
 
                 cull3DSound(sound);
-                // aimed at the head already
-                updateOcclusion(*sound, MWWorld::ConstPtr(), duration, occlusionBudget, blockedBudget);
+                updateOcclusion(*sound, duration);
             }
 
             if (!sound->updateFade(duration) || !mOutput->isStreamPlaying(sound))
@@ -1671,6 +1763,7 @@ namespace MWSound
         for (StreamPtr& sound : mActiveTracks)
             mOutput->finishStream(sound.get());
         mActiveTracks.clear();
+        mTraceDuration = 0.0f;
         mLastWarmedCell = nullptr;
         mPlaybackPaused = false;
         std::fill(std::begin(mPausedSoundTypes), std::end(mPausedSoundTypes), 0);

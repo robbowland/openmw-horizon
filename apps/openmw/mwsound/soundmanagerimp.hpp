@@ -3,13 +3,16 @@
 
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include <components/fallback/fallback.hpp>
 #include <components/misc/objectpool.hpp>
 #include <components/misc/strings/algorithm.hpp>
+#include <components/sceneutil/workqueue.hpp>
 #include <components/settings/settings.hpp>
 
 #include <glm/vec3.hpp>
@@ -121,7 +124,23 @@ namespace MWSound
 
         RegionSoundSelector mRegionSoundSelector;
 
+        // A script's new sound tests its occlusion on the script thread, beside the tracing
+        std::mutex mAcousticsMutex;
         Acoustics mAcoustics;
+
+        // A playing sound to test again, and what the test gave
+        struct OcclusionTest
+        {
+            const SoundBase* mSound;
+            glm::vec3 mPosition;
+            MWWorld::ConstPtr mEmitter;
+            Occlusion mResult;
+        };
+        class Tracing;
+        std::shared_ptr<Tracing> mTracing;
+        SceneUtil::WorkQueue mTracingThread{ 1 };
+        // seconds the listener's paths have still to be traced for, 0 for none
+        float mTraceDuration = 0.0f;
 
         float mTimePassed;
 
@@ -139,10 +158,15 @@ namespace MWSound
 
         SoundPtr getSoundRef();
 
-        // Occlusion of a sound when it starts, and its later tests (a few each update, fewer of blocked sounds)
+        // Occlusion of a sound when it starts, and what its later tests gave
         void startOcclusion(SoundBase& sound, const MWWorld::ConstPtr& emitter);
-        void updateOcclusion(
-            SoundBase& sound, const MWWorld::ConstPtr& emitter, float duration, int& budget, int& blockedBudget);
+        void updateOcclusion(SoundBase& sound, float duration);
+        /// Calls a function with each playing sound in the world and the object whose own collision does not block it
+        template <class Function>
+        void forEachActiveSound(Function&& function);
+        /// The playing sounds due to be tested again (a few each update, fewer of blocked sounds)
+        std::vector<OcclusionTest> getOcclusionTests();
+        void trace(float duration, std::vector<OcclusionTest>& tests);
         StreamPtr getStreamRef();
 
         StreamPtr playVoice(DecoderPtr decoder, const glm::vec3& pos, bool playlocal);
@@ -323,6 +347,11 @@ namespace MWSound
         void resumePlayback() override;
 
         void update(float duration);
+
+        /// Traces the rays behind the reverb and the occlusion of the playing sounds on another thread. The world, and
+        /// which sounds play, must stay as they are until finishTracing, which gives the sounds their results.
+        void startTracing();
+        void finishTracing();
 
         void setListenerPosDir(
             const glm::vec3& pos, const glm::vec3& dir, const glm::vec3& up, bool underwater) override;
