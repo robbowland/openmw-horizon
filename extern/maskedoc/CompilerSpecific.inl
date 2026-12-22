@@ -91,12 +91,7 @@
 
 #else // x86: GCC / clang
 	#include <cpuid.h>
-#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
-	#include <malloc/malloc.h> // memalign
-#else
-	#include <malloc.h> // memalign
-#endif
-	#include <mm_malloc.h>
+	#include <stdlib.h>
 	#include <immintrin.h>
 	#include <new>
 
@@ -112,7 +107,9 @@
 
 	FORCE_INLINE void *aligned_alloc(size_t alignment, size_t size)
 	{
-		return memalign(alignment, size);
+		void *ptr = nullptr;
+		posix_memalign(&ptr, alignment, size);
+		return ptr;
 	}
 
 	FORCE_INLINE void aligned_free(void *ptr)
