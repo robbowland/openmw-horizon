@@ -31,12 +31,12 @@ namespace SceneUtil
         std::optional<BlendRule> findBlendingRule(
             std::string fromGroup, std::string fromKey, std::string toGroup, std::string toKey) const;
 
-        const std::vector<BlendRule>& getRules() const { return mRules; }
-
         static std::shared_ptr<AnimBlendRules> fromFile(const VFS::Manager* vfs, VFS::Path::NormalizedView yamlpath);
 
     private:
-        std::vector<BlendRule> mRules;
+        /// The rules of each file, the last file and its last rule taking priority. Copies share them: every animation
+        /// file with rules of its own adds them to the same general ones.
+        std::vector<std::shared_ptr<const std::vector<BlendRule>>> mLayers;
 
         inline bool fitsRuleString(const std::string_view str, const std::string_view ruleStr) const;
     };

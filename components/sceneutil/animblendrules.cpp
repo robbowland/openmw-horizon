@@ -42,7 +42,7 @@ namespace SceneUtil
     using BlendRule = AnimBlendRules::BlendRule;
 
     AnimBlendRules::AnimBlendRules(std::vector<BlendRule> rules)
-        : mRules(std::move(rules))
+        : mLayers{ std::make_shared<const std::vector<BlendRule>>(std::move(rules)) }
     {
     }
 
@@ -111,9 +111,8 @@ namespace SceneUtil
 
     void AnimBlendRules::addOverrideRules(const AnimBlendRules& overrideRules)
     {
-        auto rules = overrideRules.getRules();
-        // Concat the rules together, overrides added at the end since the bottom-most rule has the highest priority.
-        mRules.insert(mRules.end(), rules.begin(), rules.end());
+        // Overrides are added at the end since the bottom-most rule has the highest priority.
+        mLayers.insert(mLayers.end(), overrideRules.mLayers.begin(), overrideRules.mLayers.end());
     }
 
     inline bool AnimBlendRules::fitsRuleString(const std::string_view str, const std::string_view ruleStr) const
@@ -131,28 +130,31 @@ namespace SceneUtil
         Misc::StringUtils::lowerCaseInPlace(fromKey);
         Misc::StringUtils::lowerCaseInPlace(toGroup);
         Misc::StringUtils::lowerCaseInPlace(toKey);
-        for (auto rule = mRules.rbegin(); rule != mRules.rend(); ++rule)
+        for (auto layer = mLayers.rbegin(); layer != mLayers.rend(); ++layer)
         {
-            bool fromMatch = false;
-            bool toMatch = false;
-
-            // Pseudocode:
-            // If not a wildcard and found a wildcard
-            // starts with substr(0,wildcard)
-            if (fitsRuleString(fromGroup, rule->mFromGroup)
-                && (rule->mFromKey.empty() || fitsRuleString(fromKey, rule->mFromKey)))
+            for (auto rule = (*layer)->rbegin(); rule != (*layer)->rend(); ++rule)
             {
-                fromMatch = true;
-            }
+                bool fromMatch = false;
+                bool toMatch = false;
 
-            if ((fitsRuleString(toGroup, rule->mToGroup) || (rule->mToGroup == "$" && toGroup == fromGroup))
-                && (rule->mToKey.empty() || fitsRuleString(toKey, rule->mToKey)))
-            {
-                toMatch = true;
-            }
+                // Pseudocode:
+                // If not a wildcard and found a wildcard
+                // starts with substr(0,wildcard)
+                if (fitsRuleString(fromGroup, rule->mFromGroup)
+                    && (rule->mFromKey.empty() || fitsRuleString(fromKey, rule->mFromKey)))
+                {
+                    fromMatch = true;
+                }
 
-            if (fromMatch && toMatch)
-                return std::make_optional<BlendRule>(*rule);
+                if ((fitsRuleString(toGroup, rule->mToGroup) || (rule->mToGroup == "$" && toGroup == fromGroup))
+                    && (rule->mToKey.empty() || fitsRuleString(toKey, rule->mToKey)))
+                {
+                    toMatch = true;
+                }
+
+                if (fromMatch && toMatch)
+                    return std::make_optional<BlendRule>(*rule);
+            }
         }
 
         return std::nullopt;
