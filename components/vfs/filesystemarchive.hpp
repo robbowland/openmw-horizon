@@ -27,6 +27,8 @@ namespace VFS
 
         std::string getStem() const override;
 
+        std::optional<std::filesystem::path> getPath() const override { return mPath; }
+
     private:
         std::filesystem::path mPath;
     };

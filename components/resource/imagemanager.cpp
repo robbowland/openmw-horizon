@@ -1,9 +1,16 @@
 #include "imagemanager.hpp"
 
 #include <cassert>
+#include <cstring>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <utility>
+
 #include <osgDB/Registry>
 
 #include <components/debug/debuglog.hpp>
+#include <components/files/mappedfile.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/sceneutil/glextensions.hpp>
 #include <components/vfs/manager.hpp>
@@ -40,6 +47,42 @@ namespace
             data[3 * i + 2] = (255);
         }
         return warningImage;
+    }
+
+    /// An image whose pixels are the last bytes of a mapped file.
+    class MappedImage : public osg::Image
+    {
+    public:
+        MappedImage(const osg::Image& image, Files::MappedFile&& file)
+            : mFile(std::move(file))
+        {
+            const std::span<unsigned char> data = mFile.getData();
+            setFileName(image.getFileName());
+            setImage(image.s(), image.t(), image.r(), image.getInternalTextureFormat(), image.getPixelFormat(),
+                image.getDataType(), data.last(image.getTotalSizeInBytesIncludingMipmaps()).data(), NO_DELETE,
+                image.getPacking(), image.getRowLength());
+            setMipmapLevels(image.getMipmapLevels());
+            setOrigin(image.getOrigin());
+        }
+
+    private:
+        Files::MappedFile mFile;
+    };
+
+    /// Lets the pixels of an image come from its file when the file holds them as they are, which a DDS file usually
+    /// does. Once uploaded they are hardly read again, but they must stay readable: textures are shared by comparing
+    /// their images. As a view of the file they take no memory in the meantime.
+    osg::ref_ptr<osg::Image> mapPixels(osg::ref_ptr<osg::Image> image, const std::filesystem::path& path)
+    {
+        constexpr unsigned int minSize = 1 << 16;
+        const unsigned int size = image->getTotalSizeInBytesIncludingMipmaps();
+        if (size < minSize || !image->isDataContiguous())
+            return image;
+        Files::MappedFile file(path);
+        const std::span<unsigned char> data = file.getData();
+        if (data.size() < size || std::memcmp(data.last(size).data(), image->data(), size) != 0)
+            return image;
+        return new MappedImage(*image, std::move(file));
     }
 
     bool isS3TC(osg::Image* image)
@@ -209,6 +252,9 @@ namespace Resource
                 image->flipVertical();
                 image->setOrigin(osg::Image::TOP_LEFT);
             }
+
+            if (const std::optional<std::filesystem::path> file = mVFS->getPath(path))
+                image = mapPixels(std::move(image), *file);
 
             mCache->addEntryToObjectCache(path.value(), image);
             return image;

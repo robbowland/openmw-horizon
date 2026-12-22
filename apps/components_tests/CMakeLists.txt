@@ -71,6 +71,7 @@ file(GLOB UNITTEST_SRC_FILES
 
     files/conversiontests.cpp
     files/hash.cpp
+    files/testmappedfile.cpp
 
     toutf8/toutf8.cpp
 
