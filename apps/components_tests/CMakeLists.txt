@@ -113,6 +113,7 @@ file(GLOB UNITTEST_SRC_FILES
     sceneutil/testanimblendrules.cpp
     sceneutil/osgacontroller.cpp
     sceneutil/userdata.cpp
+    sceneutil/util.cpp
 
     bsa/testbsafile.cpp
     bsa/testcompressedbsafile.cpp

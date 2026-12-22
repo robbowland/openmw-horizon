@@ -27,6 +27,7 @@
 
 #include <components/misc/constants.hpp>
 #include <components/stereo/stereomanager.hpp>
+#include <components/terrain/heightcull.hpp>
 
 #include <components/nifosg/controller.hpp>
 
@@ -296,6 +297,10 @@ namespace MWRender
             camera->setCullMask(mNodeMask);
         }
 
+        bool isRenderingNeeded() const override { return mWaterCulling == nullptr || mWaterCulling->isVisible(); }
+
+        void setWaterCulling(Terrain::HeightCullCallback* waterCulling) { mWaterCulling = waterCulling; }
+
         void setInterior(bool isInterior)
         {
             mInterior = isInterior;
@@ -345,6 +350,7 @@ namespace MWRender
 
         osg::ref_ptr<ClipCullNode> mClipCullNode;
         osg::ref_ptr<osg::Node> mScene;
+        osg::ref_ptr<Terrain::HeightCullCallback> mWaterCulling;
         osg::Node::NodeMask mNodeMask;
         osg::Matrix mViewMatrix{ osg::Matrix::identity() };
         bool mInterior;
@@ -417,23 +423,17 @@ namespace MWRender
             ico->add(mWaterNode);
     }
 
-    void Water::setCullCallback(osg::Callback* callback)
+    void Water::setCullCallback(Terrain::HeightCullCallback* callback)
     {
         if (mCullCallback)
-        {
             mWaterNode->removeCullCallback(mCullCallback);
-            if (mReflection)
-                mReflection->removeCullCallback(mCullCallback);
-        }
 
         mCullCallback = callback;
 
         if (callback)
-        {
             mWaterNode->addCullCallback(callback);
-            if (mReflection)
-                mReflection->addCullCallback(callback);
-        }
+        if (mReflection)
+            mReflection->setWaterCulling(callback);
     }
 
     void Water::updateWaterMaterial()
@@ -466,8 +466,7 @@ namespace MWRender
             mReflection = new Reflection(rttSize, mInterior);
             mReflection->setWaterLevel(mTop);
             mReflection->setScene(mSceneRoot);
-            if (mCullCallback)
-                mReflection->addCullCallback(mCullCallback);
+            mReflection->setWaterCulling(mCullCallback);
             mParent->addChild(mReflection);
 
             mRipples = new Ripples(mResourceSystem);
