@@ -2939,9 +2939,7 @@ namespace MWMechanics
         // as it's extremely spread out (ActiveSpells, Spells, InventoryStore effects, etc...) so we do it here.
 
         // Stop any effects that are no longer active
-        std::vector<std::string_view> effects = mAnimation->getLoopingEffects();
-
-        for (std::string_view effectStr : effects)
+        for (const std::string& effectStr : mAnimation->getLoopingEffects())
         {
             auto effectId = ESM::RefId::deserializeText(effectStr);
 

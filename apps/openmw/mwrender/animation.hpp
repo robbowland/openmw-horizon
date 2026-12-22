@@ -16,6 +16,7 @@
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/sceneutil/textkeymap.hpp>
 
+#include <osg/MatrixTransform>
 #include <osg/observer_ptr>
 #include <components/sceneutil/util.hpp>
 #include <components/vfs/pathutil.hpp>
@@ -106,6 +107,25 @@ namespace MWRender
         std::string mEffectId;
         bool mLoop;
         std::string mBoneName;
+    };
+
+    class UpdateVfxCallback : public SceneUtil::NodeCallback<UpdateVfxCallback>
+    {
+    public:
+        UpdateVfxCallback(EffectParams& params)
+            : mFinished(false)
+            , mParams(params)
+            , mStartingTime(0)
+        {
+        }
+
+        bool mFinished;
+        EffectParams mParams;
+
+        void operator()(osg::Node* node, osg::NodeVisitor* nv);
+
+    private:
+        double mStartingTime;
     };
 
     class Animation
@@ -304,7 +324,19 @@ namespace MWRender
 
         osg::ref_ptr<RotateController> addRotateController(std::string_view bone);
 
-        bool mHasMagicEffects;
+        /// Magic effects added to the object, on the transforms that carry them.
+        struct AttachedEffect
+        {
+            osg::ref_ptr<osg::MatrixTransform> mTransform;
+            osg::ref_ptr<UpdateVfxCallback> mCallback;
+        };
+        std::vector<AttachedEffect> mEffects;
+
+        /// False once a new model or a removed part took the effect's bone away.
+        bool isAttached(const AttachedEffect& effect) const;
+
+        template <class Predicate>
+        void removeEffectsIf(Predicate&& predicate);
 
         osg::ref_ptr<SceneUtil::LightSource> mGlowLight;
         osg::ref_ptr<SceneUtil::GlowUpdater> mGlowUpdater;
@@ -442,7 +474,7 @@ namespace MWRender
 
         void removeEffect(std::string_view effectId);
         void removeEffects();
-        std::vector<std::string_view> getLoopingEffects() const;
+        std::vector<std::string> getLoopingEffects() const;
 
         // Add a spell casting glow to an object. From measuring video taken from the original engine,
         // the glow seems to be about 1.5 seconds except for telekinesis, which is 1 second.
@@ -635,25 +667,6 @@ namespace MWRender
 
         bool canBeHarvested() const override;
         void harvest(const MWWorld::Ptr& ptr) override;
-    };
-
-    class UpdateVfxCallback : public SceneUtil::NodeCallback<UpdateVfxCallback>
-    {
-    public:
-        UpdateVfxCallback(EffectParams& params)
-            : mFinished(false)
-            , mParams(params)
-            , mStartingTime(0)
-        {
-        }
-
-        bool mFinished;
-        EffectParams mParams;
-
-        void operator()(osg::Node* node, osg::NodeVisitor* nv);
-
-    private:
-        double mStartingTime;
     };
 }
 #endif

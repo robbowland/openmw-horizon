@@ -265,127 +265,6 @@ namespace
         std::vector<std::pair<osg::Node*, osg::Group*>> mFoundBones;
     };
 
-    class RemoveFinishedCallbackVisitor : public SceneUtil::RemoveVisitor
-    {
-    public:
-        bool mHasMagicEffects;
-
-        RemoveFinishedCallbackVisitor()
-            : RemoveVisitor()
-            , mHasMagicEffects(false)
-        {
-        }
-
-        void apply(osg::Node& node) override { traverse(node); }
-
-        void apply(osg::MatrixTransform& node) override
-        {
-            traverse(node);
-
-            osg::Callback* callback = node.getUpdateCallback();
-            if (callback)
-            {
-                // We should remove empty transformation nodes and finished callbacks here
-                MWRender::UpdateVfxCallback* vfxCallback = dynamic_cast<MWRender::UpdateVfxCallback*>(callback);
-                if (vfxCallback)
-                {
-                    if (vfxCallback->mFinished)
-                        mToRemove.emplace_back(node.asNode(), node.getParent(0));
-                    else
-                        mHasMagicEffects = true;
-                }
-            }
-        }
-
-        void apply(osg::Geometry&) override {}
-    };
-
-    class RemoveCallbackVisitor : public SceneUtil::RemoveVisitor
-    {
-    public:
-        bool mHasMagicEffects;
-
-        RemoveCallbackVisitor()
-            : RemoveVisitor()
-            , mHasMagicEffects(false)
-        {
-        }
-
-        RemoveCallbackVisitor(std::string_view effectId)
-            : RemoveVisitor()
-            , mHasMagicEffects(false)
-            , mEffectId(effectId)
-        {
-        }
-
-        void apply(osg::Node& node) override { traverse(node); }
-
-        void apply(osg::MatrixTransform& node) override
-        {
-            traverse(node);
-
-            osg::Callback* callback = node.getUpdateCallback();
-            if (callback)
-            {
-                MWRender::UpdateVfxCallback* vfxCallback = dynamic_cast<MWRender::UpdateVfxCallback*>(callback);
-                if (vfxCallback)
-                {
-                    bool toRemove = mEffectId == "" || vfxCallback->mParams.mEffectId == mEffectId;
-                    if (toRemove)
-                        mToRemove.emplace_back(node.asNode(), node.getParent(0));
-                    else
-                        mHasMagicEffects = true;
-                }
-            }
-        }
-
-        void apply(osg::Geometry&) override {}
-
-    private:
-        std::string_view mEffectId;
-    };
-
-    class FindVfxCallbacksVisitor : public osg::NodeVisitor
-    {
-    public:
-        std::vector<MWRender::UpdateVfxCallback*> mCallbacks;
-
-        FindVfxCallbacksVisitor()
-            : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
-        {
-        }
-
-        FindVfxCallbacksVisitor(std::string_view effectId)
-            : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
-            , mEffectId(effectId)
-        {
-        }
-
-        void apply(osg::Node& node) override { traverse(node); }
-
-        void apply(osg::MatrixTransform& node) override
-        {
-            osg::Callback* callback = node.getUpdateCallback();
-            if (callback)
-            {
-                MWRender::UpdateVfxCallback* vfxCallback = dynamic_cast<MWRender::UpdateVfxCallback*>(callback);
-                if (vfxCallback)
-                {
-                    if (mEffectId == "" || vfxCallback->mParams.mEffectId == mEffectId)
-                    {
-                        mCallbacks.push_back(vfxCallback);
-                    }
-                }
-            }
-            traverse(node);
-        }
-
-        void apply(osg::Geometry&) override {}
-
-    private:
-        std::string_view mEffectId;
-    };
-
     void assignBoneBlendCallbackRecursive(MWRender::BoneAnimBlendController* controller, osg::Node* parent, bool isRoot)
     {
         // Attempt to cast node to an osgAnimation::Bone
@@ -631,7 +510,6 @@ namespace MWRender
         , mUpperBodyYawRadians(0.f)
         , mLegsYawRadians(0.f)
         , mBodyPitchRadians(0.f)
-        , mHasMagicEffects(false)
         , mAlpha(1.f)
         , mActorFade(1.f)
         , mPlayScriptedOnly(false)
@@ -645,6 +523,7 @@ namespace MWRender
 
     Animation::~Animation()
     {
+        removeEffects();
         removeFromSceneImpl();
     }
 
@@ -2270,17 +2149,12 @@ namespace MWRender
             return;
 
         // Early out if we already have this effect
-        FindVfxCallbacksVisitor visitor(effectId);
-        mInsert->accept(visitor);
-
-        for (std::vector<UpdateVfxCallback*>::iterator it = visitor.mCallbacks.begin(); it != visitor.mCallbacks.end();
-             ++it)
-        {
-            UpdateVfxCallback* callback = *it;
-
-            if (loop && !callback->mFinished && callback->mParams.mLoop && callback->mParams.mBoneName == bonename)
-                return;
-        }
+        if (loop && std::ranges::any_of(mEffects, [&](const AttachedEffect& effect) {
+                const EffectParams& other = effect.mCallback->mParams;
+                return !effect.mCallback->mFinished && other.mLoop && other.mBoneName == bonename
+                    && (effectId.empty() || other.mEffectId == effectId) && isAttached(effect);
+            }))
+            return;
 
         EffectParams params;
         params.mModelName = model;
@@ -2348,14 +2222,14 @@ namespace MWRender
         params.mEffectId = effectId;
         params.mBoneName = bonename;
         params.mAnimTime = std::make_shared<EffectAnimationTime>();
-        trans->addUpdateCallback(new UpdateVfxCallback(params));
+        const osg::ref_ptr<UpdateVfxCallback> callback = new UpdateVfxCallback(params);
+        trans->addUpdateCallback(callback);
 
         SceneUtil::AssignControllerSourcesVisitor assignVisitor(
             std::shared_ptr<SceneUtil::ControllerSource>(params.mAnimTime));
         node->accept(assignVisitor);
 
-        // Notify that this animation has attached magic effects
-        mHasMagicEffects = true;
+        mEffects.push_back({ trans, callback });
 
         overrideFirstRootTexture(VFS::Path::toNormalized(texture), mResourceSystem, *node);
 
@@ -2383,12 +2257,32 @@ namespace MWRender
         }
     }
 
+    bool Animation::isAttached(const AttachedEffect& effect) const
+    {
+        const osg::Node* node = effect.mTransform;
+        while (node != mInsert && node->getNumParents() != 0)
+            node = node->getParent(0);
+        return node == mInsert;
+    }
+
+    template <class Predicate>
+    void Animation::removeEffectsIf(Predicate&& predicate)
+    {
+        std::erase_if(mEffects, [&](const AttachedEffect& effect) {
+            // Its bone went with the object's old model or with a removed part.
+            if (!isAttached(effect))
+                return true;
+            if (!predicate(*effect.mCallback))
+                return false;
+            effect.mTransform->getParent(0)->removeChild(effect.mTransform);
+            return true;
+        });
+    }
+
     void Animation::removeEffect(std::string_view effectId)
     {
-        RemoveCallbackVisitor visitor(effectId);
-        mInsert->accept(visitor);
-        visitor.remove();
-        mHasMagicEffects = visitor.mHasMagicEffects;
+        const std::string id(effectId); // it may be a removed effect's own
+        removeEffectsIf([&](const UpdateVfxCallback& effect) { return id.empty() || effect.mParams.mEffectId == id; });
     }
 
     void Animation::removeEffects()
@@ -2396,40 +2290,20 @@ namespace MWRender
         removeEffect("");
     }
 
-    std::vector<std::string_view> Animation::getLoopingEffects() const
+    std::vector<std::string> Animation::getLoopingEffects() const
     {
-        if (!mHasMagicEffects)
-            return {};
-
-        FindVfxCallbacksVisitor visitor;
-        mInsert->accept(visitor);
-
-        std::vector<std::string_view> out;
-
-        for (std::vector<UpdateVfxCallback*>::iterator it = visitor.mCallbacks.begin(); it != visitor.mCallbacks.end();
-             ++it)
-        {
-            UpdateVfxCallback* callback = *it;
-
-            if (callback->mParams.mLoop && !callback->mFinished)
-                out.push_back(callback->mParams.mEffectId);
-        }
+        std::vector<std::string> out;
+        for (const AttachedEffect& effect : mEffects)
+            if (effect.mCallback->mParams.mLoop && !effect.mCallback->mFinished && isAttached(effect))
+                out.push_back(effect.mCallback->mParams.mEffectId);
         return out;
     }
 
     void Animation::updateEffects()
     {
-        // We do not need to visit scene every frame.
-        // We can use a bool flag to check in spellcasting effect found.
-        if (!mHasMagicEffects)
-            return;
-
         // TODO: objects without animation still will have
         // transformation nodes with finished callbacks
-        RemoveFinishedCallbackVisitor visitor;
-        mInsert->accept(visitor);
-        visitor.remove();
-        mHasMagicEffects = visitor.mHasMagicEffects;
+        removeEffectsIf([](const UpdateVfxCallback& effect) { return effect.mFinished; });
     }
 
     bool Animation::upperBodyReady() const
