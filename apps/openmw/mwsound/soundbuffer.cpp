@@ -67,11 +67,11 @@ namespace MWSound
             const VFS::Path::Normalized folder = soundDir / VFS::Path::toNormalized(fileOrFolder);
             const VFS::Manager& vfs = *MWBase::Environment::get().getResourceSystem()->getVFS();
             std::vector<VFS::Path::Normalized> variations;
-            for (const VFS::Path::Normalized& path :
+            for (const VFS::Path::NormalizedView path :
                 vfs.getRecursiveDirectoryIterator(VFS::Path::NormalizedView(folder)))
             {
-                if (path.view().find('/', folder.size()) == std::string_view::npos && hasAudioExtension(path))
-                    variations.push_back(path);
+                if (path.value().find('/', folder.size()) == std::string_view::npos && hasAudioExtension(path))
+                    variations.emplace_back(path);
             }
             if (variations.empty())
                 return {};

@@ -218,9 +218,9 @@ namespace MWSound
             mWarmQueue = std::make_unique<WarmQueue>(*vfs, *mHeadCache);
             // Music is independent of cell changes.
             constexpr VFS::Path::NormalizedView musicDir("music/");
-            for (const VFS::Path::Normalized& name : vfs->getRecursiveDirectoryIterator(musicDir))
+            for (const VFS::Path::NormalizedView name : vfs->getRecursiveDirectoryIterator(musicDir))
                 if (hasAudioExtension(name))
-                    mWarmQueue->enqueueStreamed(name);
+                    mWarmQueue->enqueueStreamed(VFS::Path::Normalized(name));
         }
     }
 

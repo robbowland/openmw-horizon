@@ -1,8 +1,6 @@
 #ifndef OPENMW_COMPONENTS_VFS_RECURSIVEDIRECTORYITERATOR_H
 #define OPENMW_COMPONENTS_VFS_RECURSIVEDIRECTORYITERATOR_H
 
-#include <string>
-
 #include "filemap.hpp"
 #include "pathutil.hpp"
 
@@ -16,9 +14,9 @@ namespace VFS
         {
         }
 
-        const Path::Normalized& operator*() const { return mIt->first; }
+        Path::NormalizedView operator*() const { return mIt->first; }
 
-        const Path::Normalized* operator->() const { return &mIt->first; }
+        const Path::NormalizedView* operator->() const { return &mIt->first; }
 
         RecursiveDirectoryIterator& operator++()
         {

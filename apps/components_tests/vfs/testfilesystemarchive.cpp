@@ -1,12 +1,15 @@
 #include <components/testing/util.hpp>
 #include <components/vfs/filemap.hpp>
 #include <components/vfs/filesystemarchive.hpp>
+#include <components/vfs/manager.hpp>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -28,7 +31,7 @@ namespace VFS
             archive.listResources(files);
             std::vector<std::string> result;
             for (const auto& [path, file] : files)
-                result.push_back(path.value());
+                result.emplace_back(path.value());
             return result;
         }
 
@@ -61,6 +64,21 @@ namespace VFS
         {
             FileSystemArchive archive(mDir, { ".git/" });
             EXPECT_THAT(listResources(archive), ElementsAre(".ds_store", "music/.git", "music/track.mp3"));
+        }
+
+        TEST_F(VFSFileSystemArchiveTest, shouldOpenFileUnderItsNameOnDisk)
+        {
+            const std::filesystem::path path = mDir / "Music" / "Battle" / u8"Ald\u2019ruhn Theme.MP3";
+            std::filesystem::create_directories(path.parent_path());
+            std::ofstream(path) << "tune";
+            Manager vfs;
+            vfs.addArchive(std::make_unique<FileSystemArchive>(mDir, std::vector<std::string>{}));
+            vfs.buildIndex();
+            constexpr Path::NormalizedView name("music/battle/ald\u2019ruhn theme.mp3");
+            EXPECT_EQ(std::string(std::istreambuf_iterator<char>(*vfs.get(name)), {}), "tune");
+            ASSERT_TRUE(vfs.getPath(name).has_value());
+            EXPECT_TRUE(std::filesystem::equivalent(*vfs.getPath(name), path));
+            EXPECT_EQ(vfs.getStem(name), "Ald\u2019ruhn Theme");
         }
 
         TEST_F(VFSFileSystemArchiveTest, shouldMatchIgnoredNamesCaseInsensitively)

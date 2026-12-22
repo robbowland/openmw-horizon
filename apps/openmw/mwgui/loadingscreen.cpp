@@ -19,7 +19,6 @@
 #include <MyGUI_UString.h>
 
 #include <components/debug/debuglog.hpp>
-#include <components/misc/pathhelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/myguiplatform/myguirendermanager.hpp>
@@ -82,10 +81,10 @@ namespace MWGui
         };
 
         constexpr VFS::Path::NormalizedView splash("splash/");
-        for (const auto& name : mResourceSystem->getVFS()->getRecursiveDirectoryIterator(splash))
+        for (const VFS::Path::NormalizedView name : mResourceSystem->getVFS()->getRecursiveDirectoryIterator(splash))
         {
-            if (isSupportedExtension(Misc::getFileExtension(name)))
-                mSplashScreens.push_back(name);
+            if (isSupportedExtension(name.extension().value()))
+                mSplashScreens.emplace_back(name.value());
         }
         if (mSplashScreens.empty())
             Log(Debug::Warning) << "Warning: no splash screens found!";

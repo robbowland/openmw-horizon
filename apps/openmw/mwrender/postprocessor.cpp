@@ -13,7 +13,6 @@
 #include <osg/Texture3D>
 
 #include <components/files/conversion.hpp>
-#include <components/misc/pathhelpers.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/resource/scenemanager.hpp>
@@ -296,9 +295,9 @@ namespace MWRender
 
     void PostProcessor::populateTechniqueFiles()
     {
-        for (const auto& path : mVFS->getRecursiveDirectoryIterator(Fx::Technique::sSubdir))
+        for (const VFS::Path::NormalizedView path : mVFS->getRecursiveDirectoryIterator(Fx::Technique::sSubdir))
         {
-            std::string_view fileExt = Misc::getFileExtension(path);
+            std::string_view fileExt = path.extension().value();
             if (path.parent().parent().empty() && fileExt == Fx::Technique::sExt)
             {
                 mTechniqueFiles.emplace(path);

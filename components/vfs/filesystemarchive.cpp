@@ -53,8 +53,9 @@ namespace VFS
             {
                 const std::filesystem::path& filePath = entry.path();
                 const std::string proper = Files::pathToUnicodeString(filePath);
-                VFS::Path::Normalized searchable(std::string_view{ proper }.substr(prefix));
-                FileSystemArchiveFile file(filePath);
+                const std::string_view relative = std::string_view(proper).substr(prefix);
+                VFS::Path::Normalized searchable(relative);
+                FileSystemArchiveFile file(mPath, Files::pathFromUnicodeString(relative));
 
                 const auto inserted = mIndex.emplace(std::move(searchable), std::move(file));
                 if (!inserted.second)
@@ -97,24 +98,26 @@ namespace VFS
 
     // ----------------------------------------------------------------------------------
 
-    FileSystemArchiveFile::FileSystemArchiveFile(const std::filesystem::path& path)
-        : mPath(path)
+    FileSystemArchiveFile::FileSystemArchiveFile(
+        const std::filesystem::path& directory, std::filesystem::path&& relativePath)
+        : mDirectory(&directory)
+        , mRelativePath(std::move(relativePath))
     {
     }
 
     Files::IStreamPtr FileSystemArchiveFile::open()
     {
-        return Files::openConstrainedFileStream(mPath);
+        return Files::openConstrainedFileStream(*getPath());
     }
 
     std::filesystem::file_time_type FileSystemArchiveFile::getLastModified() const
     {
-        return std::filesystem::last_write_time(mPath);
+        return std::filesystem::last_write_time(*getPath());
     }
 
     std::string FileSystemArchiveFile::getStem() const
     {
-        return Files::pathToUnicodeString(mPath.stem());
+        return Files::pathToUnicodeString(mRelativePath.stem());
     }
 
 }

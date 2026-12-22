@@ -244,7 +244,7 @@ void readVFS(std::unique_ptr<VFS::Archive>&& archive, const std::filesystem::pat
     vfs.addArchive(std::move(archive));
     vfs.buildIndex();
 
-    for (const auto& name : vfs.getRecursiveDirectoryIterator())
+    for (const VFS::Path::NormalizedView name : vfs.getRecursiveDirectoryIterator())
     {
         readFile(archivePath, name.value(), &vfs, quiet);
     }

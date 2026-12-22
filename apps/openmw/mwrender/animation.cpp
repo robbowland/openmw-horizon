@@ -37,7 +37,6 @@
 #include <components/esm4/loadligh.hpp>
 
 #include <components/misc/constants.hpp>
-#include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
 
 #include <components/vfs/manager.hpp>
@@ -770,7 +769,7 @@ namespace MWRender
         path.replace(extensionStart, path.size() - extensionStart, "/");
 
         constexpr VFS::Path::ExtensionView kf("kf");
-        for (const VFS::Path::Normalized& name : mResourceSystem->getVFS()->getRecursiveDirectoryIterator(path))
+        for (const VFS::Path::NormalizedView name : mResourceSystem->getVFS()->getRecursiveDirectoryIterator(path))
             if (name.extension() == kf)
                 addSingleAnimSource(name, baseModel);
     }
@@ -2050,9 +2049,9 @@ namespace MWRender
         }
         animationPath.replace(animationPath.size() - 4, 4, "/");
 
-        for (const VFS::Path::Normalized& name : resourceSystem->getVFS()->getRecursiveDirectoryIterator(animationPath))
+        for (const VFS::Path::NormalizedView name : resourceSystem->getVFS()->getRecursiveDirectoryIterator(animationPath))
         {
-            if (Misc::getFileExtension(name) == "nif")
+            if (name.extension() == "nif")
                 loadBonesFromFile(node, name, resourceSystem);
         }
     }

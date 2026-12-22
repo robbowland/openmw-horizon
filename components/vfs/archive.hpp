@@ -13,7 +13,7 @@ namespace VFS
     public:
         virtual ~Archive() = default;
 
-        /// List all resources contained in this archive.
+        /// List all resources contained in this archive, which must outlive the map.
         virtual void listResources(FileMap& out) = 0;
 
         /// True if this archive contains the provided normalized file.

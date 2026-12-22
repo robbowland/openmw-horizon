@@ -74,14 +74,14 @@ namespace TestingOpenMW
 
     struct VFSTestData : public VFS::Archive
     {
-        VFS::FileMap mFiles;
+        std::map<VFS::Path::Normalized, VFS::File*, std::less<>> mFiles;
 
-        explicit VFSTestData(VFS::FileMap&& files)
-            : mFiles(std::move(files))
+        explicit VFSTestData(const VFS::FileMap& files)
+            : mFiles(files.begin(), files.end())
         {
         }
 
-        void listResources(VFS::FileMap& out) override { out = mFiles; }
+        void listResources(VFS::FileMap& out) override { out = VFS::FileMap(mFiles.begin(), mFiles.end()); }
 
         bool contains(VFS::Path::NormalizedView file) const override { return mFiles.contains(file); }
 

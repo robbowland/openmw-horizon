@@ -19,7 +19,8 @@ namespace VFS
     class FileSystemArchiveFile : public File
     {
     public:
-        FileSystemArchiveFile(const std::filesystem::path& path);
+        /// @param directory The archive's directory, which must outlive this.
+        FileSystemArchiveFile(const std::filesystem::path& directory, std::filesystem::path&& relativePath);
 
         Files::IStreamPtr open() override;
 
@@ -27,10 +28,11 @@ namespace VFS
 
         std::string getStem() const override;
 
-        std::optional<std::filesystem::path> getPath() const override { return mPath; }
+        std::optional<std::filesystem::path> getPath() const override { return *mDirectory / mRelativePath; }
 
     private:
-        std::filesystem::path mPath;
+        const std::filesystem::path* mDirectory;
+        std::filesystem::path mRelativePath;
     };
 
     class FileSystemArchive : public Archive
@@ -39,6 +41,8 @@ namespace VFS
         /// @param listener Gets the progress for every file found.
         FileSystemArchive(const std::filesystem::path& path, const std::vector<std::string>& ignoredNames,
             Loading::Listener* listener = nullptr);
+        FileSystemArchive(const FileSystemArchive&) = delete;
+        FileSystemArchive& operator=(const FileSystemArchive&) = delete;
 
         void listResources(FileMap& out) override;
 

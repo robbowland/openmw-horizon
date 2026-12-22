@@ -86,8 +86,8 @@ namespace VFS
             std::string buffer;
             for (auto& resource : mResources)
             {
-                std::string_view path = getUtf8(resource.mInfo->name(), buffer);
-                out[VFS::Path::Normalized(path)] = &resource;
+                const VFS::Path::Normalized path(getUtf8(resource.mInfo->name(), buffer));
+                out[*std::lower_bound(mFiles.begin(), mFiles.end(), path)] = &resource;
             }
         }
 
