@@ -227,6 +227,8 @@ namespace MWRender
 
         std::unordered_set<std::string_view> mSupportedAnimations;
         mutable std::vector<std::pair<std::string, MWWorld::MovementDirectionFlags>> mSupportedDirections;
+        /// The answers of getTextKeyTime until the sources change, as a fighter asks for the same keys every frame.
+        mutable std::map<std::string, float, std::less<>> mTextKeyTimes;
 
         osg::ref_ptr<osg::Group> mInsert;
         std::map<int, osg::NodePath> mNifRecordIndexToNodePath;

@@ -699,6 +699,7 @@ namespace MWRender
         mAnimSources.push_back(animsrc);
 
         mSupportedDirections.clear();
+        mTextKeyTimes.clear();
         for (const std::string& group : mAnimSources.back()->getTextKeys().getGroups())
             mSupportedAnimations.insert(group);
 
@@ -767,6 +768,7 @@ namespace MWRender
 
         mSupportedAnimations.clear();
         mSupportedDirections.clear();
+        mTextKeyTimes.clear();
         mAnimSources.clear();
 
         mAnimVelocities.clear();
@@ -827,18 +829,24 @@ namespace MWRender
 
     float Animation::getTextKeyTime(std::string_view textKey) const
     {
-        for (AnimSourceList::const_reverse_iterator iter(mAnimSources.rbegin()); iter != mAnimSources.rend(); ++iter)
-        {
-            const SceneUtil::TextKeyMap& keys = (*iter)->getTextKeys();
+        if (const auto found = mTextKeyTimes.find(textKey); found != mTextKeyTimes.end())
+            return found->second;
 
-            for (auto iterKey = keys.begin(); iterKey != keys.end(); ++iterKey)
+        const auto findTime = [&] {
+            for (AnimSourceList::const_reverse_iterator iter(mAnimSources.rbegin()); iter != mAnimSources.rend(); ++iter)
             {
-                if (iterKey->second.starts_with(textKey))
-                    return iterKey->first;
-            }
-        }
+                const SceneUtil::TextKeyMap& keys = (*iter)->getTextKeys();
 
-        return -1.f;
+                for (auto iterKey = keys.begin(); iterKey != keys.end(); ++iterKey)
+                {
+                    if (iterKey->second.starts_with(textKey))
+                        return iterKey->first;
+                }
+            }
+
+            return -1.f;
+        };
+        return mTextKeyTimes.emplace(textKey, findTime()).first->second;
     }
 
     void Animation::getTextKeyMaps(std::vector<const SceneUtil::TextKeyMap*>& out) const
