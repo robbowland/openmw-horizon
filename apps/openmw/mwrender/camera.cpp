@@ -97,14 +97,17 @@ namespace MWRender
         osg::Matrix worldMat = osg::computeLocalToWorld(nodepaths[0]);
         osg::Vec3d res = worldMat.getTrans();
         if (mMode != Mode::FirstPerson)
-        {
-            float height = mHeight * mHeightScale;
-            if (!mTrackingPtr.isEmpty() && mTrackingPtr.getClass().isNpc()
-                && mTrackingPtr.getClass().getCreatureStats(mTrackingPtr).isCrouched())
-                height = 2 * MWBase::Environment::get().getWorld()->getHalfExtents(mTrackingPtr).z() - 13.f;
-            res.z() += height;
-        }
+            res.z() += mHeight * mHeightScale * mPostureScale;
         return res;
+    }
+
+    void Camera::updatePostureScale(float duration)
+    {
+        float target = 1.f;
+        if (!mTrackingPtr.isEmpty() && mTrackingPtr.getClass().isNpc())
+            target = MWMechanics::heightRatio(mTrackingPtr.getClass().getCreatureStats(mTrackingPtr).getPosture());
+        // About as long as the clips take to blend from one height to the next.
+        mPostureScale += (target - mPostureScale) * (1.f - std::exp(-duration * 8.f));
     }
 
     osg::Vec3d Camera::getFocalPointOffset() const
@@ -152,7 +155,10 @@ namespace MWRender
         wm->showCrosshair(!wm->isGuiMode() && mShowCrosshair);
 
         if (!paused)
+        {
             updateFocalPointOffset(duration);
+            updatePostureScale(duration);
+        }
         updatePosition();
         mPosition = keepOffSurface(mPosition);
     }

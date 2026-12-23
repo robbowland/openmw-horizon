@@ -255,7 +255,7 @@ namespace MWPhysics
         mPtr.getClass().adjustScale(mPtr, scaleVec, false);
         mStandingHalfExtents = osg::componentMultiply(mOriginalHalfExtents, scaleVec);
         if (mPtr.getClass().isNpc())
-            scaleVec.z() *= MWMechanics::CreatureStats::heightRatio(mPtr.getClass().getCreatureStats(mPtr).getPosture());
+            scaleVec.z() *= MWMechanics::heightRatio(mPtr.getClass().getCreatureStats(mPtr).getPosture());
         mScale = scaleVec;
         mHalfExtents = osg::componentMultiply(mOriginalHalfExtents, scaleVec);
 

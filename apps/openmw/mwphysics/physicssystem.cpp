@@ -660,118 +660,154 @@ namespace MWPhysics
 
     namespace
     {
-        using Stats = MWMechanics::CreatureStats;
-        using Posture = Stats::Posture;
+        using MWMechanics::Posture;
 
-        bool isPursuingPlayer(const Stats& stats, const MWWorld::Ptr& ptr, const MWBase::World& game)
+        /// How much room there is around a person's body for a taller or lower one.
+        class BodyRoom
+        {
+        public:
+            BodyRoom(const Actor& actor, PhysicsTaskScheduler& scheduler, const btCollisionWorld* world)
+                : mActor(actor)
+                , mScheduler(scheduler)
+                , mWorld(world)
+                , mHalf(actor.getHalfExtents())
+                , mFloor(actor.getCollisionObject()->getWorldTransform().getOrigin().z() - mHalf.z())
+            {
+            }
+
+            /// Whether the body could be this tall where it is now, given that a lower one fits.
+            bool canRise(Posture from, Posture to) const
+            {
+                // A little thinner than the body, so that a wall it leans on is no ceiling.
+                const auto shape = makeShape(height(from), height(to), mHalf.x() - 1.f);
+                btCollisionObject body;
+                body.setCollisionShape(shape.get());
+                body.setWorldTransform(makeTransform(height(from), height(to)));
+                ContactTestResultCallback contacts(&body);
+                contacts.m_collisionFilterGroup = CollisionType_Actor;
+                contacts.m_collisionFilterMask = CollisionType_World | CollisionType_Door;
+                mScheduler.contactTest(&body, contacts);
+                return contacts.mResult.empty();
+            }
+
+            /// Whether the body could take its next step at this height. Lower than the knees the feet find their way.
+            bool fitsAhead(Posture posture, const osg::Vec3f& direction) const
+            {
+                constexpr float knees = 20.f;
+                constexpr float step = 38.f;
+                const auto shape = makeShape(knees, height(posture), mHalf.x());
+                const auto from = makeTransform(knees, height(posture));
+                auto to = from;
+                const auto ahead = Misc::Convert::toBullet(direction * step);
+                to.getOrigin() += ahead;
+                ActorConvexCallback hit(mActor.getCollisionObject(), -ahead, 0, mWorld);
+                hit.m_collisionFilterGroup = CollisionType_Actor;
+                hit.m_collisionFilterMask = CollisionType_World;
+                mScheduler.convexSweepTest(shape.get(), from, to, hit);
+                return !hit.hasHit();
+            }
+
+        private:
+            float height(Posture posture) const
+            {
+                return 2 * mActor.getStandingHalfExtents().z() * MWMechanics::heightRatio(posture);
+            }
+
+            std::unique_ptr<btConvexShape> makeShape(float bottom, float top, float radius) const
+            {
+                const btVector3 half(radius, radius, (top - bottom) / 2);
+                if (mActor.getCollisionShapeType() == DetourNavigator::CollisionShapeType::Cylinder)
+                    return std::make_unique<btCylinderShapeZ>(half);
+                return std::make_unique<btBoxShape>(half);
+            }
+
+            btTransform makeTransform(float bottom, float top) const
+            {
+                auto result = mActor.getCollisionObject()->getWorldTransform();
+                result.getOrigin().setZ(mFloor + (bottom + top) / 2);
+                return result;
+            }
+
+            const Actor& mActor;
+            PhysicsTaskScheduler& mScheduler;
+            const btCollisionWorld* mWorld;
+            osg::Vec3f mHalf;
+            float mFloor;
+        };
+
+        constexpr Posture lower(Posture posture)
+        {
+            return static_cast<Posture>(static_cast<int>(posture) + 1);
+        }
+
+        bool canChoosePosture(const Actor& actor, const MWMechanics::NpcStats& stats, const MWBase::World& world)
+        {
+            const auto& ptr = actor.getPtr();
+            if (!actor.getCollisionMode() || stats.isDead() || stats.isWerewolf())
+                return false;
+            const auto* animation = world.getAnimation(ptr);
+            if (!animation || !animation->hasAnimation("idlesneakdeep"))
+                return false;
+            const auto& race = ptr.get<ESM::NPC>()->mBase->mRace;
+            return !(world.getStore().get<ESM::Race>().find(race)->mData.mFlags & ESM::Race::Beast);
+        }
+
+        bool pursuesPlayer(const MWMechanics::NpcStats& stats, const MWWorld::Ptr& ptr, const MWBase::World& world)
         {
             MWWorld::Ptr target;
-            if (!stats.getAiSequence().getCombatTarget(target) || target != game.getPlayerConstPtr())
+            if (!stats.getAiSequence().getCombatTarget(target) || target != world.getPlayerConstPtr())
                 return false;
-
             const auto delta = target.getRefData().getPosition().asVec3() - ptr.getRefData().getPosition().asVec3();
             return std::abs(delta.z()) <= 32 && delta.length2() <= 260 * 260;
         }
 
-        Posture choosePosture(const Actor& actor, const Stats& stats, PhysicsTaskScheduler& scheduler,
-            const btCollisionWorld* world, const MWBase::World& game)
+        /// Hands and knees need both hands on the ground.
+        bool hasFreeHands(const MWMechanics::NpcStats& stats, const MWWorld::Ptr& ptr)
+        {
+            const auto& inventory = ptr.getClass().getInventoryStore(ptr);
+            const auto left = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+            return stats.getDrawState() == MWMechanics::DrawState::Nothing
+                && (left == inventory.end() || left->getType() != ESM::Light::sRecordId);
+        }
+
+        /// The tallest posture there is room for: never up into a ceiling, and as low as what is ahead asks for.
+        Posture choosePosture(const Actor& actor, const MWMechanics::NpcStats& stats, PhysicsTaskScheduler& scheduler,
+            const btCollisionWorld* collisionWorld, const MWBase::World& world)
         {
             const auto ptr = actor.getPtr();
-            const auto current = stats.getPosture();
-            const bool player = ptr == game.getPlayerConstPtr();
-            if (!actor.getCollisionMode() || stats.isDead())
+            const bool player = ptr == world.getPlayerConstPtr();
+            const bool wantsToGoLow = player ? stats.getStance(MWMechanics::CreatureStats::Stance_Sneak)
+                                             : stats.getAiSequence().isInCombat();
+            if (!wantsToGoLow && !stats.isCrouched() && (stats.hasPosture() || !player))
                 return Posture::Standing;
-            if (current == Posture::Standing && !(player ? stats.getStance(Stats::Stance_Sneak)
-                                                       : stats.getAiSequence().isInCombat()))
-                return Posture::Standing;
-
-            const auto* animation = game.getAnimation(ptr);
-            if (!animation || !animation->hasAnimation("idlesneakcrouch"))
+            if (!canChoosePosture(actor, stats, world))
                 return Posture::Standing;
 
-            const auto* race = MWBase::Environment::get().getESMStore()->get<ESM::Race>().find(ptr.get<ESM::NPC>()->mBase->mRace);
-            if ((race->mData.mFlags & ESM::Race::Beast) || ptr.getClass().getNpcStats(ptr).isWerewolf())
-                return Posture::Standing;
-
-            const bool onLand = !game.isSwimming(ptr) && !game.isFlying(ptr);
-            const bool sneaking = player && onLand && stats.getStance(Stats::Stance_Sneak)
-                && (actor.getOnGround() || stats.isCrouched());
-            const auto* body = actor.getCollisionObject();
-            const auto start = body->getWorldTransform();
-            const auto half = actor.getHalfExtents();
-            const float floor = start.getOrigin().z() - half.z();
-            const float height = 2 * actor.getOriginalHalfExtents().z() * ptr.getCellRef().getScale();
-            const float low = height * Stats::heightRatio(Posture::Crouching);
-            const float deep = height * Stats::heightRatio(Posture::Ducking);
-            const bool round = actor.getCollisionShapeType() == DetourNavigator::CollisionShapeType::Cylinder;
-            const auto canRiseTo = [&](float top) {
-                const float bottom = 2 * half.z();
-                const btVector3 size(half.x(), half.y(), (top - bottom) / 2);
-                auto head = start;
-                head.getOrigin().setZ(floor + bottom + size.z());
-                btCylinderShapeZ cylinder(size);
-                btBoxShape box(size);
-                btCollisionObject probe;
-                probe.setCollisionShape(round ? static_cast<btConvexShape*>(&cylinder) : &box);
-                probe.setWorldTransform(head);
-                ContactTestResultCallback contacts(&probe);
-                contacts.m_collisionFilterGroup = CollisionType_Actor;
-                contacts.m_collisionFilterMask = CollisionType_Default;
-                scheduler.contactTest(&probe, contacts);
-                return std::ranges::none_of(contacts.mResult, [&](const auto& c) { return c.mObject != ptr; });
-            };
-
-            Posture required = Posture::Standing;
-            if (current == Posture::Crawling && !canRiseTo(deep))
-                return Posture::Crawling;
-            if ((current == Posture::Crawling || current == Posture::Ducking) && !canRiseTo(low))
-                required = Posture::Ducking;
-            else if (sneaking || (stats.isCrouched() && !canRiseTo(height)))
-                required = Posture::Crouching;
+            const BodyRoom room(actor, scheduler, collisionWorld);
+            const auto current = stats.hasPosture() ? stats.getPosture() : Posture::Crawling;
+            const bool onLand = !world.isSwimming(ptr) && !world.isFlying(ptr);
+            const bool sneaking = player && wantsToGoLow && onLand && (actor.getOnGround() || stats.isCrouched());
+            auto posture = sneaking ? Posture::Crouching : Posture::Standing;
+            while (posture < current && !room.canRise(current, posture))
+                posture = lower(posture);
             if (!onLand || !actor.getOnGround() || stats.getKnockedDown())
-                return required;
-            if (player ? !sneaking : !isPursuingPlayer(stats, ptr, game))
-                return required;
+                return posture;
+            if (player ? !sneaking : !pursuesPlayer(stats, ptr, world))
+                return posture;
 
             const auto velocity = actor.getQueuedVelocity();
             osg::Vec3f direction(velocity.x(), velocity.y(), 0);
+            const float yaw = ptr.getRefData().getPosition().rot[2];
+            direction = osg::Quat(-yaw, osg::Vec3f(0, 0, 1)) * direction;
+            // Standing still in front of an opening keeps the height it was approached at.
             if (direction.normalize() < 1.f)
-                return required;
-            const auto yaw = ptr.getRefData().getPosition().rot[2];
-            const auto ahead = Misc::Convert::toBullet(osg::Quat(-yaw, osg::Vec3f(0, 0, 1)) * direction * 38.f);
-            const auto fits = [&](float top) {
-                const btVector3 size(half.x(), half.y(), (top - 2) / 2);
-                auto from = start;
-                from.getOrigin().setZ(floor + size.z() + 2);
-                auto to = from;
-                to.getOrigin() += ahead;
-                btCylinderShapeZ cylinder(size);
-                btBoxShape box(size);
-                ActorConvexCallback hit(body, -ahead, 0, world);
-                hit.m_collisionFilterGroup = CollisionType_Actor;
-                hit.m_collisionFilterMask = CollisionType_World;
-                scheduler.convexSweepTest(round ? static_cast<btConvexShape*>(&cylinder) : &box, from, to, hit);
-                return !hit.hasHit();
-            };
+                return stats.hasPosture() ? std::max(posture, current) : posture;
 
-            if (required == Posture::Standing && fits(height))
-                return required;
-            if (required != Posture::Ducking && fits(low))
-                return Posture::Crouching;
-            if (!animation->hasAnimation("idlesneakdeep"))
-                return required;
-            if (fits(deep))
-                return Posture::Ducking;
-            if (!player || stats.getDrawState() != MWMechanics::DrawState::Nothing
-                || !animation->hasAnimation("idlesneakcrawl"))
-                return required;
-            const auto& inventory = ptr.getClass().getInventoryStore(ptr);
-            const auto left = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
-            if (left != inventory.end() && left->getType() == ESM::Light::sRecordId)
-                return required;
-            if (fits(height * Stats::heightRatio(Posture::Crawling)))
-                return Posture::Crawling;
-            return required;
+            const auto lowest = player && hasFreeHands(stats, ptr) ? Posture::Crawling : Posture::Ducking;
+            for (auto next = posture; next <= lowest; next = lower(next))
+                if (room.fitsAhead(next, direction))
+                    return next;
+            return posture;
         }
     }
 
@@ -814,11 +850,11 @@ namespace MWPhysics
 
             if (ptr.getClass().isNpc())
             {
-                auto& npc = ptr.getClass().getCreatureStats(ptr);
-                const auto posture = choosePosture(*physicActor, npc, *mTaskScheduler, mCollisionWorld.get(), *world);
-                if (posture != npc.getPosture())
+                auto& npc = ptr.getClass().getNpcStats(ptr);
+                const auto before = npc.getPosture();
+                npc.setPosture(choosePosture(*physicActor, npc, *mTaskScheduler, mCollisionWorld.get(), *world));
+                if (npc.getPosture() != before)
                 {
-                    npc.setPosture(posture);
                     physicActor->updateScale();
                     mTaskScheduler->updateSingleAabb(physicActor, true);
                 }

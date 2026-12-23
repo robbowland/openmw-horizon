@@ -13,7 +13,6 @@
 #include "apps/openmw/mwbase/environment.hpp"
 #include "apps/openmw/mwbase/mechanicsmanager.hpp"
 #include "apps/openmw/mwbase/world.hpp"
-#include "apps/openmw/mwmechanics/combat.hpp"
 #include "apps/openmw/mwmechanics/npcstats.hpp"
 #include "apps/openmw/mwworld/class.hpp"
 #include "apps/openmw/mwworld/esmstore.hpp"
@@ -271,12 +270,6 @@ namespace MWLua
                     MWBase::Environment::get().getMechanicsManager()->setWerewolf(obj.ptr(), werewolf);
                 },
                 "setWerewolfAction");
-        };
-
-        npc["isAggressiveToPlayer"] = [](const LObject& npcObject, const LObject& player) {
-            verifyNpc(npcObject.ptr().getClass());
-            verifyPlayer(player);
-            return MWMechanics::isAggressive(npcObject.ptr(), player.ptr());
         };
 
         npc["getDisposition"] = [](const Object& o, const Object& player) -> int {

@@ -657,20 +657,16 @@ namespace MWMechanics
             if (state != CharState_IdleSneak && (state < CharState_SneakForward || state > CharState_SneakRight))
                 return {};
             const auto posture = ptr.getClass().getCreatureStats(ptr).getPosture();
-            if (posture == CreatureStats::Posture::Crawling)
+            if (posture == Posture::Crawling)
                 return "crawl";
-            if (posture == CreatureStats::Posture::Ducking)
-                return "deep";
-            if (posture == CreatureStats::Posture::Crouching)
-                return "crouch";
-            return {};
+            return posture == Posture::Ducking ? "deep" : "";
         }
 
         bool matchesPosture(std::string_view group, std::string_view suffix)
         {
             if (!suffix.empty())
                 return group.ends_with(suffix);
-            return !group.ends_with("deep") && !group.ends_with("crawl") && !group.ends_with("crouch");
+            return !group.ends_with("deep") && !group.ends_with("crawl");
         }
     }
 
@@ -2066,26 +2062,26 @@ namespace MWMechanics
 
     namespace
     {
-        bool runsIntoWall(const MWBase::World& world, const MWWorld::Ptr& ptr, const osg::Vec3f& movement, CreatureStats::Posture posture)
+        bool runsIntoWall(
+            const MWBase::World& world, const MWWorld::Ptr& ptr, const osg::Vec3f& movement, Posture posture)
         {
             const auto& position = ptr.getRefData().getPosition();
             const auto heading = Misc::rotateVec2f(osg::Vec2f(movement.x(), movement.y()), -position.rot[2]);
             const osg::Vec3f direction(heading.x(), heading.y(), 0);
             const auto half = world.getHalfExtents(ptr);
             const float radius = half.x();
-            const float low = 2 * half.z() * CreatureStats::heightRatio(CreatureStats::Posture::Ducking)
-                / CreatureStats::heightRatio(posture);
+            const float low = 2 * half.z() * heightRatio(Posture::Ducking) / heightRatio(posture);
             // The flat top of a crouched cylinder can catch a lip that a round probe misses.
             const auto head = position.asVec3() + osg::Vec3f(0, 0, low);
             const auto* rays = world.getRayCasting();
-            const auto lip = rays->castRay(head, head + direction * (radius + 2 * MWPhysics::sGroundOffset),
-                MWPhysics::CollisionType_World);
+            const auto lip = rays->castRay(
+                head, head + direction * (radius + 2 * MWPhysics::sGroundOffset), MWPhysics::CollisionType_World);
             if (lip.mHit && lip.mHitNormal * direction < -0.5f)
                 return true;
 
             const auto from = position.asVec3() + osg::Vec3f(0, 0, Constants::sStepSizeUp + radius);
-            const auto hit = rays->castSphere(from, from + direction * radius, radius,
-                MWPhysics::CollisionType_World, MWPhysics::CollisionType_Actor);
+            const auto hit = rays->castSphere(from, from + direction * radius, radius, MWPhysics::CollisionType_World,
+                MWPhysics::CollisionType_Actor);
             return hit.mHit && hit.mHitNormal * direction < -0.5f;
         }
     }
@@ -2139,12 +2135,14 @@ namespace MWMechanics
             bool flying = world->isFlying(mPtr);
             bool solid = world->isActorCollisionEnabled(mPtr);
             // Can't run and sneak while flying (see speed formula in Npc/Creature::getSpeed)
-            const auto& posture = cls.getCreatureStats(mPtr);
-            const bool sneak = (posture.getStance(CreatureStats::Stance_Sneak)
-                                   || posture.isCrouched())
-                && !flying && !inwater;
-            bool isrunning = cls.getCreatureStats(mPtr).getStance(MWMechanics::CreatureStats::Stance_Run) && !flying;
             CreatureStats& stats = cls.getCreatureStats(mPtr);
+            const bool sneak
+                = (stats.getStance(CreatureStats::Stance_Sneak) || stats.isCrouched()) && !flying && !inwater;
+            bool isrunning = stats.getStance(MWMechanics::CreatureStats::Stance_Run) && !flying;
+            // Hands on the ground hold nothing.
+            const bool crawling = stats.getPosture() == Posture::Crawling;
+            if (crawling)
+                stats.setDrawState(DrawState::Nothing);
             Movement& movementSettings = cls.getMovementSettings(mPtr);
 
             // Force Jump Logic
@@ -2564,15 +2562,15 @@ namespace MWMechanics
             if (!mSkipAnim)
             {
                 refreshCurrentAnims(idlestate, movestate, jumpstate, updateWeaponState());
-                const bool duck = idlestate == CharState_IdleSneak
-                    && stats.getPosture() == CreatureStats::Posture::Ducking;
-                updateIdleStormState(inwater || duck || stats.getPosture() == CreatureStats::Posture::Crawling);
-                const bool brace = duck && movestate == CharState_SneakForward && mUpperBodyState == UpperBodyState::None
-                    && stats.getDrawState() == DrawState::Nothing && !mAnimation->isPlaying("torch")
-                    && !isScriptedAnimPlaying() && mCurrentHit.empty() && !stats.getKnockedDown();
+                const bool duck = idlestate == CharState_IdleSneak && stats.getPosture() == Posture::Ducking;
+                updateIdleStormState(inwater || duck || crawling);
+                const bool brace = duck && movestate == CharState_SneakForward
+                    && mUpperBodyState == UpperBodyState::None && stats.getDrawState() == DrawState::Nothing
+                    && !mAnimation->isPlaying("torch") && !isScriptedAnimPlaying() && mCurrentHit.empty()
+                    && !stats.getKnockedDown();
                 if (brace && !mAnimation->isPlaying("duckbrace") && mAnimation->hasAnimation("duckbrace"))
-                    playBlendedAnimation("duckbrace", Priority_Storm, MWRender::BlendMask_RightArm, true,
-                        1.f, "start", "stop", 0.f, std::numeric_limits<uint32_t>::max(), true);
+                    playBlendedAnimation("duckbrace", Priority_Storm, MWRender::BlendMask_RightArm, true, 1.f, "start",
+                        "stop", 0.f, std::numeric_limits<uint32_t>::max(), true);
                 else if (!brace && mAnimation->isPlaying("duckbrace"))
                     mAnimation->disable("duckbrace");
             }

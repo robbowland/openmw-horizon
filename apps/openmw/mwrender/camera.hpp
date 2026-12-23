@@ -121,6 +121,7 @@ namespace MWRender
         osg::ref_ptr<const osg::Node> mTrackingNode;
         osg::Vec3d mTrackedPosition;
         float mHeightScale;
+        float mPostureScale = 1.f; // of the tracked height, for a body that crouches
         int mCollisionType;
 
         osg::ref_ptr<osg::Camera> mCamera;
@@ -170,6 +171,7 @@ namespace MWRender
         osg::Vec3d calculateFirstPersonPosition(const osg::Vec3d& trackedPosition) const;
         osg::Vec3d getFocalPointOffset() const;
         void updateFocalPointOffset(float duration);
+        void updatePostureScale(float duration);
         void updatePosition();
 
         osg::ref_ptr<osg::Callback> mUpdateCallback;

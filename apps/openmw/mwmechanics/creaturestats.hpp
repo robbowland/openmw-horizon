@@ -2,6 +2,7 @@
 #define GAME_MWMECHANICS_CREATURESTATS_H
 
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -11,6 +12,7 @@
 #include "aisetting.hpp"
 #include "drawstate.hpp"
 #include "magiceffects.hpp"
+#include "posture.hpp"
 #include "spells.hpp"
 #include "stat.hpp"
 
@@ -60,6 +62,7 @@ namespace MWMechanics
         bool mHitRecovery = false;
         bool mBlock = false;
         unsigned int mMovementFlags = 0;
+        std::optional<Posture> mPosture;
 
         float mFallHeight = 0.f;
 
@@ -233,26 +236,11 @@ namespace MWMechanics
 
         std::multimap<ESM::RefId, ESM::RefNum>& getSummonedCreatureMap(); // <Effect, summoned creature>
 
-        enum class Posture : unsigned { Standing = 0, Crouching = 64, Ducking = 128, Crawling = 192 };
-
-        static constexpr float heightRatio(Posture posture)
-        {
-            if (posture == Posture::Crawling)
-                return 60.f / 130.f;
-            if (posture == Posture::Ducking)
-                return 84.f / 130.f;
-            return posture == Posture::Crouching ? 96.f / 130.f : 1.f;
-        }
-
-        static constexpr unsigned sPostureMask = static_cast<unsigned>(Posture::Crouching)
-            | static_cast<unsigned>(Posture::Ducking);
-
-        Posture getPosture() const { return static_cast<Posture>(mMovementFlags & sPostureMask); }
+        Posture getPosture() const { return mPosture.value_or(Posture::Standing); }
+        /// False until the physics has seen how much room the body has where it was loaded: saves don't hold a posture.
+        bool hasPosture() const { return mPosture.has_value(); }
         bool isCrouched() const { return getPosture() != Posture::Standing; }
-        void setPosture(Posture posture)
-        {
-            mMovementFlags = (mMovementFlags & ~sPostureMask) | static_cast<unsigned>(posture);
-        }
+        void setPosture(Posture posture) { mPosture = posture; }
 
         enum Flag
         {
