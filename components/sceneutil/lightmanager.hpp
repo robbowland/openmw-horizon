@@ -275,8 +275,6 @@ namespace SceneUtil
         /// Not thread safe, it is the responsibility of the caller to stop/start threading on the viewer
         void updateMaxLights(int maxLights);
 
-        osg::ref_ptr<osg::Uniform> generateLightBufferUniform();
-
         // Whether to collect main scene camera points lights into a buffer to be later sent to postprocessing shaders
         void setCollectPPLights(bool enabled);
 
