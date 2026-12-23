@@ -195,7 +195,8 @@ float unshadowedLightRatio(float distance)
 #endif
 #if SHADOWS && @lampShadows != 1
 #if @limitShadowMapDistance
-    if (fade == 1.0)
+    // in the land's full shadow the maps can add nothing
+    if (fade == 1.0 || landShadowing <= 0.0)
         return landShadowing;
 #endif
     bool doneShadows = false;
