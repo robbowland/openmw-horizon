@@ -113,6 +113,22 @@ namespace MWRender::HandIk
             }
         }
 
+        TEST(HandIkSolverTest, fingersShouldTouchAWallBesideWithThePalmTurnedAsAsked)
+        {
+            for (const float side : { -1.f, 1.f })
+            {
+                Target target = makeTarget(osg::Vec3f(30.f * side, 36.f, 104.f), osg::Vec3f(-side, 0.f, 0.f));
+                target.mTouch = osg::Vec3f(15.f, 1.9f, 0.f);
+                target.mPalm = normalized(osg::Vec3f(0.65f * side, 0.3f, -0.65f));
+                target.mFingers = normalized(osg::Vec3f(0.3f * side, 0.7f, 0.65f));
+                const Arm posed = reach(makeArm(side < 0.f), target);
+                expectWhole(posed);
+                EXPECT_LT(miss(posed, target), 0.15f);
+                EXPECT_GT(posed.mHand * osg::Vec3f(0.f, 1.f, 0.f) * *target.mPalm, std::cos(30.f * sDegree));
+                EXPECT_GT(posed.mHand * osg::Vec3f(1.f, 0.f, 0.f) * *target.mFingers, std::cos(30.f * sDegree));
+            }
+        }
+
         TEST(HandIkSolverTest, elbowShouldHangBelowAReachingArm)
         {
             Target target;

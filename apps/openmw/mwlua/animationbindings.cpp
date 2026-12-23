@@ -100,9 +100,11 @@ namespace MWLua
             target.mPosition = *position;
             target.mTo = vector("to");
             target.mFollow = vector("follow");
+            target.mSwing = std::clamp(number("swing").value_or(0.f), 0.f, 1.f);
             target.mStick = std::max(number("stick").value_or(0.f), 0.f);
             target.mMeets = options.get_or("meets", false);
             target.mNormal = vector("normal");
+            target.mPalm = vector("palm");
             target.mFingers = vector("fingers");
             target.mElbow = vector("elbow");
             const std::string touch = options.get_or<std::string>("touch", "palm");
@@ -416,8 +418,10 @@ namespace MWLua
         //   pin       these are in the axes of the world all the same, and the object or bone carries them from there
         //   to        the hand slides along the line from position to here, level with
         //   follow    this point, from the shoulder in the actor's axes; without `to`, over the surface through position
+        //   swing     how much of the animation's own swing of the hand that point has, 0 (default) to 1
         //   stick     planted there: it stays where it came down until that point is this far on, then steps after it
         //   meets     the surface is on its way (a wall he runs at): the hand waits at that point until it is there
+        //   palm      where the palm faces, when it doesn't lie flat on the surface
         //   touch     what is put there: "palm" (default), "fingers", "grip" (the middle of what a closing hand holds) or
         //             "wrist"
         //   turn      0 (the animation's own wrist) to 1 (default: the palm on the surface, as far as a wrist turns)

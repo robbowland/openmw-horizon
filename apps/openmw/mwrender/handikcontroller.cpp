@@ -161,6 +161,8 @@ namespace MWRender
             target.mTo = *target.mTo * toFrame;
         if (target.mNormal)
             target.mNormal = osg::Matrix::transform3x3(*target.mNormal, toFrame);
+        if (target.mPalm)
+            target.mPalm = osg::Matrix::transform3x3(*target.mPalm, toFrame);
         if (target.mFingers)
             target.mFingers = osg::Matrix::transform3x3(*target.mFingers, toFrame);
         target.mPin = false;
@@ -211,6 +213,7 @@ namespace MWRender
         HandIk::Target& result = wanted.mTarget;
         result.mPosition = target.mPosition * *toModel;
         result.mNormal = direction(target.mNormal);
+        result.mPalm = direction(target.mPalm);
         result.mFingers = direction(target.mFingers);
         result.mElbow = target.mElbow;
         result.mTouch = touchingPart(target, mArms[side]);
@@ -270,17 +273,26 @@ namespace MWRender
         const HandTarget& target = *hand.mTarget;
         const osg::Vec3f x(1.f, 0.f, 0.f);
 
+        if (frame.mLeads)
+        {
+            const osg::Vec3f hangs = animated.mWrist - animated.mShoulder;
+            if (!hand.mAimed || hand.mWeight < 0.01f)
+                hand.mMiddle = hangs;
+            hand.mMiddle += (hangs - hand.mMiddle) * (1.f - std::exp(-frame.mDuration / 0.6f)); // over a step or so
+            hand.mSwing = hangs - hand.mMiddle;
+        }
+
         // where the last target would have the hand now
         std::optional<Wanted> previous;
         if (hand.mPrevious && frame.mLeads)
         {
-            previous = inModel(*hand.mPrevious, side, animated.mShoulder, frame);
+            previous = inModel(*hand.mPrevious, side, animated.mShoulder + hand.mSwing * hand.mPrevious->mSwing, frame);
             if (previous && hand.mPlanted)
                 previous->mTarget.mPosition = *hand.mPlanted * previous->mToModel;
             hand.mPlanted.reset();
         }
 
-        std::optional<Wanted> wanted = inModel(target, side, animated.mShoulder, frame);
+        std::optional<Wanted> wanted = inModel(target, side, animated.mShoulder + hand.mSwing * target.mSwing, frame);
         if (wanted)
         {
             plant(hand, *wanted, frame);
@@ -468,7 +480,8 @@ namespace MWRender
         static const bool log = std::getenv("OPENMW_HAND_IK_LOG") != nullptr;
         if (log && frame.mLeads)
         {
-            const auto wanted = inModel(*hand.mTarget, side, animated.mShoulder, frame);
+            const auto wanted
+                = inModel(*hand.mTarget, side, animated.mShoulder + hand.mSwing * hand.mTarget->mSwing, frame);
             const osg::Vec3f miss = touchingPart(*hand.mTarget, arm) * newHand - hand.mAt;
             const HandIk::Shape shape = HandIk::shapeOf(posed);
             Log(Debug::Info) << "HandIk " << mActor << (side == 0 ? " left" : " right") << " t " << mState->mTime

@@ -49,6 +49,7 @@ namespace MWRender::HandIk
         osg::Vec3f mTouch; // that part, in the hand's frame
         std::optional<osg::Vec3f> mFingertips; // where a wrist can't lay the palm flat, these stay out of the surface
         std::optional<osg::Vec3f> mNormal; // out of the surface: the palm lies against it
+        std::optional<osg::Vec3f> mPalm; // or faces this way, only its touching part on the surface
         std::optional<osg::Vec3f> mFingers; // where the fingers point; by default on from the forearm, and up a wall
         std::optional<osg::Vec3f> mElbow; // where the elbow points; by default down and a little out
         float mTurn = 1.f; // how much of the surface's wrist turn is taken
@@ -301,10 +302,11 @@ namespace MWRender::HandIk
 
             if (target.mNormal && target.mTurn > 0.f)
             {
-                osg::Vec3f fingers = across(target.mFingers ? *target.mFingers : forearm + up * 0.5f, *target.mNormal);
+                const osg::Vec3f palmFaces = target.mPalm.value_or(*target.mNormal * -1.f);
+                osg::Vec3f fingers = across(target.mFingers ? *target.mFingers : forearm + up * 0.5f, palmFaces);
                 if (fingers.normalize() < 1e-3f)
-                    fingers = normalized(across(elbow * -1.f, *target.mNormal));
-                const osg::Quat surface = axes(fingers, fingers ^ (*target.mNormal * -1.f));
+                    fingers = normalized(across(elbow * -1.f, palmFaces));
+                const osg::Quat surface = axes(fingers, fingers ^ palmFaces);
 
                 // the wrist's bend (side to side, and to the palm or the back) and the twist about the forearm
                 const osg::Quat bend = surface * straight.inverse() * neutral.inverse();

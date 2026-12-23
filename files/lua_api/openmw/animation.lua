@@ -362,12 +362,14 @@
 -- @type HandTarget
 -- @field openmw.util#Vector3 position The point touched.
 -- @field openmw.util#Vector3 normal (optional) Out of the surface: the palm lies against it. Without it the animation's own wrist stays.
+-- @field openmw.util#Vector3 palm (optional) Where the palm faces, when it doesn't lie flat on the surface: a wall right beside him he can only touch with the fingers, the palm ahead and down.
 -- @field openmw.util#Vector3 fingers (optional) Where the fingers point; by default on from the forearm, and up a wall.
 -- @field #any object (optional) What carries the target: a door, a beast, or the actor itself (its place and heading).
 -- @field #string bone (optional) A bone or attachment node: of the actor, or of `object`.
 -- @field #boolean pin (optional) With `object` or `bone`: the target is given in the axes of the world all the same, and is carried from where that is now.
 -- @field openmw.util#Vector3 to (optional) The hand slides along the line from `position` to here, level with `follow`.
 -- @field openmw.util#Vector3 follow (optional) A point measured from the shoulder. Without `to`, with a normal: the hand slides over the surface with it.
+-- @field #number swing (optional) With `follow`: how much of the animation's own swing of the hand that point has, from 0 (default) to 1: a hand that trails along a wall keeps time with the steps.
 -- @field #number stick (optional) With `follow`: the hand stays where it came down until that point is this many units on, then steps after it.
 -- @field #boolean meets (optional) With `follow` and `normal`: the surface is on its way, and the hand waits at that point until it is there.
 -- @field #string touch (optional) What touches: `'palm'` (default), `'fingers'`, `'grip'` (the middle of what a closing hand holds) or `'wrist'`.
