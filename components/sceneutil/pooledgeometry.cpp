@@ -198,10 +198,10 @@ namespace SceneUtil
                 gl.glGenBuffers(1, &mIndexBuffer);
                 mVertexArray->generateVertexArrayObject();
                 state.bindVertexArrayObject(mVertexArray);
-                create(GL_ARRAY_BUFFER, mVertexBuffer, size);
+                create(GL_ARRAY_BUFFER_ARB, mVertexBuffer, size);
                 for (std::size_t i = 0; i < format.size(); ++i)
                     readAttribute(format[i], offsets[i], state, gl);
-                create(GL_ELEMENT_ARRAY_BUFFER, mIndexBuffer, indexBytes);
+                create(GL_ELEMENT_ARRAY_BUFFER_ARB, mIndexBuffer, indexBytes);
                 state.unbindVertexArrayObject();
             }
 
@@ -233,20 +233,21 @@ namespace SceneUtil
             void write(const Place& place, const Vertices& vertices, const osg::Geometry::PrimitiveSetList& primitives)
             {
                 osg::GLExtensions& gl = *mVertexArray->_ext;
-                gl.glBindBuffer(GL_ARRAY_BUFFER, mVertexBuffer);
+                gl.glBindBuffer(GL_ARRAY_BUFFER_ARB, mVertexBuffer);
                 for (std::size_t i = 0; i < mStreams.size(); ++i)
-                    gl.glBufferSubData(GL_ARRAY_BUFFER, mStreams[i].mOffset + place.mFirstVertex * mStreams[i].mBytes,
+                    gl.glBufferSubData(GL_ARRAY_BUFFER_ARB,
+                        mStreams[i].mOffset + place.mFirstVertex * mStreams[i].mBytes,
                         place.mVertices * mStreams[i].mBytes, vertices.mArrays[i]->getDataPointer());
 
                 // Not bound as an element buffer, which would change the vertex array that is bound.
-                gl.glBindBuffer(GL_ARRAY_BUFFER, mIndexBuffer);
+                gl.glBindBuffer(GL_ARRAY_BUFFER_ARB, mIndexBuffer);
                 std::size_t offset = place.mFirstIndexByte;
                 for (const osg::ref_ptr<osg::PrimitiveSet>& set : primitives)
                 {
-                    gl.glBufferSubData(GL_ARRAY_BUFFER, offset, set->getTotalDataSize(), set->getDataPointer());
+                    gl.glBufferSubData(GL_ARRAY_BUFFER_ARB, offset, set->getTotalDataSize(), set->getDataPointer());
                     offset += getIndexBytes(*set);
                 }
-                gl.glBindBuffer(GL_ARRAY_BUFFER, 0);
+                gl.glBindBuffer(GL_ARRAY_BUFFER_ARB, 0);
             }
 
             void deleteGLObjects()
@@ -429,10 +430,14 @@ namespace SceneUtil
         std::vector<Draw> mDraws;
     };
 
-    PooledGeometry::PooledGeometry() = default;
+    PooledGeometry::PooledGeometry()
+        : mMeshes(1)
+    {
+    }
 
     PooledGeometry::PooledGeometry(const PooledGeometry& other, const osg::CopyOp& copyOp)
         : osg::Geometry(other, copyOp)
+        , mMeshes(1)
     {
     }
 

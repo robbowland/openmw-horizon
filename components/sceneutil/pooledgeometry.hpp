@@ -41,7 +41,7 @@ namespace SceneUtil
         void leavePool() const;
 
         // By graphics context. None while the mesh is drawn as an osg::Geometry.
-        mutable osg::buffered_object<osg::ref_ptr<PooledMesh>> mMeshes{ 1 };
+        mutable osg::buffered_object<osg::ref_ptr<PooledMesh>> mMeshes;
     };
 }
 
