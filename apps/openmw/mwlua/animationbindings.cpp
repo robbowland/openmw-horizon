@@ -106,6 +106,7 @@ namespace MWLua
             spring.mFrequency = number("frequency", 0.1f, 20.f, spring.mFrequency);
             spring.mDamping = number("damping", 0.f, 1.f, spring.mDamping);
             spring.mLag = number("lag", 0.f, 3.f, spring.mLag);
+            spring.mSink = number("sink", 0.f, 3.f, spring.mLag);
             spring.mLean = number("lean", 0.f, 1.f, spring.mLean);
             spring.mLevel = number("level", 0.f, 1.f, spring.mLevel);
             spring.mGive = number("give", 0.f, 100.f, spring.mGive);

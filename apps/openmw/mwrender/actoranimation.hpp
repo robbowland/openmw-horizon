@@ -94,6 +94,7 @@ namespace MWRender
 
         /// local: give a bone weight, or take it away again (BoneSpring).
         void setBoneSpring(std::string_view bone, const std::optional<BoneSpring>& spring);
+        void setWalkVelocity(const osg::Vec2f& velocity) override { mWalkVelocity = velocity; }
         /// local: takes every spring and the body's shift away (the scripts that set them are gone)
         void releaseBoneSprings();
         /// local: move the body over feet that stay planted; model space, units, eased over about `seconds`.
@@ -170,6 +171,7 @@ namespace MWRender
         std::shared_ptr<PostureState> mPostureState;
         osg::ref_ptr<PostureController> mPosture;
         osg::ref_ptr<BoneSprings> mSprings;
+        osg::Vec2f mWalkVelocity;
         std::size_t mSpringLegs = 0; // the legs foot IK knew of when the springs were bound to the skeleton
         FootIkKind mFootIkKind = FootIkKind::None;
         std::vector<osg::Vec3f> mFootIkHints; // each leg's bend, from its animation

@@ -256,6 +256,8 @@
 --   * `damping` - a number 0 to 1; 1 comes back without passing the pose, 0.3 passes it a few times (default: 0.6).
 --   * `lag` - a number; how far it is left behind when what carries it speeds up, stops or turns: 0 not at all, 1 like
 --     something hanging free (default: 1).
+--   * `sink` - a number; the same for speeding up and stopping upwards or downwards, as in a leap or a landing (default:
+--     as `lag`).
 --   * `lean` - a number 0 to 1; how far it turns the way the actor speeds up, or into a turn, for as long as that lasts:
 --     the share of the angle that would balance it (default: 0).
 --   * `level` - a number 0 to 1; how much of the swing of the bones that carry it this bone takes back, as a head does

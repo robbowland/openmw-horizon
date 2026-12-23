@@ -600,6 +600,8 @@ namespace MWRender
         virtual float getLegsYawRadians() const { return mLegsYawRadians; }
         virtual void setBodyPitchRadians(float v) { mBodyPitchRadians = v; }
         virtual float getBodyPitchRadians() const { return mBodyPitchRadians; }
+        /// local: how fast the actor means to walk (x right, y ahead), without the surge of each step that the clip adds.
+        virtual void setWalkVelocity(const osg::Vec2f& velocity) {}
 
         virtual void setAccurateAiming(bool enabled) {}
 

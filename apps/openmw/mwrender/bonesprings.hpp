@@ -12,6 +12,7 @@
 
 #include <osg/Matrix>
 #include <osg/MatrixTransform>
+#include <osg/Vec2f>
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
 
@@ -29,6 +30,7 @@ namespace MWRender
         float mFrequency = 2.f; // swings a second
         float mDamping = 0.6f; // 1 comes back without passing the pose
         float mLag = 1.f; // 0-1
+        float mSink = 1.f; // the same, up and down
         float mLean = 0.f; // 0-1
         float mLevel = 0.f; // 0-1
         float mGive = 1.f;
@@ -42,10 +44,10 @@ namespace MWRender
     };
 
     /// Weight for any bone. Springs start each frame from the pose that the animation, posture and foot IK left: a
-    /// body leans into a start or a turn, arms and tails trail and swing past, a landing sinks into the knees and a blow
-    /// shakes what it hits. The feet then go back where they were, and so does the second hand on a two-handed grip.
-    /// Runs on the bone all the others hang from, before (so outside) foot IK's callback. Kept while controllers are
-    /// rebuilt: a swing outlives the clip it started in.
+    /// body leans into a start or a turn, arms and tails trail and swing past, a landing sinks into the knees and a
+    /// blow shakes what it hits. The feet then go back where they were, and so does the second hand on a two-handed
+    /// grip. Runs on the bone all the others hang from, before (so outside) foot IK's callback. Kept while controllers
+    /// are rebuilt: a swing outlives the clip it started in.
     class BoneSprings : public SceneUtil::NodeCallback<BoneSprings>
     {
     public:
@@ -93,6 +95,9 @@ namespace MWRender
             mOnGround = onGround;
         }
 
+        /// How fast the actor means to walk; world space. The clip's own surge at each step is not a start or a stop.
+        void setWalk(const osg::Vec2f& velocity) { mWalk = velocity; }
+
         void operator()(osg::Node* node, osg::NodeVisitor* nv);
 
     private:
@@ -117,6 +122,7 @@ namespace MWRender
             osg::Vec3f mTurnSpeed;
             osg::Vec3f mMove;
             osg::Vec3f mMoveSpeed;
+            float mSlack = 0.f; // 1 just struck, when the muscles give, to 0
             Carrier mCarrier; // the parent bone, for a spring that follows it
             osg::Vec3f mWeightAt; // in the bone's own frame
             std::size_t mGroup = 0;
@@ -179,7 +185,7 @@ namespace MWRender
         void readShownPose();
         int addJoint(osg::MatrixTransform* node);
         int findSwing(const std::string& bone) const;
-        const osg::Matrix& getParent(const Joint& joint, const osg::Matrix Joint::*space) const;
+        const osg::Matrix& getParent(const Joint& joint, const osg::Matrix Joint::* space) const;
         osg::Matrix between(int child, int ancestor) const;
 
         std::map<std::string, Swing> mSwings; // by bone name
@@ -194,14 +200,15 @@ namespace MWRender
         bool mNear = true;
         bool mOnGround = true;
 
-        Carrier mActor; // its height counts falls and jumps only
-        double mHeight = 0.0;
+        osg::Vec2f mWalk;
+        osg::Matrix mWorld; // the model root's, its height counting falls and jumps only
+        Carrier mActor; // the same, but moved as the actor means to walk
+        osg::Vec3d mWalked;
         double mRealHeight = 0.0;
         float mTurnRate = 0.f; // of the actor, radians a second
         float mTurnJolt = 0.f;
         osg::Vec3d mSmoothVelocity; // the actor's
         osg::Vec3f mPull; // the actor's smoothed acceleration along the ground, in g; model space
-        osg::Vec3f mBalance; // the turn that would balance it: the body's axis along the sum of that and gravity
         double mLastTime = -1.0;
         bool mSettled = true;
     };

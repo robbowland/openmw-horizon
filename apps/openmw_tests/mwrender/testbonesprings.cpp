@@ -114,6 +114,7 @@ namespace MWRender
                 {
                     mTime += frame;
                     mPosition += velocity * frame;
+                    mSprings->setWalk(osg::Vec2f(velocity.x(), velocity.y()));
                     mActor->setMatrix(osg::Matrix::translate(mPosition));
                     mStamp->setSimulationTime(mTime);
                     mActor->accept(mVisitor);
@@ -164,6 +165,20 @@ namespace MWRender
             EXPECT_LT(place("bip01 head").y(), upright - 1.f);
             move(osg::Vec3f(), 4.f);
             expectPose(0.f);
+        }
+
+        TEST_F(BoneSpringsTest, surgeOfEachStepIsNoStart)
+        {
+            BoneSpring trunk = makeTrunk();
+            setSpring("bip01 spine", trunk);
+            move(osg::Vec3f(0.f, sWalk, 0.f), 2.f);
+            const float upright = place("bip01 head").y();
+            for (int i = 0; i < 120; ++i)
+            {
+                mPosition.y() += std::sin(i * 0.2) * 1.5;
+                move(osg::Vec3f(0.f, sWalk, 0.f), 1.f / 60.f);
+                ASSERT_NEAR(place("bip01 head").y(), upright, 0.01f);
+            }
         }
 
         TEST_F(BoneSpringsTest, whatLagsIsLeftBehindAndSwingsPast)
@@ -228,7 +243,8 @@ namespace MWRender
         {
             BoneSpring hips;
             hips.mFollowsBone = false;
-            hips.mLag = 0.3f;
+            hips.mLag = 0.f;
+            hips.mSink = 0.3f;
             hips.mShift = 12.f;
             hips.mLimit = 0.f;
             setSpring("bip01 pelvis", hips);
@@ -327,6 +343,19 @@ namespace MWRender
             EXPECT_NEAR(place("bip01 head").y() - before.y(), -0.5f, 0.05f);
             move(osg::Vec3f(), 4.f);
             expectPose(0.f);
+        }
+
+        TEST_F(BoneSpringsTest, blowOnOneShoulderTwistsTheTrunk)
+        {
+            mSprings->setSpring("bip01 spine", makeTrunk());
+            setSpring("bip01 spine1", makeTrunk());
+            move(osg::Vec3f(), 0.5f);
+            const osg::Vec3f struck = place("bip01 r upperarm");
+            const osg::Vec3f other = place("bip01 l upperarm");
+            mSprings->push(osg::Vec3f(0.f, -200.f, 0.f), osg::Vec3f(mPosition) + struck);
+            move(osg::Vec3f(), 0.05f);
+            EXPECT_LT(place("bip01 r upperarm").y(), struck.y() - 2.f);
+            EXPECT_GT(place("bip01 l upperarm").y(), other.y());
         }
 
         TEST_F(BoneSpringsTest, lentSpringGoesOnceSettled)

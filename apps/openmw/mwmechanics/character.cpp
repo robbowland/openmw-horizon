@@ -2219,6 +2219,7 @@ namespace MWMechanics
 
             if (isKnockedOut() || isKnockedDown() || isRecovery() || isScriptedAnimPlaying())
                 vec = osg::Vec3f();
+            mAnimation->setWalkVelocity(osg::Vec2f(vec.x(), vec.y()));
 
             CharacterState movestate = CharState_None;
             CharacterState idlestate = CharState_None;

@@ -27,6 +27,7 @@
 #include <components/sceneutil/lightutil.hpp>
 #include <components/sceneutil/visitor.hpp>
 
+#include <components/misc/mathutil.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/strings/lower.hpp>
 
@@ -868,8 +869,7 @@ namespace MWRender
         for (const auto& [name, state] : mStates)
             for (std::size_t group = 0; group < sNumBlendMasks; ++group)
                 if (state.blendMaskContains(group))
-                    priorities[group]
-                        = std::max(priorities[group], state.mPriority[static_cast<BoneGroup>(group)]);
+                    priorities[group] = std::max(priorities[group], state.mPriority[static_cast<BoneGroup>(group)]);
         mSprings->setClipPriorities(priorities);
         root->addUpdateCallback(mSprings);
         mActiveControllers.emplace_back(root, mSprings);
@@ -880,9 +880,10 @@ namespace MWRender
         if (!mSprings || !mSprings->isNeeded())
             return;
         bindBoneSprings();
-        const osg::Vec3f away = mPtr.getRefData().getPosition().asVec3()
-            - MWMechanics::getPlayer().getRefData().getPosition().asVec3();
+        const osg::Vec3f away
+            = mPtr.getRefData().getPosition().asVec3() - MWMechanics::getPlayer().getRefData().getPosition().asVec3();
         mSprings->setPlace(away.length2() < 2500.f * 2500.f, MWBase::Environment::get().getWorld()->isOnGround(mPtr));
+        mSprings->setWalk(Misc::rotateVec2f(mWalkVelocity, -mPtr.getRefData().getPosition().rot[2]));
     }
 
     void ActorAnimation::bindBoneSprings()
