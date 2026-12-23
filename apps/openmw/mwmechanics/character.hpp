@@ -9,6 +9,8 @@
 
 #include "../mwrender/animation.hpp"
 
+#include "plantedfeet.hpp"
+
 namespace MWWorld
 {
     class InventoryStore;
@@ -192,6 +194,7 @@ namespace MWMechanics
         float mTurnAnimationThreshold{
             0.f
         }; // how long to continue playing turning animation after actor stopped turning
+        PlantedFeet mPlantedFeet;
 
         std::string mAttackType; // slash, chop or thrust
 

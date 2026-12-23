@@ -2157,6 +2157,13 @@ namespace MWMechanics
                 movementSettings.mIsStrafing = std::abs(vec.x()) > std::abs(vec.y()) * 2;
                 stats.setSideMovementAngle(0);
             }
+            else if (isBiped && !sneak && !inwater && movementSettings.mSpeedFactor == 0.f)
+            {
+                movementSettings.mIsStrafing = false;
+                float legs = stats.getSideMovementAngle();
+                effectiveRotation = mPlantedFeet.turn(legs, rot.z(), duration);
+                stats.setSideMovementAngle(legs);
+            }
             else if (canMove)
             {
                 float targetMovementAngle
@@ -2185,7 +2192,8 @@ namespace MWMechanics
                 float maxDelta = osg::PIf * duration * (2.5f - cosDelta);
                 delta = std::clamp(delta, -maxDelta, maxDelta);
                 stats.setSideMovementAngle(stats.getSideMovementAngle() + delta);
-                effectiveRotation += delta;
+                // the legs' angle counts to the left, the body's rotation to the right
+                effectiveRotation -= delta;
             }
 
             mAnimation->setLegsYawRadians(stats.getSideMovementAngle());
@@ -2490,7 +2498,8 @@ namespace MWMechanics
             {
                 if (duration > 0)
                 {
-                    float turnSpeed = std::min(1.5f, std::abs(rot.z()) / duration / static_cast<float>(osg::PI));
+                    float turnSpeed
+                        = std::min(1.5f, std::abs(effectiveRotation) / duration / static_cast<float>(osg::PI));
                     mAnimation->adjustSpeedMult(mCurrentMovement, turnSpeed);
                 }
             }

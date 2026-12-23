@@ -22,6 +22,8 @@ file(GLOB UNITTEST_SRC_FILES
     mwlua/testobjectcache.cpp
     mwlua/testmwscriptbindings.cpp
 
+    mwmechanics/testplantedfeet.cpp
+
     mwphysics/testscriptedcollisions.cpp
     mwrender/testfacemorphs.cpp
     mwrender/testoccludermesh.cpp
