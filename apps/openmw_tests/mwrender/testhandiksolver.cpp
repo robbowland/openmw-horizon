@@ -129,6 +129,24 @@ namespace MWRender::HandIk
             }
         }
 
+        TEST(HandIkSolverTest, slidingHandShouldStayOnItsSurfaceWithinReach)
+        {
+            const Arm arm = makeArm(false);
+            // a wall beside him, touched too far ahead
+            Target target = makeTarget(osg::Vec3f(34.f, 60.f, 100.f), osg::Vec3f(-1.f, 0.f, 0.f));
+            target.mNearest = osg::Vec3f(34.f, 2.f, 110.f);
+            const Goal goal = aim(arm, shapeOf(arm), target);
+            const Arm posed = reach(arm, target);
+            expectWhole(posed);
+            EXPECT_LT(goal.mStretch, 0.96f);
+            EXPECT_NEAR(goal.mPlace.x(), 34.f, 1e-3f);
+            EXPECT_GT(goal.mPlace.y(), 20.f);
+            EXPECT_LT((posed.mWrist + posed.mHand * target.mTouch - goal.mPlace).length(), 0.3f);
+            // one within reach is left where it is
+            target.mPosition = osg::Vec3f(34.f, 20.f, 104.f);
+            EXPECT_LT(miss(reach(arm, target), target), 0.15f);
+        }
+
         TEST(HandIkSolverTest, elbowShouldHangBelowAReachingArm)
         {
             Target target;

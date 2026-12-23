@@ -417,7 +417,8 @@ namespace MWLua
         //             `bone`, of the actor's own bone; or, with the actor itself as `object`, of the actor
         //   pin       these are in the axes of the world all the same, and the object or bone carries them from there
         //   to        the hand slides along the line from position to here, level with
-        //   follow    this point, from the shoulder in the actor's axes; without `to`, over the surface through position
+        //   follow    this point, from the shoulder in the actor's axes; without `to`, over the surface through position;
+        //             as far towards it as the arm gets
         //   swing     how much of the animation's own swing of the hand that point has, 0 (default) to 1
         //   stick     planted there: it stays where it came down until that point is this far on, then steps after it
         //   meets     the surface is on its way (a wall he runs at): the hand waits at that point until it is there
@@ -495,6 +496,7 @@ namespace MWLua
             result["touches"] = hand->mTouches;
             result["stretch"] = hand->mStretch;
             result["transform"] = LuaUtil::asTransform(Misc::Convert::toGlm(osg::Matrixf(hand->mToWorld)));
+            result["place"] = Misc::Convert::toGlm(hand->mPlace);
             return result;
         };
         // local: an expression over an NPC's own talk and blink: `weight` (0-1) added to the head's morph targets of

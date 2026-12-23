@@ -231,12 +231,16 @@ namespace MWRender
             if (level.length2() < 0.1f * line.length2())
                 level = line; // a pole
             const float along = level * (follow - result.mPosition) / std::max(level.length2(), 1e-3f);
+            const float nearest = line * (shoulder - result.mPosition) / std::max(line.length2(), 1e-3f);
+            result.mNearest = result.mPosition + line * std::clamp(nearest, 0.f, 1.f);
             result.mPosition += line * std::clamp(along, 0.f, 1.f);
         }
         else if (target.mFollow && result.mNormal)
         {
             const float above = (follow - result.mPosition) * *result.mNormal;
             wanted.mMet = !target.mMeets || above <= 0.f;
+            if (wanted.mMet)
+                result.mNearest = shoulder - *result.mNormal * ((shoulder - result.mPosition) * *result.mNormal);
             result.mPosition = wanted.mMet ? follow - *result.mNormal * above : follow;
         }
         return wanted;
@@ -254,6 +258,7 @@ namespace MWRender
             if (!frame.mLeads || hand.mReleased || (point - planted).length2() < target.mStick * target.mStick)
             {
                 point = planted;
+                wanted.mTarget.mNearest.reset();
                 return;
             }
             // the step sets out from where the hand is
@@ -288,7 +293,10 @@ namespace MWRender
         {
             previous = inModel(*hand.mPrevious, side, animated.mShoulder + hand.mSwing * hand.mPrevious->mSwing, frame);
             if (previous && hand.mPlanted)
+            {
                 previous->mTarget.mPosition = *hand.mPlanted * previous->mToModel;
+                previous->mTarget.mNearest.reset();
+            }
             hand.mPlanted.reset();
         }
 
@@ -296,10 +304,9 @@ namespace MWRender
         if (wanted)
         {
             plant(hand, *wanted, frame);
-            hand.mAt = wanted->mTarget.mPosition;
             if (frame.mLeads)
             {
-                osg::Vec3f way = hand.mAt - animated.mShoulder;
+                osg::Vec3f way = wanted->mTarget.mPosition - animated.mShoulder;
                 const float length
                     = (animated.mElbow - animated.mShoulder).length() + (animated.mWrist - animated.mElbow).length();
                 const float stretch = (way.normalize() - wanted->mTarget.mTouch.length()) / length;
@@ -379,6 +386,7 @@ namespace MWRender
                 }
             }
             hand.mAimed = true;
+            hand.mAt = goal->mPlace;
             hand.mStretch = goal->mStretch;
 
             // within what an arm reaches: not far behind the back nor far across the chest
@@ -474,7 +482,10 @@ namespace MWRender
         mBones->write(*arm.mHand, newHand * osg::Matrix::inverse(handLinks * newForearm));
         poseFingers(hand, arm);
         if (frame.mLeads)
+        {
             hand.mToWorld = newHand * frame.mToWorld;
+            hand.mPlace = touchingPart(*hand.mTarget, arm) * hand.mToWorld;
+        }
 
         // QA: how near the touching part of the hand is to its target, frame by frame
         static const bool log = std::getenv("OPENMW_HAND_IK_LOG") != nullptr;
@@ -490,10 +501,11 @@ namespace MWRender
                              << (hand.mPlanted                    ? " planted"
                                         : wanted && !wanted->mMet ? " waits"
                                                                   : " slides")
-                             << " wrist " << posed.mWrist.x() << " " << posed.mWrist.y() << " " << posed.mWrist.z()
-                             << " elbow " << posed.mElbow.x() << " " << posed.mElbow.y() << " " << posed.mElbow.z()
-                             << " roll " << shape.mForearmRoll / HandIk::sDegree << " priority " << arm.mPriority << " "
-                             << arm.mGroup;
+                             << " shoulder " << animated.mShoulder.x() << " " << animated.mShoulder.y() << " "
+                             << animated.mShoulder.z() << " wrist " << posed.mWrist.x() << " " << posed.mWrist.y()
+                             << " " << posed.mWrist.z() << " elbow " << posed.mElbow.x() << " " << posed.mElbow.y()
+                             << " " << posed.mElbow.z() << " roll " << shape.mForearmRoll / HandIk::sDegree
+                             << " priority " << arm.mPriority << " " << arm.mGroup;
         }
     }
 

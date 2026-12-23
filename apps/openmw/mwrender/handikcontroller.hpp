@@ -104,6 +104,7 @@ namespace MWRender
             osg::Vec3f mShrugSpeed;
             float mStretch = 0.f; // the way from the shoulder over the arm's length
             osg::Matrix mToWorld; // the hand bone's, as last drawn
+            osg::Vec3f mPlace; // of its touching part in the world, likewise
         };
         std::array<Hand, 2> mHands;
         double mTime = -1.0; // when they last moved on

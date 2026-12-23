@@ -53,12 +53,14 @@ namespace MWRender::HandIk
         std::optional<osg::Vec3f> mFingers; // where the fingers point; by default on from the forearm, and up a wall
         std::optional<osg::Vec3f> mElbow; // where the elbow points; by default down and a little out
         float mTurn = 1.f; // how much of the surface's wrist turn is taken
-        std::optional<osg::Vec3f> mEye; // out of reach, the hand goes for the target along the line of sight from here
+        std::optional<osg::Vec3f> mNearest; // out of reach, the hand slides towards here, on the same surface
+        std::optional<osg::Vec3f> mEye; // or goes for the target along the line of sight from here
     };
 
     struct Goal
     {
         Shape mShape;
+        osg::Vec3f mPlace; // of the touching part: the target's position, or how far towards it the hand slides
         osg::Vec3f mDirection; // from the shoulder to where the wrist should be
         float mStretch = 0.f; // that distance over the arm's length
     };
@@ -108,15 +110,15 @@ namespace MWRender::HandIk
         return full - easing * ratio;
     }
 
-    /// The furthest point from `eye` towards `far` that is within `reach` of the origin, or the nearest to it: seen
-    /// from the eye, a hand there covers what is out of its reach.
-    inline osg::Vec3f alongSight(const osg::Vec3f& far, const osg::Vec3f& eye, float reach)
+    /// The furthest point on the way `from` one `to` the other that is within `reach` of the origin, or the nearest to
+    /// it: seen from the eye, a hand there covers what is out of its reach.
+    inline osg::Vec3f furthestWithin(float reach, const osg::Vec3f& from, const osg::Vec3f& to)
     {
-        const osg::Vec3f line = far - eye;
+        const osg::Vec3f line = to - from;
         const float a = line.length2();
-        const float b = eye * line;
-        const float root = b * b - a * (eye.length2() - reach * reach);
-        return eye + line * std::clamp((std::sqrt(std::max(root, 0.f)) - b) / std::max(a, 1e-3f), 0.f, 1.f);
+        const float b = from * line;
+        const float root = b * b - a * (from.length2() - reach * reach);
+        return from + line * std::clamp((std::sqrt(std::max(root, 0.f)) - b) / std::max(a, 1e-3f), 0.f, 1.f);
     }
 
     /// Signed turn about the unit vector `axis` that takes `from` to `to`.
@@ -281,14 +283,18 @@ namespace MWRender::HandIk
         for (int round = 0; round < 6; ++round)
         {
             const osg::Vec3f wristFrom = arm.mShoulder + hand * target.mTouch;
-            goal.mDirection = target.mPosition - wristFrom;
+            goal.mPlace = target.mPosition;
+            if (target.mNearest)
+                goal.mPlace = wristFrom
+                    + furthestWithin(0.95f * length, *target.mNearest - wristFrom, target.mPosition - wristFrom);
+            goal.mDirection = goal.mPlace - wristFrom;
             if (target.mNormal && target.mFingertips)
                 goal.mDirection
                     += *target.mNormal * std::max(hand * (target.mTouch - *target.mFingertips) * *target.mNormal, 0.f);
             goal.mStretch = goal.mDirection.length() / length;
             if (target.mEye && goal.mStretch > 0.95f)
-                goal.mDirection = alongSight(goal.mDirection, *target.mEye - wristFrom,
-                    length * (0.85f + 0.1f * std::exp((0.95f - goal.mStretch) / 0.3f)));
+                goal.mDirection = furthestWithin(length * (0.85f + 0.1f * std::exp((0.95f - goal.mStretch) / 0.3f)),
+                    *target.mEye - wristFrom, goal.mDirection);
             const float distance
                 = std::max(easeReach(goal.mDirection.normalize(), 0.95f * length, 0.999f * length), folded);
             goal.mShape.mWrist = arm.mShoulder + goal.mDirection * distance;
