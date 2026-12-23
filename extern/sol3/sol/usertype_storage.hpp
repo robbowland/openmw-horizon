@@ -115,13 +115,29 @@ namespace sol { namespace u_detail {
 					return stack::push(L_, f);
 				}
 				else {
+					// OpenMW: the object's metatable keeps the function, so that a look-up leaves no garbage
+					const bool kept = is_index && lua_type(L_, 1) == LUA_TUSERDATA && lua_getmetatable(L_, 1) != 0;
+					if (kept) {
+						lua_pushvalue(L_, 2);
+						lua_rawget(L_, -2);
+						if (lua_isnil(L_, -1) == 0)
+							return 1;
+						lua_pop(L_, 1);
+						lua_pushvalue(L_, 2);
+					}
 					// set up upvalues
 					// for a chained call
 					int upvalues = 0;
 					upvalues += stack::push(L_, nullptr);
 					upvalues += stack::push(L_, target);
 					auto cfunc = &call<is_index, is_variable>;
-					return stack::push(L_, c_closure(cfunc, upvalues));
+					stack::push(L_, c_closure(cfunc, upvalues));
+					if (kept) {
+						lua_pushvalue(L_, -1);
+						lua_insert(L_, -3);
+						lua_rawset(L_, -4);
+					}
+					return 1;
 				}
 			}
 			else {
@@ -455,6 +471,18 @@ namespace sol { namespace u_detail {
 			string_keys_storage.clear();
 		}
 
+		template <typename Base>
+		bool inherit_entry(lua_State* L_, string_view key) {
+			optional<usertype_storage<Base>&> base_storage = maybe_get_usertype_storage<Base>(L_);
+			if (!base_storage)
+				return false;
+			const auto it = base_storage->string_keys.find(key);
+			if (it == base_storage->string_keys.cend())
+				return false;
+			add_entry(key, it->second);
+			return true;
+		}
+
 		template <bool is_new_index, typename Base>
 		static void base_walk_index(lua_State* L_, usertype_storage_base& self, bool& keep_going, int& base_result) {
 			using bases = typename base<Base>::type;
@@ -484,6 +512,13 @@ namespace sol { namespace u_detail {
 					string_view k = stack::get<string_view>(L, 2);
 					{
 						auto it = self.string_keys.find(k);
+						if constexpr (!base_walking && sizeof...(Bases) > 0) {
+							// OpenMW: a base is found by its type's name, so what it has under a key is looked up once and kept
+							if (it == self.string_keys.cend()) {
+								(self.inherit_entry<Bases>(L, k) || ...);
+								it = self.string_keys.find(k);
+							}
+						}
 						if (it != self.string_keys.cend()) {
 							target = &it->second;
 						}

@@ -70,6 +70,10 @@ namespace sol { namespace stack {
 			return impl_check_metatable(L_, index, usertype_traits<T>::metatable(), poptable);
 		}
 
+		// OpenMW: its address is the key under which a metatable remembers that its objects pass as a T
+		template <typename T>
+		inline char accepted_key = 0;
+
 		template <type expected, int (*check_func)(lua_State*, int)>
 		struct basic_check {
 			template <typename Handler>
@@ -527,17 +531,19 @@ namespace sol { namespace stack {
 					return true;
 				}
 				int metatableindex = lua_gettop(L_);
-				if (stack_detail::check_metatable<U>(L_, metatableindex))
+				// OpenMW: finding the type's metatables by name builds up to five long strings, and the answer never changes
+				lua_pushlightuserdata(L_, &stack_detail::accepted_key<U>);
+				lua_rawget(L_, metatableindex);
+				if (lua_toboolean(L_, -1) != 0) {
+					lua_pop(L_, 2);
 					return true;
-				if (stack_detail::check_metatable<U*>(L_, metatableindex))
-					return true;
-				if (stack_detail::check_metatable<d::u<U>>(L_, metatableindex))
-					return true;
-				if (stack_detail::check_metatable<as_container_t<U>>(L_, metatableindex))
-					return true;
-				bool success = false;
+				}
+				lua_pop(L_, 1);
+				bool success = stack_detail::check_metatable<U, false>(L_, metatableindex) || stack_detail::check_metatable<U*, false>(L_, metatableindex)
+				     || stack_detail::check_metatable<d::u<U>, false>(L_, metatableindex)
+				     || stack_detail::check_metatable<as_container_t<U>, false>(L_, metatableindex);
 				bool has_derived = derive<T>::value || weak_derive<T>::value;
-				if (has_derived) {
+				if (!success && has_derived) {
 #if SOL_IS_ON(SOL_SAFE_STACK_CHECK)
 					luaL_checkstack(L_, 1, detail::not_enough_stack_space_string);
 #endif // make sure stack doesn't overflow
@@ -549,6 +555,11 @@ namespace sol { namespace stack {
 						detail::inheritance_check_function ic = reinterpret_cast<detail::inheritance_check_function>(basecastdata);
 						success = ic(usertype_traits<T>::qualified_name());
 					}
+				}
+				if (success) {
+					lua_pushlightuserdata(L_, &stack_detail::accepted_key<U>);
+					lua_pushboolean(L_, 1);
+					lua_rawset(L_, metatableindex);
 				}
 				lua_pop(L_, 1);
 				if (!success) {
