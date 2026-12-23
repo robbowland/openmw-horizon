@@ -70,8 +70,9 @@ namespace MWRender
         {
             buffer.mipmappedSceneLuminanceTex->setTextureSize(mWidth, mHeight);
             buffer.mipmappedSceneLuminanceTex->setNumMipmapLevels(mipmapLevels);
-            // Reading this texture gives the average of the scene, its last level
+            // Reading this texture gives the average of the scene, its last level. OSG applies neither limit without the other.
             buffer.mipmappedSceneLuminanceTex->setMinLOD(mipmapLevels - 1);
+            buffer.mipmappedSceneLuminanceTex->setMaxLOD(mipmapLevels - 1);
             buffer.mipmappedSceneLuminanceTex->dirtyTextureObject();
 
             buffer.resolveSceneLumFbo = new osg::FrameBufferObject;
