@@ -874,6 +874,9 @@ namespace MWRender
                 arm = HandIkController::Arm();
                 continue;
             }
+            if (osg::MatrixTransform* const clavicle = bone(prefix + "clavicle");
+                clavicle == arm.mUpperArm->getParent(0))
+                arm.mClavicle = clavicle;
             for (int digit = 0; digit < 5; ++digit)
                 for (int joint = 0; joint < 3; ++joint)
                     if (osg::MatrixTransform* finger = bone(prefix + "finger" + std::to_string(digit)

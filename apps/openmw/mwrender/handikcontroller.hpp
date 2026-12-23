@@ -96,6 +96,8 @@ namespace MWRender
             float mCurlSpeed = 0.f;
             float mCurlWeight = 0.f;
             float mCurlWeightSpeed = 0.f;
+            osg::Vec3f mShrug; // the collarbone's turn at full weight, its axis times its angle
+            osg::Vec3f mShrugSpeed;
             float mStretch = 0.f; // the way from the shoulder over the arm's length
             osg::Matrix mToWorld; // the hand bone's, as last drawn
         };
@@ -131,6 +133,7 @@ namespace MWRender
         };
         struct Arm
         {
+            osg::ref_ptr<osg::MatrixTransform> mClavicle; // the upper arm's parent; none: the shoulder stays
             osg::ref_ptr<osg::MatrixTransform> mUpperArm;
             osg::ref_ptr<osg::MatrixTransform> mForearm;
             osg::ref_ptr<osg::MatrixTransform> mHand;
@@ -156,8 +159,8 @@ namespace MWRender
         };
 
         void solve(std::size_t side, const Frame& frame);
-        HandIk::Shape advance(HandIkState::Hand& hand, std::size_t side, const HandIk::Arm& animated,
-            const HandIk::Shape& from, const Frame& frame);
+        HandIk::Shape advance(HandIkState::Hand& hand, std::size_t side, const osg::Vec3f& collar,
+            const HandIk::Arm& animated, const HandIk::Shape& from, const Frame& frame);
         std::optional<osg::Matrix> frameToModel(const HandTarget& target, std::size_t side, const Frame& frame);
         void pin(HandTarget& target, std::size_t side, const Frame& frame);
         struct Wanted

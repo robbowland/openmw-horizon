@@ -142,6 +142,28 @@ namespace MWRender::HandIk
             EXPECT_GT(normalized(posed.mWrist - *target.mEye) * sight, std::cos(1.f * sDegree));
         }
 
+        TEST(HandIkSolverTest, farReachShouldBringTheShoulderAlong)
+        {
+            for (const float out : { -1.f, 1.f })
+            {
+                const osg::Vec3f collar(8.55f * out, 0.f, -4.25f);
+                const auto comes = [&](const osg::Vec3f& way, float stretch) {
+                    return turnOf(shrug(collar, normalized(way), stretch)) * collar - collar;
+                };
+                // along a wall beside him, up to a shelf, and to something low before him
+                for (const osg::Vec3f& way : { osg::Vec3f(0.5f * out, 0.85f, -0.16f),
+                         osg::Vec3f(0.2f * out, 0.5f, 0.8f), osg::Vec3f(0.1f * out, 0.7f, -0.7f) })
+                {
+                    EXPECT_LT(comes(way, 0.7f).length(), 0.01f);
+                    const osg::Vec3f far = comes(way, 1.1f);
+                    EXPECT_GT(far * normalized(way), 1.5f);
+                    EXPECT_LT(far.length(), 4.1f);
+                    EXPECT_NEAR((collar + far).length(), collar.length(), 0.001f);
+                    EXPECT_GT(far.z(), -1.5f);
+                }
+            }
+        }
+
         TEST(HandIkSolverTest, bothArmsShouldMirror)
         {
             const Target left = makeTarget(osg::Vec3f(-22.f, 20.f, 96.f), normalized(osg::Vec3f(0.6f, -0.8f, 0.3f)));

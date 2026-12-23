@@ -116,7 +116,11 @@ namespace MWRender
         if (target.mFrame == HandTarget::Frame::World)
             return frame.mToModel;
         if (target.mFrame == HandTarget::Frame::Actor)
-            return osg::Matrix::identity();
+        {
+            // like any object's, in units of the world: the race's height and weight are not in it
+            const osg::Vec3d scale = frame.mToWorld.getScale();
+            return osg::Matrix::scale(1.0 / scale.x(), 1.0 / scale.y(), 1.0 / scale.z());
+        }
         if (target.mFrame == HandTarget::Frame::ActorBone)
         {
             osg::observer_ptr<osg::MatrixTransform>& bone = mFrameBones[side];
@@ -258,32 +262,47 @@ namespace MWRender
             hand.mPlanted = point * osg::Matrix::inverse(wanted.mToModel);
     }
 
-    HandIk::Shape HandIkController::advance(HandIkState::Hand& hand, std::size_t side, const HandIk::Arm& animated,
-        const HandIk::Shape& from, const Frame& frame)
+    HandIk::Shape HandIkController::advance(HandIkState::Hand& hand, std::size_t side, const osg::Vec3f& collar,
+        const HandIk::Arm& animated, const HandIk::Shape& from, const Frame& frame)
     {
         const Arm& arm = mArms[side];
         const HandTarget& target = *hand.mTarget;
-        const osg::Vec3f shoulder = animated.mShoulder;
         const osg::Vec3f x(1.f, 0.f, 0.f);
 
         // where the last target would have the hand now
         std::optional<Wanted> previous;
         if (hand.mPrevious && frame.mLeads)
         {
-            previous = inModel(*hand.mPrevious, side, shoulder, frame);
+            previous = inModel(*hand.mPrevious, side, animated.mShoulder, frame);
             if (previous && hand.mPlanted)
                 previous->mTarget.mPosition = *hand.mPlanted * previous->mToModel;
             hand.mPlanted.reset();
         }
 
-        std::optional<Wanted> wanted = inModel(target, side, shoulder, frame);
-        std::optional<HandIk::Goal> goal;
+        std::optional<Wanted> wanted = inModel(target, side, animated.mShoulder, frame);
         if (wanted)
         {
             plant(hand, *wanted, frame);
             hand.mAt = wanted->mTarget.mPosition;
-            goal = HandIk::aim(animated, from, wanted->mTarget);
+            if (frame.mLeads)
+            {
+                osg::Vec3f way = hand.mAt - animated.mShoulder;
+                const float length
+                    = (animated.mElbow - animated.mShoulder).length() + (animated.mWrist - animated.mElbow).length();
+                const float stretch = (way.normalize() - wanted->mTarget.mTouch.length()) / length;
+                const osg::Vec3f shrug = HandIk::shrug(collar, way, stretch);
+                if (hand.mAimed && hand.mWeight >= 0.01f)
+                    spring(
+                        hand.mShrug, hand.mShrugSpeed, shrug, 7.5f / std::max(target.mSeconds, 1e-3f), frame.mDuration);
+                else
+                    hand.mShrug = shrug;
+            }
         }
+        const HandIk::Arm carried = HandIk::moved(animated, HandIk::turnOf(hand.mShrug) * collar - collar);
+        const osg::Vec3f shoulder = carried.mShoulder;
+        std::optional<HandIk::Goal> goal;
+        if (wanted)
+            goal = HandIk::aim(carried, from, wanted->mTarget);
         // A target gone from the world, or carried off at once (a teleport), leaves the hand where it was
         if (goal && hand.mAimed && hand.mWeight >= 0.01f && !hand.mPrevious
             && (goal->mShape.mWrist + hand.mOffset - hand.mGoal.mWrist).length2() > 40.f * 40.f)
@@ -322,7 +341,7 @@ namespace MWRender
                     if (previous)
                     {
                         const osg::Vec3f before
-                            = HandIk::aim(animated, from, previous->mTarget).mShape.mWrist + hand.mOffset;
+                            = HandIk::aim(carried, from, previous->mTarget).mShape.mWrist + hand.mOffset;
                         if ((before - was).length2() < 40.f * 40.f)
                             was = before;
                     }
@@ -412,7 +431,8 @@ namespace MWRender
             forearm.getRotate(), wrist.getRotate(), side == 0 };
         const HandIk::Shape from = HandIk::shapeOf(animated);
 
-        HandIk::Shape to = advance(hand, side, animated, from, frame);
+        const osg::Vec3f collar = arm.mClavicle ? animated.mShoulder - parent.getTrans() : osg::Vec3f();
+        HandIk::Shape to = advance(hand, side, collar, animated, from, frame);
         if (hand.mWeight < 1e-3f)
         {
             if (hand.mReleased)
@@ -420,16 +440,23 @@ namespace MWRender
             return;
         }
         to.mWrist += hand.mLift;
-        const HandIk::Arm posed
-            = HandIk::build(animated, from, HandIk::mix(animated.mShoulder, from, to, hand.mWeight));
+        const osg::Quat shrug = HandIk::turnOf(hand.mShrug * hand.mWeight);
+        const HandIk::Arm carried = HandIk::moved(animated, shrug * collar - collar);
+        const HandIk::Arm posed = HandIk::build(carried, from, HandIk::mix(carried.mShoulder, from, to, hand.mWeight));
 
         const auto turned = [](const osg::Matrix& bone, const osg::Quat& turn) {
             return FootIk::rotateAboutOrigin(bone, bone.getRotate().inverse() * turn);
         };
-        const osg::Matrix newUpperArm = turned(upperArm, posed.mUpperArm);
+        osg::Matrix newParent = parent;
+        if (arm.mClavicle)
+        {
+            newParent = turned(parent, parent.getRotate() * shrug);
+            mBones->write(*arm.mClavicle, newParent * osg::Matrix::inverse(parent) * arm.mClavicle->getMatrix());
+        }
+        const osg::Matrix newUpperArm = turned(arm.mUpperArm->getMatrix() * newParent, posed.mUpperArm);
         const osg::Matrix newForearm = turned(arm.mForearm->getMatrix() * foreLinks * newUpperArm, posed.mForearm);
         const osg::Matrix newHand = turned(arm.mHand->getMatrix() * handLinks * newForearm, posed.mHand);
-        mBones->write(*arm.mUpperArm, newUpperArm * osg::Matrix::inverse(parent));
+        mBones->write(*arm.mUpperArm, newUpperArm * osg::Matrix::inverse(newParent));
         mBones->write(*arm.mForearm, newForearm * osg::Matrix::inverse(foreLinks * newUpperArm));
         mBones->write(*arm.mHand, newHand * osg::Matrix::inverse(handLinks * newForearm));
         poseFingers(hand, arm);

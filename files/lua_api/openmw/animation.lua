@@ -354,6 +354,58 @@
 -- -- later:
 -- anim.setBoneTurn(self, 'Bip01 Head', nil, 0.4, 'wounded')
 
+---
+-- What a hand is sent to: a table for @{#animation.setHandTarget}. Points and directions are in the axes of the world or,
+-- with `object` or `bone`, of that. Seen from an object, the actor itself included, a place keeps the world's units:
+-- `object.rotation:inverse() * (place - object.position)`. `follow` and `elbow` are in the actor's own axes, x to the
+-- right, y ahead, z up, and `follow` in the units of a body of height 1.
+-- @type HandTarget
+-- @field openmw.util#Vector3 position The point touched.
+-- @field openmw.util#Vector3 normal (optional) Out of the surface: the palm lies against it. Without it the animation's own wrist stays.
+-- @field openmw.util#Vector3 fingers (optional) Where the fingers point; by default on from the forearm, and up a wall.
+-- @field #any object (optional) What carries the target: a door, a beast, or the actor itself (its place and heading).
+-- @field #string bone (optional) A bone or attachment node: of the actor, or of `object`.
+-- @field #boolean pin (optional) With `object` or `bone`: the target is given in the axes of the world all the same, and is carried from where that is now.
+-- @field openmw.util#Vector3 to (optional) The hand slides along the line from `position` to here, level with `follow`.
+-- @field openmw.util#Vector3 follow (optional) A point measured from the shoulder. Without `to`, with a normal: the hand slides over the surface with it.
+-- @field #number stick (optional) With `follow`: the hand stays where it came down until that point is this many units on, then steps after it.
+-- @field #boolean meets (optional) With `follow` and `normal`: the surface is on its way, and the hand waits at that point until it is there.
+-- @field #string touch (optional) What touches: `'palm'` (default), `'fingers'`, `'grip'` (the middle of what a closing hand holds) or `'wrist'`.
+-- @field #number turn (optional) From 0, the animation's wrist, to 1 (default), the palm on the surface as far as a wrist turns.
+-- @field #number curl (optional) Degrees each finger joint bends: 0 flat, about 60 a fist. Without it the animation's fingers stay.
+-- @field openmw.util#Vector3 elbow (optional) Where the elbow points; by default down and a little out.
+-- @field #number weight (optional) 0 to 1 (default).
+-- @field #number seconds (optional, 0.3) About the time to get there, or from the last target to this one.
+-- @field #number release (optional) And back to the animation; by default the same.
+-- @field #number below (optional) Gives way to an animation of this priority or higher on the arm or the torso; default `PRIORITY.Hit`.
+-- @field #string group (optional) Only while this animation plays on the arm.
+-- @field #boolean toward (optional) Out of reach, the hand goes for the target along the line of sight instead of letting go.
+
+---
+-- Sends one of the actor's hands to something it touches, over whatever animation plays, and keeps it there every frame while
+-- the actor or the thing moves. Set it once; the engine does the following. Needs the setting `[Game] hand ik`.
+-- Can only be used on self.
+-- @function [parent=#animation] setHandTarget
+-- @param openmw.core#GameObject actor
+-- @param #string side `'left'` or `'right'`
+-- @param #HandTarget target (optional) Without it the hand lets go.
+-- @param #number seconds (optional) When letting go: about how long it takes; by default the target's own `release`.
+-- @usage -- both palms against the wall before you
+-- local hit = nearby.castRay(chest, chest + ahead * 60, { ignore = self })
+-- if hit.hit then
+--     for side, out in pairs({ left = -1, right = 1 }) do
+--         anim.setHandTarget(self, side, { position = hit.hitPos, normal = hit.hitNormal, follow = util.vector3(4 * out, 27, -6) })
+--     end
+-- end
+
+---
+-- What a hand with a target is doing. Can only be used on self.
+-- @function [parent=#animation] getHandTarget
+-- @param openmw.core#GameObject actor
+-- @param #string side `'left'` or `'right'`
+-- @return #table nil without a target; else `weight` (0 to 1), `reaches` (the target is within reach), `touches` (the hand is on it),
+-- `stretch` (its distance from the shoulder over the arm's length) and `transform` (the hand bone's place and turn in the world)
+
 
 
 

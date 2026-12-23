@@ -236,6 +236,30 @@ namespace MWRender::HandIk
         return normalized(direction);
     }
 
+    /// How a far reach takes the shoulder along: the collarbone's turn, its axis times its angle, from its own line
+    /// `collar` towards the unit vector `direction`. A shoulder comes forward and up; it hardly drops.
+    inline osg::Vec3f shrug(const osg::Vec3f& collar, osg::Vec3f direction, float stretch)
+    {
+        if (direction.z() < 0.f)
+            direction.z() *= 0.4f;
+        return (normalized(collar) ^ direction) * (24.f * sDegree * smoothstep(0.7f, 1.05f, stretch));
+    }
+
+    /// The turn that `shrug` gives.
+    inline osg::Quat turnOf(const osg::Vec3f& shrug)
+    {
+        const float angle = shrug.length();
+        return angle > 1e-5f ? osg::Quat(angle, shrug / angle) : osg::Quat();
+    }
+
+    inline Arm moved(Arm arm, const osg::Vec3f& by)
+    {
+        arm.mShoulder += by;
+        arm.mElbow += by;
+        arm.mWrist += by;
+        return arm;
+    }
+
     /// The arm's shape with the touching part of the hand on the target, within what a shoulder, elbow and wrist do.
     /// The hand's place depends on its turn and its turn on the forearm, so they are settled in rounds.
     inline Goal aim(const Arm& arm, const Shape& animated, const Target& target)
