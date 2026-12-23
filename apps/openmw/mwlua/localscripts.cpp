@@ -247,8 +247,24 @@ namespace MWLua
         lua->protectedCall(
             [&](LuaUtil::LuaView& view) { addPackage("openmw.self", sol::make_object(view.sol(), &mData)); });
         registerEngineHandlers({ &mOnActiveHandlers, &mOnInactiveHandlers, &mOnConsumeHandlers, &mOnActivatedHandlers,
-            &mOnTeleportedHandlers, &mOnAnimationTextKeyHandlers, &mOnPlayAnimationHandlers, &mOnAnimationEndedHandlers,
-            &mOnSkillUse, &mOnSkillLevelUp, &mOnJailTimeServed });
+            &mOnTeleportedHandlers, &mOnWeaponContactHandlers, &mOnAnimationTextKeyHandlers, &mOnPlayAnimationHandlers,
+            &mOnAnimationEndedHandlers, &mOnSkillUse, &mOnSkillLevelUp, &mOnJailTimeServed });
+    }
+
+    void LocalScripts::onWeaponContact(const EngineEvents::OnWeaponContact& contact)
+    {
+        if (mOnWeaponContactHandlers.mList.empty())
+            return;
+        mLua.protectedCall([&](LuaUtil::LuaView& view) {
+            sol::table options = view.newTable();
+            if (contact.mObject.isSet())
+                options["hitObject"] = LObject(contact.mObject);
+            options["hitPos"] = contact.mPosition;
+            options["hitNormal"] = contact.mNormal;
+            options["along"] = contact.mAlong;
+            options["motion"] = contact.mMotion;
+            callEngineHandlers(mOnWeaponContactHandlers, options);
+        });
     }
 
     void LocalScripts::setActive(bool active, bool callHandlers)

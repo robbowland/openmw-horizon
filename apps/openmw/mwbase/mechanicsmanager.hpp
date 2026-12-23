@@ -216,6 +216,9 @@ namespace MWBase
         /// Clear out the animation queue, and cancel any animation currently playing from the queue
         virtual void clearAnimationQueue(const MWWorld::Ptr& ptr, bool clearScripted) = 0;
 
+        /// Makes the swing that is on its way hit nothing.
+        virtual void loseSwing(const MWWorld::Ptr& ptr) = 0;
+
         /// Update magic effects for an actor. Usually done automatically once per frame, but if we're currently
         /// paused we may want to do it manually (after equipping permanent enchantment)
         virtual void updateMagicEffects(const MWWorld::Ptr& ptr) = 0;

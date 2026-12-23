@@ -6,20 +6,21 @@
 #include "blendmask.hpp"
 #include "bonegroup.hpp"
 
+#include "../mwmechanics/weaponpath.hpp"
 #include "../mwworld/movementdirection.hpp"
 #include "../mwworld/ptr.hpp"
 
 #include <components/misc/strings/algorithm.hpp>
 #include <components/sceneutil/animblendrules.hpp>
-#include <components/sceneutil/creatureslope.hpp>
 #include <components/sceneutil/controller.hpp>
+#include <components/sceneutil/creatureslope.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/sceneutil/textkeymap.hpp>
 
-#include <osg/MatrixTransform>
-#include <osg/observer_ptr>
 #include <components/sceneutil/util.hpp>
 #include <components/vfs/pathutil.hpp>
+#include <osg/MatrixTransform>
+#include <osg/observer_ptr>
 
 #include <map>
 #include <optional>
@@ -371,9 +372,9 @@ namespace MWRender
 
         size_t detectBlendMask(const osg::Node* node, const std::string& controllerName) const;
 
-        /// Returns this actor's own controllers for the bones of one blend mask. They are copied from the file the first
-        /// time one of its animations plays: an actor has every animation of its skeleton at hand (thousands of files
-        /// with a large mod list) and plays few of them.
+        /// Returns this actor's own controllers for the bones of one blend mask. They are copied from the file the
+        /// first time one of its animations plays: an actor has every animation of its skeleton at hand (thousands of
+        /// files with a large mod list) and plays few of them.
         ControllerMap& getControllers(AnimSource& source, size_t blendMask);
 
         /* Updates the position of the accum root node for the given time, and
@@ -606,6 +607,9 @@ namespace MWRender
         virtual bool useShieldAnimations() const { return false; }
         virtual bool getWeaponsShown() const { return false; }
         virtual void showWeapons(bool showWeapon) {}
+
+        /// Where the held weapon is, or nullopt for bare hands.
+        virtual std::optional<MWMechanics::WeaponLine> getWeaponLine() { return std::nullopt; }
         virtual bool getCarriedLeftShown() const { return false; }
         virtual void showCarriedLeft(bool show) {}
         virtual void setWeaponGroup(const std::string& group, bool relativeDuration) {}

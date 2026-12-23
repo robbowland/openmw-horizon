@@ -23,6 +23,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwlua/testmwscriptbindings.cpp
 
     mwmechanics/testplantedfeet.cpp
+    mwmechanics/testweaponpath.cpp
 
     mwphysics/testscriptedcollisions.cpp
     mwrender/testfacemorphs.cpp

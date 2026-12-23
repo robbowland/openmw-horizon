@@ -103,6 +103,13 @@ Engine handler is a function defined by a script, that can be called by the engi
     - | Called on an actor when they consume an item (e.g. a potion).
       | Similarly to onActivated, the item has already been removed
       | from the actor's inventory, and the count was set to zero.
+  * - onWeaponContact(contact)
+    - | Called on an actor in every frame of a swing in which its weapon cuts
+      | into a wall, a rock, a door or the ground, with no body in front.
+      | ``contact`` has ``hitObject`` (nil for terrain), ``hitPos``, ``hitNormal``,
+      | ``along`` (where on the weapon: 0 at the grip, 1 at the tip) and
+      | ``motion`` (the way that spot of the weapon goes, unit length).
+      | ``types.Actor.loseSwing`` makes the swing hit nothing.
 
 **Only menu scripts and local scripts attached to a player**
 

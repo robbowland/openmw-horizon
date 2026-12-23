@@ -56,6 +56,8 @@ namespace MWRender
         /// Configure controllers, should be called every animation frame.
         void configureControllers(float characterPitchRadians);
 
+        std::optional<MWMechanics::WeaponLine> findWeaponLine();
+
     protected:
         PartHolderPtr mAmmunition;
 

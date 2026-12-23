@@ -522,6 +522,12 @@ namespace MWLua
                 "SetHitRecoveryAction");
         };
 
+        actor["loseSwing"] = [context](const SelfObject& object) {
+            context.mLuaManager->addAction(
+                [obj = Object(object)] { MWBase::Environment::get().getMechanicsManager()->loseSwing(obj.ptr()); },
+                "LoseSwingAction");
+        };
+
         actor["getHitRecovery"] = [](const Object& object) {
             const MWWorld::Ptr ptr = object.ptr();
             return ptr.getClass().getCreatureStats(ptr).getHitRecovery();

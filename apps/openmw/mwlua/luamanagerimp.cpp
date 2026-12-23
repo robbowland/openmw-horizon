@@ -655,6 +655,13 @@ namespace MWLua
             LuaUtil::asTransform(Misc::Convert::toGlm(rotation)) });
     }
 
+    void LuaManager::weaponContact(const MWWorld::Ptr& actor, const MWMechanics::WeaponContact& contact)
+    {
+        mEngineEvents.addToQueue(EngineEvents::OnWeaponContact{ getId(actor), getId(contact.mObject),
+            Misc::Convert::toGlm(contact.mPosition), Misc::Convert::toGlm(contact.mNormal), contact.mAlong,
+            Misc::Convert::toGlm(contact.mMotion) });
+    }
+
     void LuaManager::animationTextKey(const MWWorld::Ptr& actor, const std::string& key)
     {
         auto pos = key.find(": ");

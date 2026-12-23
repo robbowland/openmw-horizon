@@ -180,6 +180,7 @@ namespace MWMechanics
         MWWorld::Ptr mAttackVictim;
         osg::Vec3f mAttackHitPos;
         bool mAttackSuccess{ false };
+        WeaponPath mWeaponPath;
         bool mAttackHitOnStartKey{ false };
         bool mInvisibilityDelayedBreak{ false };
 
@@ -225,6 +226,7 @@ namespace MWMechanics
         void refreshIdleAnims(CharacterState idle, bool force = false);
 
         bool updateWeaponState();
+        void followWeapon();
         void updateIdleStormState(bool inwater) const;
 
         std::string chooseRandomAttackAnimation() const;
@@ -288,6 +290,9 @@ namespace MWMechanics
         void updatePtr(const MWWorld::Ptr& ptr);
 
         void update(float duration);
+
+        /// Makes the swing that is on its way hit nothing. It ends when it would have.
+        void loseSwing() { mReadyToHit = false; }
 
         bool onOpen() const;
         void onClose() const;

@@ -177,6 +177,7 @@ namespace MWRender
 
         osg::Group* getArrowBone() override;
         osg::Node* getWeaponNode() override;
+        std::optional<MWMechanics::WeaponLine> getWeaponLine() override { return findWeaponLine(); }
         Resource::ResourceSystem* getResourceSystem() override;
 
         // WeaponAnimation

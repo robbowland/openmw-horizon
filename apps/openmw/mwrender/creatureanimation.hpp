@@ -53,6 +53,7 @@ namespace MWRender
         // WeaponAnimation
         osg::Group* getArrowBone() override;
         osg::Node* getWeaponNode() override;
+        std::optional<MWMechanics::WeaponLine> getWeaponLine() override { return findWeaponLine(); }
         Resource::ResourceSystem* getResourceSystem() override;
         void showWeapon(bool show) override { showWeapons(show); }
         void setWeaponGroup(const std::string& group, bool relativeDuration) override

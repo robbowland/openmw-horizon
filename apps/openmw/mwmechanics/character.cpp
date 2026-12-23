@@ -1284,6 +1284,21 @@ namespace MWMechanics
         mReadyToHit = true;
     }
 
+    void CharacterController::followWeapon()
+    {
+        const bool swinging = mAttackType != "shoot"
+            && (mUpperBodyState == UpperBodyState::AttackRelease || mUpperBodyState == UpperBodyState::AttackEnd);
+        const std::optional<WeaponLine> line = swinging ? mAnimation->getWeaponLine() : std::nullopt;
+        if (!line)
+        {
+            mWeaponPath.reset();
+            return;
+        }
+        const auto contact = mWeaponPath.follow(*line, mPtr, *MWBase::Environment::get().getWorld()->getRayCasting());
+        if (contact)
+            MWBase::Environment::get().getLuaManager()->weaponContact(mPtr, *contact);
+    }
+
     bool CharacterController::updateWeaponState()
     {
         // If the current animation is scripted, we can't do anything here.
@@ -2491,6 +2506,7 @@ namespace MWMechanics
             if (!mSkipAnim)
             {
                 refreshCurrentAnims(idlestate, movestate, jumpstate, updateWeaponState());
+                followWeapon();
                 updateIdleStormState(inwater);
             }
 

@@ -1,5 +1,6 @@
 #include "weaponanimation.hpp"
 
+#include <osg/ComputeBoundsVisitor>
 #include <osg/MatrixTransform>
 
 #include <components/resource/resourcesystem.hpp>
@@ -18,6 +19,7 @@
 
 #include "animation.hpp"
 #include "rotatecontroller.hpp"
+#include "vismask.hpp"
 
 namespace MWRender
 {
@@ -97,6 +99,23 @@ namespace MWRender
     void WeaponAnimation::detachArrow(MWWorld::Ptr actor)
     {
         mAmmunition.reset();
+    }
+
+    std::optional<MWMechanics::WeaponLine> WeaponAnimation::findWeaponLine()
+    {
+        osg::Node* const weapon = getWeaponNode();
+        if (weapon == nullptr || weapon->getNumParents() == 0)
+            return std::nullopt;
+        osg::ComputeBoundsVisitor visitor;
+        visitor.setTraversalMask(~(Mask_ParticleSystem | Mask_Effect));
+        weapon->accept(visitor);
+        const osg::BoundingBox& bounds = visitor.getBoundingBox();
+        if (!bounds.valid())
+            return std::nullopt;
+        // The hand holds a weapon's mesh at its origin, along its y axis.
+        const osg::Matrix hand = osg::computeLocalToWorld(weapon->getParent(0)->getParentalNodePaths().at(0));
+        const osg::Vec3f tip(bounds.center().x(), bounds.yMax(), bounds.center().z());
+        return MWMechanics::WeaponLine{ hand.getTrans(), tip * hand };
     }
 
     void WeaponAnimation::releaseArrow(MWWorld::Ptr actor, float attackStrength, float attackWindUp)

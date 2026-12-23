@@ -150,6 +150,7 @@ namespace MWMechanics
         bool checkScriptedAnimationPlaying(const MWWorld::Ptr& ptr) const override;
         void persistAnimationStates() override;
         void clearAnimationQueue(const MWWorld::Ptr& ptr, bool clearScripted) override;
+        void loseSwing(const MWWorld::Ptr& ptr) override { mActors.loseSwing(ptr); }
 
         /// Update magic effects for an actor. Usually done automatically once per frame, but if we're currently
         /// paused we may want to do it manually (after equipping permanent enchantment)

@@ -104,6 +104,15 @@ namespace MWLua
 
         void operator()(const OnNewExterior& event) const { mGlobalScripts.onNewExterior(GCell{ &event.mCell }); }
 
+        void operator()(const OnWeaponContact& event) const
+        {
+            MWWorld::Ptr actor = getPtr(event.mActor);
+            if (actor.isEmpty())
+                return;
+            if (auto* scripts = getLocalScripts(actor))
+                scripts->onWeaponContact(event);
+        }
+
         void operator()(const OnAnimationTextKey& event) const
         {
             MWWorld::Ptr actor = getPtr(event.mActor);

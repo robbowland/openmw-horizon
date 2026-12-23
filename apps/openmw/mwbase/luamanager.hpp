@@ -16,6 +16,7 @@
 
 #include "../mwmechanics/attacktype.hpp"
 #include "../mwmechanics/damagesourcetype.hpp"
+#include "../mwmechanics/weaponpath.hpp"
 #include "../mwrender/animationpriority.hpp"
 
 namespace MWWorld
@@ -85,6 +86,8 @@ namespace MWBase
             = 0;
         virtual void objectActivated(const MWWorld::Ptr& object, const MWWorld::Ptr& actor) = 0;
         virtual void useItem(const MWWorld::Ptr& object, const MWWorld::Ptr& actor, bool force) = 0;
+        /// A swinging weapon is in something solid.
+        virtual void weaponContact(const MWWorld::Ptr& actor, const MWMechanics::WeaponContact& contact) = 0;
         virtual void animationTextKey(const MWWorld::Ptr& actor, const std::string& key) = 0;
         virtual void playAnimation(const MWWorld::Ptr& object, const std::string& groupname,
             const MWRender::AnimPriority& priority, int blendMask, bool autodisable, float speedmult,

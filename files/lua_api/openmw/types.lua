@@ -170,6 +170,13 @@
 -- @return #boolean
 
 ---
+-- Makes the swing that is on its way hit nothing, as when the weapon met a wall first (see the engine handler
+-- `onWeaponContact`). It ends when it would have. Does nothing before the weapon is released or after the hit.
+-- Available in local scripts. Can only be used on self.
+-- @function [parent=#Actor] loseSwing
+-- @param openmw.core#GameObject actor
+
+---
 -- Sets whether the actor is in hit recovery.
 -- Available in global and local scripts. Can only be used on self in local scripts.
 -- @function [parent=#Actor] setHitRecovery

@@ -10,6 +10,7 @@
 #include "../mwbase/luamanager.hpp"
 #include "../mwmechanics/actorutil.hpp"
 
+#include "engineevents.hpp"
 #include "object.hpp"
 
 namespace MWLua
@@ -87,6 +88,7 @@ namespace MWLua
         void onConsume(const LObject& consumable) { callEngineHandlers(mOnConsumeHandlers, consumable); }
         void onActivated(const LObject& actor) { callEngineHandlers(mOnActivatedHandlers, actor); }
         void onTeleported() { callEngineHandlers(mOnTeleportedHandlers); }
+        void onWeaponContact(const EngineEvents::OnWeaponContact& contact);
         void onAnimationTextKey(std::string_view groupname, std::string_view key)
         {
             callEngineHandlers(mOnAnimationTextKeyHandlers, groupname, key);
@@ -134,6 +136,7 @@ namespace MWLua
         EngineHandlerList mOnConsumeHandlers{ "onConsume" };
         EngineHandlerList mOnActivatedHandlers{ "onActivated" };
         EngineHandlerList mOnTeleportedHandlers{ "onTeleported" };
+        EngineHandlerList mOnWeaponContactHandlers{ "onWeaponContact" };
         EngineHandlerList mOnAnimationTextKeyHandlers{ "_onAnimationTextKey" };
         EngineHandlerList mOnPlayAnimationHandlers{ "_onPlayAnimation" };
         EngineHandlerList mOnAnimationEndedHandlers{ "_onAnimationEnded" };
