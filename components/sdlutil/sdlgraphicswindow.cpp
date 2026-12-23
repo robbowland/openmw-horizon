@@ -2,7 +2,12 @@
 
 #include <SDL_video.h>
 
+#ifdef __APPLE__
+#include <OpenGL/OpenGL.h>
+#endif
+
 #include <components/sceneutil/vertexbufferhint.hpp>
+#include <components/settings/values.hpp>
 
 #ifdef OPENMW_GL4ES_MANUAL_INIT
 #include "gl4esinit.h"
@@ -153,6 +158,13 @@ namespace SDLUtil
 
 #ifdef OPENMW_GL4ES_MANUAL_INIT
         openmw_gl4es_init(mWindow);
+#endif
+
+#ifdef __APPLE__
+        // Apple's driver then prepares the draws on a thread of its own while the game goes on. A call that returns
+        // something waits for that thread, so none may be made while a frame is drawn.
+        if (Settings::video().mDriverThread)
+            CGLEnable(CGLGetCurrentContext(), kCGLCEMPEngine);
 #endif
 
         setSwapInterval(mVSyncMode);

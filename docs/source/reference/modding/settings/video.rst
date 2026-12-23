@@ -159,6 +159,20 @@ Video Settings
 
 
 .. omw-setting::
+   :title: driver thread
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   This setting lets the graphics driver work on a thread of its own while the game prepares the next frame.
+   It has an effect only on macOS, where Apple calls this the multithreaded OpenGL engine.
+   A change takes effect when the game is next started.
+
+   With this setting off, the driver works on the game's drawing thread, which takes longer over each frame.
+   Turn it off if the picture shows faults or the game crashes in the graphics driver.
+
+
+.. omw-setting::
    :title: framerate limit
    :type: float32
    :range: ≥ 0.0
