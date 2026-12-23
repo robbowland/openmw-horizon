@@ -746,10 +746,7 @@ namespace MWPhysics
             if (!actor.getCollisionMode() || stats.isDead() || stats.isWerewolf())
                 return false;
             const auto* animation = world.getAnimation(ptr);
-            if (!animation || !animation->hasAnimation("idlesneakdeep"))
-                return false;
-            const auto& race = ptr.get<ESM::NPC>()->mBase->mRace;
-            return !(world.getStore().get<ESM::Race>().find(race)->mData.mFlags & ESM::Race::Beast);
+            return animation && animation->hasAnimation("idlesneakdeep");
         }
 
         bool pursuesPlayer(const MWMechanics::NpcStats& stats, const MWWorld::Ptr& ptr, const MWBase::World& world)
@@ -761,9 +758,12 @@ namespace MWPhysics
             return std::abs(delta.z()) <= 32 && delta.length2() <= 260 * 260;
         }
 
-        /// Hands and knees need both hands on the ground.
-        bool hasFreeHands(const MWMechanics::NpcStats& stats, const MWWorld::Ptr& ptr)
+        /// Crawling puts both hands on the ground, and only bodies with a person's legs have clips for it.
+        bool canCrawl(const MWMechanics::NpcStats& stats, const MWWorld::Ptr& ptr, const MWBase::World& world)
         {
+            const auto& race = ptr.get<ESM::NPC>()->mBase->mRace;
+            if (world.getStore().get<ESM::Race>().find(race)->mData.mFlags & ESM::Race::Beast)
+                return false;
             const auto& inventory = ptr.getClass().getInventoryStore(ptr);
             const auto left = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
             return stats.getDrawState() == MWMechanics::DrawState::Nothing
@@ -803,7 +803,7 @@ namespace MWPhysics
             if (direction.normalize() < 1.f)
                 return stats.hasPosture() ? std::max(posture, current) : posture;
 
-            const auto lowest = player && hasFreeHands(stats, ptr) ? Posture::Crawling : Posture::Ducking;
+            const auto lowest = player && canCrawl(stats, ptr, world) ? Posture::Crawling : Posture::Ducking;
             for (auto next = posture; next <= lowest; next = lower(next))
                 if (room.fitsAhead(next, direction))
                     return next;
