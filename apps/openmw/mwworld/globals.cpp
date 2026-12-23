@@ -37,7 +37,7 @@ namespace MWWorld
 
         for (const ESM::Global& esmGlobal : globals)
         {
-            mVariables.emplace(esmGlobal.mId, esmGlobal);
+            mVariables.emplace(esmGlobal.mId.getRefIdString(), esmGlobal);
         }
     }
 
@@ -98,7 +98,7 @@ namespace MWWorld
             // Deleted globals can't appear there, so isDeleted will be ignored here.
             global.load(reader, isDeleted);
 
-            if (const auto iter = mVariables.find(global.mId); iter != mVariables.end())
+            if (const auto iter = mVariables.find(global.mId.getRefIdString()); iter != mVariables.end())
                 iter->second = std::move(global);
 
             return true;

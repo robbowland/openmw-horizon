@@ -2,8 +2,8 @@
 #define GAME_MWWORLD_GLOBALS_H
 
 #include <cstdint>
-#include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <components/esm3/loadglob.hpp>
@@ -29,7 +29,9 @@ namespace MWWorld
     class Globals
     {
     private:
-        using Collection = std::map<ESM::RefId, ESM::Global, std::less<>>;
+        // Scripts read these by name many times a frame.
+        using Collection
+            = std::unordered_map<std::string, ESM::Global, Misc::StringUtils::CiHash, Misc::StringUtils::CiEqual>;
 
         Collection mVariables; // type, value
 
