@@ -258,7 +258,8 @@ namespace MWRender
             hand.mOffsetLead = hand.mOffset;
             hand.mPlanted.reset();
         }
-        else if (frame.mLeads && target.mStick > 0.f && wanted.mMet && hand.mWeight > 0.9f && hand.mOffset.length2() < 2.f)
+        else if (frame.mLeads && target.mStick > 0.f && wanted.mMet && hand.mWeight > 0.9f
+            && hand.mOffset.length2() < 2.f)
             hand.mPlanted = point * osg::Matrix::inverse(wanted.mToModel);
     }
 
@@ -380,8 +381,7 @@ namespace MWRender
             hand.mLetGo = true;
         hand.mPrevious.reset();
 
-        const bool yields
-            = arm.mPriority >= target.mBelow || (!target.mGroup.empty() && arm.mGroup != target.mGroup);
+        const bool yields = arm.mPriority >= target.mBelow || (!target.mGroup.empty() && arm.mGroup != target.mGroup);
         const float weight = hand.mReleased || hand.mLetGo || yields ? 0.f : target.mWeight;
         const float seconds = arm.mPriority >= target.mBelow ? std::min(0.08f, target.mRelease)
             : weight < hand.mWeight                          ? target.mRelease
@@ -402,8 +402,8 @@ namespace MWRender
         hand.mLift = osg::Vec3f();
         if (wanted && wanted->mTarget.mNormal && target.mTouch != HandTarget::Touch::Wrist)
         {
-            const float speed = std::abs(hand.mWeightSpeed) * (hand.mGoal.mWrist - from.mWrist).length()
-                + hand.mOffsetSpeed.length();
+            const float speed
+                = std::abs(hand.mWeightSpeed) * (hand.mGoal.mWrist - from.mWrist).length() + hand.mOffsetSpeed.length();
             hand.mLift = *wanted->mTarget.mNormal * (3.5f * (1.f - std::exp(-0.008f * speed)));
         }
         hand.mTouches = goal && wanted->mMet && !hand.mLetGo && hand.mWeight > 0.9f && hand.mOffset.length2() < 4.f;
@@ -473,10 +473,12 @@ namespace MWRender
             Log(Debug::Info) << "HandIk " << mActor << (side == 0 ? " left" : " right") << " t " << mState->mTime
                              << " weight " << hand.mWeight << " stretch " << hand.mStretch << " miss " << miss.length()
                              << " above " << (wanted && wanted->mTarget.mNormal ? miss * *wanted->mTarget.mNormal : 0.f)
-                             << (hand.mPlanted ? " planted" : wanted && !wanted->mMet ? " waits" : " slides") << " wrist "
-                             << posed.mWrist.x() << " " << posed.mWrist.y() << " " << posed.mWrist.z() << " elbow "
-                             << posed.mElbow.x() << " " << posed.mElbow.y() << " " << posed.mElbow.z() << " roll "
-                             << shape.mForearmRoll / HandIk::sDegree << " priority " << arm.mPriority << " "
+                             << (hand.mPlanted                    ? " planted"
+                                        : wanted && !wanted->mMet ? " waits"
+                                                                  : " slides")
+                             << " wrist " << posed.mWrist.x() << " " << posed.mWrist.y() << " " << posed.mWrist.z()
+                             << " elbow " << posed.mElbow.x() << " " << posed.mElbow.y() << " " << posed.mElbow.z()
+                             << " roll " << shape.mForearmRoll / HandIk::sDegree << " priority " << arm.mPriority << " "
                              << arm.mGroup;
         }
     }

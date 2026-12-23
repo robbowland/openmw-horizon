@@ -107,8 +107,8 @@ namespace MWRender::HandIk
         return full - easing * ratio;
     }
 
-    /// The furthest point from `eye` towards `far` that is within `reach` of the origin, or the nearest to it: seen from
-    /// the eye, a hand there covers what is out of its reach.
+    /// The furthest point from `eye` towards `far` that is within `reach` of the origin, or the nearest to it: seen
+    /// from the eye, a hand there covers what is out of its reach.
     inline osg::Vec3f alongSight(const osg::Vec3f& far, const osg::Vec3f& eye, float reach)
     {
         const osg::Vec3f line = far - eye;
@@ -184,8 +184,8 @@ namespace MWRender::HandIk
         };
         result.mUpperArm = turned(arm.mUpperArm, arm.mElbow - arm.mShoulder, result.mElbow - arm.mShoulder,
             to.mUpperArmRoll - from.mUpperArmRoll);
-        result.mForearm = turned(arm.mForearm, arm.mWrist - arm.mElbow, result.mWrist - result.mElbow,
-            to.mForearmRoll - from.mForearmRoll);
+        result.mForearm = turned(
+            arm.mForearm, arm.mWrist - arm.mElbow, result.mWrist - result.mElbow, to.mForearmRoll - from.mForearmRoll);
         result.mHand = to.mHand * result.mForearm;
         return result;
     }
@@ -212,8 +212,8 @@ namespace MWRender::HandIk
     /// Which way the elbow points, across the unit vector `line` from shoulder to wrist: near the animation's own place
     /// the animation's way, further off as an elbow hangs from a reaching arm; and towards the line of the hand, which
     /// spares the wrist.
-    inline osg::Vec3f elbowDirection(const Arm& arm, const Shape& animated, const Target& target,
-        const osg::Vec3f& line, const osg::Vec3f& fingers)
+    inline osg::Vec3f elbowDirection(
+        const Arm& arm, const Shape& animated, const Target& target, const osg::Vec3f& line, const osg::Vec3f& fingers)
     {
         const osg::Vec3f was = normalized(arm.mWrist - arm.mShoulder);
         osg::Quat carry;
@@ -282,8 +282,8 @@ namespace MWRender::HandIk
             const osg::Vec3f wristFrom = arm.mShoulder + hand * target.mTouch;
             goal.mDirection = target.mPosition - wristFrom;
             if (target.mNormal && target.mFingertips)
-                goal.mDirection += *target.mNormal
-                    * std::max(hand * (target.mTouch - *target.mFingertips) * *target.mNormal, 0.f);
+                goal.mDirection
+                    += *target.mNormal * std::max(hand * (target.mTouch - *target.mFingertips) * *target.mNormal, 0.f);
             goal.mStretch = goal.mDirection.length() / length;
             if (target.mEye && goal.mStretch > 0.95f)
                 goal.mDirection = alongSight(goal.mDirection, *target.mEye - wristFrom,
@@ -292,11 +292,11 @@ namespace MWRender::HandIk
                 = std::max(easeReach(goal.mDirection.normalize(), 0.95f * length, 0.999f * length), folded);
             goal.mShape.mWrist = arm.mShoulder + goal.mDirection * distance;
 
-            const osg::Vec3f elbow = osg::Quat(swivel, goal.mDirection)
-                * elbowDirection(arm, animated, target, goal.mDirection, hand * x);
+            const osg::Vec3f elbow
+                = osg::Quat(swivel, goal.mDirection) * elbowDirection(arm, animated, target, goal.mDirection, hand * x);
             goal.mShape.mHinge = goal.mDirection ^ elbow;
-            const osg::Vec3f forearm = normalized(goal.mShape.mWrist
-                - placeElbow(arm.mShoulder, goal.mShape.mWrist, goal.mShape.mHinge, upper, lower));
+            const osg::Vec3f forearm = normalized(
+                goal.mShape.mWrist - placeElbow(arm.mShoulder, goal.mShape.mWrist, goal.mShape.mHinge, upper, lower));
             const osg::Quat straight = axes(forearm, goal.mShape.mHinge);
 
             if (target.mNormal && target.mTurn > 0.f)

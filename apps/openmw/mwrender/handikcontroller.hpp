@@ -63,8 +63,8 @@ namespace MWRender
         bool mToward = false; // out of reach, the hand goes for it along the line of sight instead of letting go
     };
 
-    /// What the hands are doing, by hand (left, right). It outlives the controllers, which are rebuilt with every change
-    /// of animation, and the player's shadow body shares it with the body in view.
+    /// What the hands are doing, by hand (left, right). It outlives the controllers, which are rebuilt with every
+    /// change of animation, and the player's shadow body shares it with the body in view.
     struct HandIkState
     {
         struct Hand
