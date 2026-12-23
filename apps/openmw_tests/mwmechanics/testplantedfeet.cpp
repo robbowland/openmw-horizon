@@ -24,9 +24,10 @@ namespace
     {
         MWMechanics::PlantedFeet feet;
         float legs = 0;
-        EXPECT_NEAR(turnFor(feet, legs, degrees(1), 25), 0, 1e-5);
+        // exactly 0: any other turn, however small, plays the turning animation
+        EXPECT_EQ(turnFor(feet, legs, degrees(1), 25), 0);
         EXPECT_NEAR(legs, degrees(25), 1e-5);
-        EXPECT_NEAR(turnFor(feet, legs, degrees(-1), 50), 0, 1e-5);
+        EXPECT_EQ(turnFor(feet, legs, degrees(-1), 50), 0);
         EXPECT_NEAR(legs, degrees(-25), 1e-5);
     }
 

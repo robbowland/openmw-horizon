@@ -20,7 +20,7 @@ namespace MWMechanics
 
         /// @param legs angle of the legs from the body, to the left; updated
         /// @param rotation turn of the body in this frame, to the right
-        /// @return turn of the feet in this frame, to the right
+        /// @return turn of the feet in this frame, to the right; exactly 0 while they stand
         float turn(float& legs, float rotation, float duration)
         {
             const float furthest = osg::DegreesToRadians(sFurthest);
@@ -36,7 +36,7 @@ namespace MWMechanics
                 legs = std::copysign(std::max(std::abs(legs) - speed * duration, 0.f), legs);
                 mStepping = legs != 0.f;
             }
-            return rotation - (legs - (turned - rotation));
+            return turned - legs;
         }
 
     private:
