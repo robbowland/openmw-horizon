@@ -100,6 +100,8 @@ namespace MWLua
             target.mPosition = *position;
             target.mTo = vector("to");
             target.mFollow = vector("follow");
+            target.mStick = std::max(number("stick").value_or(0.f), 0.f);
+            target.mMeets = options.get_or("meets", false);
             target.mNormal = vector("normal");
             target.mFingers = vector("fingers");
             target.mElbow = vector("elbow");
@@ -414,6 +416,8 @@ namespace MWLua
         //   pin       these are in the axes of the world all the same, and the object or bone carries them from there
         //   to        the hand slides along the line from position to here, level with
         //   follow    this point, from the shoulder in the actor's axes; without `to`, over the surface through position
+        //   stick     planted there: it stays where it came down until that point is this far on, then steps after it
+        //   meets     the surface is on its way (a wall he runs at): the hand waits at that point until it is there
         //   touch     what is put there: "palm" (default), "fingers", "grip" (the middle of what a closing hand holds) or
         //             "wrist"
         //   turn      0 (the animation's own wrist) to 1 (default: the palm on the surface, as far as a wrist turns)
@@ -472,9 +476,9 @@ namespace MWLua
                 },
                 "setHandTargetAction");
         };
-        // What a hand with a target is doing: { weight = 0 to 1, reaches = is the target within reach, stretch = its
-        // distance from the shoulder over the arm's length, transform = the hand bone's place and turn in the world as
-        // last drawn }; nil without one
+        // What a hand with a target is doing: { weight = 0 to 1, reaches = is the target within reach, touches = the hand
+        // is on it, stretch = its distance from the shoulder over the arm's length, transform = the hand bone's place and
+        // turn in the world as last drawn }; nil without one
         api["getHandTarget"] = [](const SelfObject& self, std::string_view sideName,
                                    sol::this_state state) -> sol::object {
             const auto* anim = dynamic_cast<const MWRender::ActorAnimation*>(getConstAnimationOrThrow(self));
@@ -484,6 +488,7 @@ namespace MWLua
             sol::table result(state, sol::create);
             result["weight"] = hand->mWeight;
             result["reaches"] = !hand->mLetGo;
+            result["touches"] = hand->mTouches;
             result["stretch"] = hand->mStretch;
             result["transform"] = LuaUtil::asTransform(Misc::Convert::toGlm(osg::Matrixf(hand->mToWorld)));
             return result;

@@ -45,6 +45,8 @@ namespace MWRender
         osg::Vec3f mPosition;
         std::optional<osg::Vec3f> mTo; // the hand may slide along the line from mPosition to here
         std::optional<osg::Vec3f> mFollow; // the point it keeps level with as it slides along that line or the surface
+        float mStick = 0.f; // planted instead: it stays where it came down until that point is this far on, then steps
+        bool mMeets = false; // the surface is on its way: the hand waits for it at that point
         std::optional<osg::Vec3f> mNormal; // out of the surface: the palm lies against it
         std::optional<osg::Vec3f> mFingers; // where they point
         std::optional<osg::Vec3f> mElbow; // where it points
@@ -72,6 +74,9 @@ namespace MWRender
             bool mReleased = true;
             bool mLetGo = false; // out of reach, until back well within it
             bool mAimed = false;
+            bool mTouches = false; // there, and so is the surface
+            std::optional<osg::Vec3f> mPlanted; // where a sticking hand came down, in the target's frame
+            osg::Vec3f mAt; // the point aimed at in this frame, in model space
             float mWeight = 0.f; // how far the hand has come from the animation to its target
             float mWeightSpeed = 0.f;
             float mWeightLead = 0.f; // on its way ahead of it, so the hand eases out of rest; likewise below
@@ -155,8 +160,16 @@ namespace MWRender
             const HandIk::Shape& from, const Frame& frame);
         std::optional<osg::Matrix> frameToModel(const HandTarget& target, std::size_t side, const Frame& frame);
         void pin(HandTarget& target, std::size_t side, const Frame& frame);
-        std::optional<HandIk::Target> inModel(
+        struct Wanted
+        {
+            HandIk::Target mTarget;
+            osg::Matrix mToModel; // from the frame of the hand's target
+            bool mMet = true; // the surface is there
+        };
+        std::optional<Wanted> inModel(
             const HandTarget& target, std::size_t side, const osg::Vec3f& shoulder, const Frame& frame);
+        void plant(HandIkState::Hand& hand, Wanted& wanted, const Frame& frame) const;
+        std::optional<osg::Vec3f> fingertips(const HandTarget& target, const Arm& arm) const;
         osg::Vec3f touchingPart(const HandTarget& target, const Arm& arm) const;
         void poseFingers(const HandIkState::Hand& hand, const Arm& arm);
 

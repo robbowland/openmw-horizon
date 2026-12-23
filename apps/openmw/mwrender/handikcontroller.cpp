@@ -162,35 +162,36 @@ namespace MWRender
         target.mPin = false;
     }
 
+    std::optional<osg::Vec3f> HandIkController::fingertips(const HandTarget& target, const Arm& arm) const
+    {
+        // the pad of the middle finger (of the second finger group, on a hand with two)
+        osg::Vec3f pad(1.f, 0.6f, 0.f);
+        bool found = false;
+        for (auto finger = arm.mFingers.rbegin(); finger != arm.mFingers.rend(); ++finger)
+        {
+            if (finger->mDigit != 2)
+                continue;
+            const osg::Matrix joint = finger->mNode->getMatrix();
+            if (target.mCurl)
+                pad = fingerTurn(*finger, *target.mCurl) * pad + joint.getTrans();
+            else
+                pad = pad * joint;
+            found = true;
+        }
+        return found ? std::optional(pad) : std::nullopt;
+    }
+
     osg::Vec3f HandIkController::touchingPart(const HandTarget& target, const Arm& arm) const
     {
+        const osg::Vec3f palm(4.f, 1.2f, 0.f);
         if (target.mTouch == HandTarget::Touch::Wrist)
             return osg::Vec3f();
         if (target.mTouch == HandTarget::Touch::Grip)
             return osg::Vec3f(7.5f, 2.6f, 0.f);
-        if (target.mTouch == HandTarget::Touch::Fingers)
-        {
-            // the pad of the middle finger (of the second finger group, on a hand with two)
-            osg::Vec3f pad(1.f, 0.6f, 0.f);
-            bool found = false;
-            for (auto finger = arm.mFingers.rbegin(); finger != arm.mFingers.rend(); ++finger)
-            {
-                if (finger->mDigit != 2)
-                    continue;
-                const osg::Matrix joint = finger->mNode->getMatrix();
-                if (target.mCurl)
-                    pad = fingerTurn(*finger, *target.mCurl) * pad + joint.getTrans();
-                else
-                    pad = pad * joint;
-                found = true;
-            }
-            if (found)
-                return pad;
-        }
-        return osg::Vec3f(4.f, 1.2f, 0.f);
+        return target.mTouch == HandTarget::Touch::Fingers ? fingertips(target, arm).value_or(palm) : palm;
     }
 
-    std::optional<HandIk::Target> HandIkController::inModel(
+    std::optional<HandIkController::Wanted> HandIkController::inModel(
         const HandTarget& target, std::size_t side, const osg::Vec3f& shoulder, const Frame& frame)
     {
         const std::optional<osg::Matrix> toModel = frameToModel(target, side, frame);
@@ -201,12 +202,16 @@ namespace MWRender
                 return std::nullopt;
             return HandIk::normalized(osg::Matrix::transform3x3(*vector, *toModel));
         };
-        HandIk::Target result;
+        Wanted wanted;
+        wanted.mToModel = *toModel;
+        HandIk::Target& result = wanted.mTarget;
         result.mPosition = target.mPosition * *toModel;
         result.mNormal = direction(target.mNormal);
         result.mFingers = direction(target.mFingers);
         result.mElbow = target.mElbow;
         result.mTouch = touchingPart(target, mArms[side]);
+        if (target.mTouch == HandTarget::Touch::Palm)
+            result.mFingertips = fingertips(target, mArms[side]);
         result.mTurn = target.mTurn;
         if (target.mToward && mEyes)
             result.mEye = FootIkController::modelMatrix(mEyes.get(), mModelRoot.get()).getTrans();
@@ -222,8 +227,35 @@ namespace MWRender
             result.mPosition += line * std::clamp(along, 0.f, 1.f);
         }
         else if (target.mFollow && result.mNormal)
-            result.mPosition = follow - *result.mNormal * ((follow - result.mPosition) * *result.mNormal);
-        return result;
+        {
+            const float above = (follow - result.mPosition) * *result.mNormal;
+            wanted.mMet = !target.mMeets || above <= 0.f;
+            result.mPosition = wanted.mMet ? follow - *result.mNormal * above : follow;
+        }
+        return wanted;
+    }
+
+    void HandIkController::plant(HandIkState::Hand& hand, Wanted& wanted, const Frame& frame) const
+    {
+        const HandTarget& target = *hand.mTarget;
+        osg::Vec3f& point = wanted.mTarget.mPosition;
+        if (frame.mLeads && hand.mWeight < 0.01f)
+            hand.mPlanted.reset();
+        if (hand.mPlanted)
+        {
+            const osg::Vec3f planted = *hand.mPlanted * wanted.mToModel;
+            if (!frame.mLeads || hand.mReleased || (point - planted).length2() < target.mStick * target.mStick)
+            {
+                point = planted;
+                return;
+            }
+            // the step sets out from where the hand is
+            hand.mOffset += planted - point;
+            hand.mOffsetLead = hand.mOffset;
+            hand.mPlanted.reset();
+        }
+        else if (frame.mLeads && target.mStick > 0.f && wanted.mMet && hand.mWeight > 0.9f && hand.mOffset.length2() < 2.f)
+            hand.mPlanted = point * osg::Matrix::inverse(wanted.mToModel);
     }
 
     HandIk::Shape HandIkController::advance(HandIkState::Hand& hand, std::size_t side, const HandIk::Arm& animated,
@@ -234,10 +266,24 @@ namespace MWRender
         const osg::Vec3f shoulder = animated.mShoulder;
         const osg::Vec3f x(1.f, 0.f, 0.f);
 
-        const std::optional<HandIk::Target> wanted = inModel(target, side, shoulder, frame);
+        // where the last target would have the hand now
+        std::optional<Wanted> previous;
+        if (hand.mPrevious && frame.mLeads)
+        {
+            previous = inModel(*hand.mPrevious, side, shoulder, frame);
+            if (previous && hand.mPlanted)
+                previous->mTarget.mPosition = *hand.mPlanted * previous->mToModel;
+            hand.mPlanted.reset();
+        }
+
+        std::optional<Wanted> wanted = inModel(target, side, shoulder, frame);
         std::optional<HandIk::Goal> goal;
         if (wanted)
-            goal = HandIk::aim(animated, from, *wanted);
+        {
+            plant(hand, *wanted, frame);
+            hand.mAt = wanted->mTarget.mPosition;
+            goal = HandIk::aim(animated, from, wanted->mTarget);
+        }
         // A target gone from the world, or carried off at once (a teleport), leaves the hand where it was
         if (goal && hand.mAimed && hand.mWeight >= 0.01f && !hand.mPrevious
             && (goal->mShape.mWrist + hand.mOffset - hand.mGoal.mWrist).length2() > 40.f * 40.f)
@@ -273,10 +319,10 @@ namespace MWRender
                 if (hand.mPrevious)
                 {
                     osg::Vec3f was = hand.mGoal.mWrist;
-                    if (const auto previous = inModel(*hand.mPrevious, side, shoulder, frame))
+                    if (previous)
                     {
                         const osg::Vec3f before
-                            = HandIk::aim(animated, from, *previous).mShape.mWrist + hand.mOffset;
+                            = HandIk::aim(animated, from, previous->mTarget).mShape.mWrist + hand.mOffset;
                         if ((before - was).length2() < 40.f * 40.f)
                             was = before;
                     }
@@ -335,12 +381,13 @@ namespace MWRender
 
         // off the surface on the way to it, and on the way along it to the next place
         hand.mLift = osg::Vec3f();
-        if (wanted && wanted->mNormal && target.mTouch != HandTarget::Touch::Wrist)
+        if (wanted && wanted->mTarget.mNormal && target.mTouch != HandTarget::Touch::Wrist)
         {
             const float speed = std::abs(hand.mWeightSpeed) * (hand.mGoal.mWrist - from.mWrist).length()
                 + hand.mOffsetSpeed.length();
-            hand.mLift = *wanted->mNormal * (3.5f * (1.f - std::exp(-0.008f * speed)));
+            hand.mLift = *wanted->mTarget.mNormal * (3.5f * (1.f - std::exp(-0.008f * speed)));
         }
+        hand.mTouches = goal && wanted->mMet && !hand.mLetGo && hand.mWeight > 0.9f && hand.mOffset.length2() < 4.f;
         return hand.mGoal;
     }
 
@@ -394,11 +441,12 @@ namespace MWRender
         if (log && frame.mLeads)
         {
             const auto wanted = inModel(*hand.mTarget, side, animated.mShoulder, frame);
-            const osg::Vec3f miss = wanted ? touchingPart(*hand.mTarget, arm) * newHand - wanted->mPosition : osg::Vec3f();
+            const osg::Vec3f miss = touchingPart(*hand.mTarget, arm) * newHand - hand.mAt;
             const HandIk::Shape shape = HandIk::shapeOf(posed);
             Log(Debug::Info) << "HandIk " << mActor << (side == 0 ? " left" : " right") << " t " << mState->mTime
                              << " weight " << hand.mWeight << " stretch " << hand.mStretch << " miss " << miss.length()
-                             << " above " << (wanted && wanted->mNormal ? miss * *wanted->mNormal : 0.f) << " wrist "
+                             << " above " << (wanted && wanted->mTarget.mNormal ? miss * *wanted->mTarget.mNormal : 0.f)
+                             << (hand.mPlanted ? " planted" : wanted && !wanted->mMet ? " waits" : " slides") << " wrist "
                              << posed.mWrist.x() << " " << posed.mWrist.y() << " " << posed.mWrist.z() << " elbow "
                              << posed.mElbow.x() << " " << posed.mElbow.y() << " " << posed.mElbow.z() << " roll "
                              << shape.mForearmRoll / HandIk::sDegree << " priority " << arm.mPriority << " "

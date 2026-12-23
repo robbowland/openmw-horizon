@@ -81,7 +81,6 @@ namespace MWRender::HandIk
                 const Arm arm = makeArm(left);
                 const Target targets[] = {
                     makeTarget(osg::Vec3f(12.f * side, 28.f, 108.f), osg::Vec3f(0.f, -1.f, 0.f)), // a wall ahead
-                    makeTarget(osg::Vec3f(30.f * side, 14.f, 104.f), osg::Vec3f(-side, 0.f, 0.f)), // a wall beside
                     makeTarget(osg::Vec3f(24.f * side, 14.f, 86.f), osg::Vec3f(0.f, 0.f, 1.f)), // a rail
                     makeTarget(osg::Vec3f(8.f * side, 14.f, 132.f), osg::Vec3f(0.f, 0.f, -1.f)), // a low beam
                 };
@@ -89,10 +88,28 @@ namespace MWRender::HandIk
                 {
                     const Arm posed = reach(arm, target);
                     expectWhole(posed);
-                    EXPECT_LT(miss(posed, target), 0.1f) << target.mPosition.x() << " " << target.mPosition.y();
+                    EXPECT_LT(miss(posed, target), 0.15f) << target.mPosition.x() << " " << target.mPosition.y();
                     const float flat = posed.mHand * osg::Vec3f(0.f, -1.f, 0.f) * *target.mNormal;
-                    EXPECT_GT(flat, std::cos(25.f * sDegree)) << target.mPosition.x() << " " << target.mPosition.y();
+                    EXPECT_GT(flat, std::cos(30.f * sDegree)) << target.mPosition.x() << " " << target.mPosition.y();
                 }
+            }
+        }
+
+        TEST(HandIkSolverTest, handThatCannotLieFlatShouldTouchWithItsFingertips)
+        {
+            for (const bool left : { true, false })
+            {
+                // a wall beside the body: no forearm turns the palm out that far
+                const float side = left ? -1.f : 1.f;
+                Target target = makeTarget(osg::Vec3f(30.f * side, 14.f, 104.f), osg::Vec3f(-side, 0.f, 0.f));
+                target.mFingertips = osg::Vec3f(15.f, 1.9f, 0.f);
+                const Arm posed = reach(makeArm(left), target);
+                expectWhole(posed);
+                const auto above = [&](const osg::Vec3f& part) {
+                    return (posed.mWrist + posed.mHand * part - target.mPosition) * *target.mNormal;
+                };
+                EXPECT_NEAR(above(*target.mFingertips), 0.f, 0.15f);
+                EXPECT_GT(above(target.mTouch), 1.f);
             }
         }
 

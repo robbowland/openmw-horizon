@@ -47,6 +47,7 @@ namespace MWRender::HandIk
     {
         osg::Vec3f mPosition; // where the touching part of the hand goes
         osg::Vec3f mTouch; // that part, in the hand's frame
+        std::optional<osg::Vec3f> mFingertips; // where a wrist can't lay the palm flat, these stay out of the surface
         std::optional<osg::Vec3f> mNormal; // out of the surface: the palm lies against it
         std::optional<osg::Vec3f> mFingers; // where the fingers point; by default on from the forearm, and up a wall
         std::optional<osg::Vec3f> mElbow; // where the elbow points; by default down and a little out
@@ -256,6 +257,9 @@ namespace MWRender::HandIk
         {
             const osg::Vec3f wristFrom = arm.mShoulder + hand * target.mTouch;
             goal.mDirection = target.mPosition - wristFrom;
+            if (target.mNormal && target.mFingertips)
+                goal.mDirection += *target.mNormal
+                    * std::max(hand * (target.mTouch - *target.mFingertips) * *target.mNormal, 0.f);
             goal.mStretch = goal.mDirection.length() / length;
             if (target.mEye && goal.mStretch > 0.95f)
                 goal.mDirection = alongSight(goal.mDirection, *target.mEye - wristFrom,
