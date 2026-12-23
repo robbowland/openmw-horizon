@@ -376,7 +376,7 @@
 -- @field #string bone (optional) A bone or attachment node: of the actor, or of `object`.
 -- @field #boolean pin (optional) With `object` or `bone`: the target is given in the axes of the world all the same, and is carried from where that is now.
 -- @field openmw.util#Vector3 to (optional) The hand slides along the line from `position` to here, level with `follow`.
--- @field openmw.util#Vector3 follow (optional) A point measured from the shoulder. Without `to`, with a normal: the hand slides over the surface with it. As far towards it as the arm gets.
+-- @field openmw.util#Vector3 follow (optional) A point measured from the shoulder, without its rise and fall at every step. Without `to`, with a normal: the hand slides over the surface with it. As far towards it as the arm gets.
 -- @field #number swing (optional) With `follow`: how much that point goes ahead and back with the animation's own swing of the arm, from 0 (default) to 1, where it goes as far as the hand is ahead of the shoulder or behind it: a hand on a wall keeps time with the steps.
 -- @field #number stick (optional) With `follow`: the hand stays where it came down until that point is this many units on, then steps after it.
 -- @field #boolean meets (optional) With `follow` and `normal`: the surface is on its way, and the hand waits at that point until it is there.

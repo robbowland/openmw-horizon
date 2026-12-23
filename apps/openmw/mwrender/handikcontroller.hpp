@@ -80,6 +80,7 @@ namespace MWRender
             bool mTouches = false; // there, and so is the surface
             std::optional<osg::Vec3f> mPlanted; // where a sticking hand came down, in the target's frame
             osg::Vec3f mAt; // the point aimed at in this frame, in model space
+            float mLevel = 0.f; // of the shoulder, without its rise and fall at every step
             float mWeight = 0.f; // how far the hand has come from the animation to its target
             float mWeightSpeed = 0.f;
             float mWeightLead = 0.f; // on its way ahead of it, so the hand eases out of rest; likewise below
