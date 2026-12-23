@@ -314,14 +314,19 @@ return {
                 lua_gc(mLua.unsafeState(), LUA_GCCOLLECT, 0);
             return mLua.getTotalMemoryUsage();
         };
-        int64_t memWithScript;
         const VFS::Path::Normalized path("requireBig.lua");
+        auto runManyTimes = [&] {
+            for (int i = 0; i < 1000; ++i)
+                mLua.runInNewSandbox(path);
+        };
+        // The instances share their compiled functions, for which LuaJIT makes machine code after some runs and keeps it.
+        runManyTimes();
+        int64_t memWithScript;
         {
             sol::object s = mLua.runInNewSandbox(path);
             memWithScript = getMem();
         }
-        for (int i = 0; i < 100; ++i) // run many times to make small memory leaks visible
-            mLua.runInNewSandbox(path);
+        runManyTimes(); // to make small memory leaks visible
         int64_t memWithoutScript = getMem();
         // At this moment all instances of the script should be garbage-collected.
         EXPECT_LT(memWithoutScript, memWithScript);
