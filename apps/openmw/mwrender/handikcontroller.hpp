@@ -45,7 +45,7 @@ namespace MWRender
         osg::Vec3f mPosition;
         std::optional<osg::Vec3f> mTo; // the hand may slide along the line from mPosition to here
         std::optional<osg::Vec3f> mFollow; // the point it keeps level with as it slides along that line or the surface
-        float mSwing = 0.f; // how much of the animation's own swing of the hand that point has, 0 to 1
+        float mSwing = 0.f; // how much that point goes ahead and back with the animation's own swing of the arm, 0 to 1
         float mStick = 0.f; // planted instead: it stays where it came down until that point is this far on, then steps
         bool mMeets = false; // the surface is on its way: the hand waits for it at that point
         std::optional<osg::Vec3f> mNormal; // out of the surface: the palm lies against it
@@ -79,8 +79,6 @@ namespace MWRender
             bool mTouches = false; // there, and so is the surface
             std::optional<osg::Vec3f> mPlanted; // where a sticking hand came down, in the target's frame
             osg::Vec3f mAt; // the point aimed at in this frame, in model space
-            osg::Vec3f mMiddle; // of the animation's own swing of the hand, from the shoulder
-            osg::Vec3f mSwing; // where in that swing it is
             float mWeight = 0.f; // how far the hand has come from the animation to its target
             float mWeightSpeed = 0.f;
             float mWeightLead = 0.f; // on its way ahead of it, so the hand eases out of rest; likewise below

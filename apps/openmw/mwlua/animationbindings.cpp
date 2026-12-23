@@ -419,7 +419,7 @@ namespace MWLua
         //   to        the hand slides along the line from position to here, level with
         //   follow    this point, from the shoulder in the actor's axes; without `to`, over the surface through position;
         //             as far towards it as the arm gets
-        //   swing     how much of the animation's own swing of the hand that point has, 0 (default) to 1
+        //   swing     how much that point goes ahead and back with the animation's own swing of the arm, 0 (default) to 1
         //   stick     planted there: it stays where it came down until that point is this far on, then steps after it
         //   meets     the surface is on its way (a wall he runs at): the hand waits at that point until it is there
         //   palm      where the palm faces, when it doesn't lie flat on the surface
