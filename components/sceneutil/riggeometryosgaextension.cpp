@@ -207,6 +207,7 @@ namespace SceneUtil
         }
 
         geom->update();
+        geom->osg::Drawable::dirtyGLObjects();
     }
 
     OsgaRigGeometry* RigGeometryHolder::getGeometry(int geometry)
