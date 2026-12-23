@@ -122,6 +122,7 @@ namespace MWLua
             target.mBelow = options.get_or("below", static_cast<int>(MWMechanics::Priority_Hit));
             target.mGroup = Misc::StringUtils::lowerCase(options.get_or<std::string>("group", ""));
             target.mToward = options.get_or("toward", false);
+            target.mPin = options.get_or("pin", false);
             return target;
         }
 
@@ -408,8 +409,9 @@ namespace MWLua
         //   position  the point touched, and normal (out of the surface: the palm lies against it) and fingers (where they
         //             point), in the axes of the world; or, with `object`, of that object, or its `bone`; or, with only
         //             `bone`, of the actor's own bone; or, with the actor itself as `object`, of the actor
+        //   pin       these are in the axes of the world all the same, and the object or bone carries them from there
         //   to        the hand slides along the line from position to here, level with
-        //   follow    this point in the actor's axes; without `to`, over the surface through position
+        //   follow    this point, from the shoulder in the actor's axes; without `to`, over the surface through position
         //   touch     what is put there: "palm" (default), "fingers", "grip" (the middle of what a closing hand holds) or
         //             "wrist"
         //   turn      0 (the animation's own wrist) to 1 (default: the palm on the surface, as far as a wrist turns)

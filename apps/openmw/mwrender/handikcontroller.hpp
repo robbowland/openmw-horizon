@@ -19,7 +19,7 @@
 namespace MWRender
 {
     /// What one hand is asked to meet (animation.setHandTarget). Points and directions are in the axes of the frame,
-    /// but for mFollow and mElbow, which are in the actor's.
+    /// but for mFollow and mElbow, which are in the actor's, the first measured from the shoulder.
     struct HandTarget
     {
         enum class Frame
@@ -44,7 +44,7 @@ namespace MWRender
 
         osg::Vec3f mPosition;
         std::optional<osg::Vec3f> mTo; // the hand may slide along the line from mPosition to here
-        std::optional<osg::Vec3f> mFollow; // the point it keeps level with as it slides along that line, or the surface
+        std::optional<osg::Vec3f> mFollow; // the point it keeps level with as it slides along that line or the surface
         std::optional<osg::Vec3f> mNormal; // out of the surface: the palm lies against it
         std::optional<osg::Vec3f> mFingers; // where they point
         std::optional<osg::Vec3f> mElbow; // where it points
@@ -57,6 +57,7 @@ namespace MWRender
         std::optional<float> mCurl; // degrees each finger joint bends; none: as the animation has them
         int mBelow = 6; // gives way to an animation of this priority on the arm or torso
         std::string mGroup; // only while this animation plays on the arm
+        bool mPin = false; // given in the axes of the world; the frame carries it from where that is now
         bool mToward = false; // out of reach, the hand goes for it along the line of sight instead of letting go
     };
 
@@ -73,15 +74,18 @@ namespace MWRender
             bool mAimed = false;
             float mWeight = 0.f; // how far the hand has come from the animation to its target
             float mWeightSpeed = 0.f;
+            float mWeightLead = 0.f; // on its way ahead of it, so the hand eases out of rest; likewise below
             HandIk::Shape mGoal; // the arm at full weight, the change below included
             // A changed target: what is left of the way from the last one
             osg::Vec3f mOffset;
             osg::Vec3f mOffsetSpeed;
+            osg::Vec3f mOffsetLead;
             osg::Quat mHandOffset;
             float mSwivelOffset = 0.f;
             float mRollOffset = 0.f;
             float mTurnLeft = 0.f; // of the three turns above, from 1 to 0
             float mTurnLeftSpeed = 0.f;
+            float mTurnLead = 0.f;
             osg::Vec3f mLift; // off the surface while the hand travels
             float mCurl = 0.f;
             float mCurlSpeed = 0.f;
@@ -150,7 +154,9 @@ namespace MWRender
         HandIk::Shape advance(HandIkState::Hand& hand, std::size_t side, const HandIk::Arm& animated,
             const HandIk::Shape& from, const Frame& frame);
         std::optional<osg::Matrix> frameToModel(const HandTarget& target, std::size_t side, const Frame& frame);
-        std::optional<HandIk::Target> inModel(const HandTarget& target, std::size_t side, const Frame& frame);
+        void pin(HandTarget& target, std::size_t side, const Frame& frame);
+        std::optional<HandIk::Target> inModel(
+            const HandTarget& target, std::size_t side, const osg::Vec3f& shoulder, const Frame& frame);
         osg::Vec3f touchingPart(const HandTarget& target, const Arm& arm) const;
         void poseFingers(const HandIkState::Hand& hand, const Arm& arm);
 

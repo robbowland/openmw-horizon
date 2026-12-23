@@ -23,18 +23,27 @@ namespace MWRender
         constexpr std::array<float, 5> sDigitCurl{ 0.f, 0.85f, 1.f, 1.05f, 1.1f };
         constexpr std::array<float, 3> sJointCurl{ 1.f, 1.15f, 0.75f };
 
-        /// A critically damped spring stepped exactly, about `seconds` from start to rest.
+        /// A critically damped spring stepped exactly.
         template <class T>
-        void spring(T& value, T& speed, const T& target, float seconds, float duration)
+        void spring(T& value, T& speed, const T& target, float rate, float duration)
         {
             if (duration <= 0.f)
                 return;
-            const float rate = 5.8f / std::max(seconds, 1e-3f);
             const T away = value - target;
             const T drive = speed + away * rate;
             const float decay = std::exp(-rate * duration);
             value = target + (away + drive * duration) * decay;
             speed = (speed - drive * (rate * duration)) * decay;
+        }
+
+        /// A reach of about `seconds`, eased out of rest as well as into it: the spring follows `lead`, which is on its
+        /// way to the target itself.
+        template <class T>
+        void reach(T& value, T& speed, T& lead, const T& target, float seconds, float duration)
+        {
+            const float rate = 7.5f / std::max(seconds, 1e-3f);
+            lead = target + (lead - target) * std::exp(-rate * duration);
+            spring(value, speed, lead, rate, duration);
         }
 
         osg::Quat fingerTurn(const HandIkController::Finger& finger, float degrees)
@@ -137,6 +146,22 @@ namespace MWRender
         return toWorld * frame.mToModel;
     }
 
+    void HandIkController::pin(HandTarget& target, std::size_t side, const Frame& frame)
+    {
+        const std::optional<osg::Matrix> toModel = frameToModel(target, side, frame);
+        if (!toModel)
+            return;
+        const osg::Matrix toFrame = frame.mToModel * osg::Matrix::inverse(*toModel);
+        target.mPosition = target.mPosition * toFrame;
+        if (target.mTo)
+            target.mTo = *target.mTo * toFrame;
+        if (target.mNormal)
+            target.mNormal = osg::Matrix::transform3x3(*target.mNormal, toFrame);
+        if (target.mFingers)
+            target.mFingers = osg::Matrix::transform3x3(*target.mFingers, toFrame);
+        target.mPin = false;
+    }
+
     osg::Vec3f HandIkController::touchingPart(const HandTarget& target, const Arm& arm) const
     {
         if (target.mTouch == HandTarget::Touch::Wrist)
@@ -166,7 +191,7 @@ namespace MWRender
     }
 
     std::optional<HandIk::Target> HandIkController::inModel(
-        const HandTarget& target, std::size_t side, const Frame& frame)
+        const HandTarget& target, std::size_t side, const osg::Vec3f& shoulder, const Frame& frame)
     {
         const std::optional<osg::Matrix> toModel = frameToModel(target, side, frame);
         if (!toModel)
@@ -186,17 +211,18 @@ namespace MWRender
         if (target.mToward && mEyes)
             result.mEye = FootIkController::modelMatrix(mEyes.get(), mModelRoot.get()).getTrans();
 
+        const osg::Vec3f follow = shoulder + target.mFollow.value_or(osg::Vec3f(side == 0 ? -9.f : 9.f, 12.f, 0.f));
         if (target.mTo)
         {
-            const osg::Vec3f follow
-                = target.mFollow.value_or(osg::Vec3f(side == 0 ? -20.f : 20.f, 14.f, result.mPosition.z()));
             const osg::Vec3f line = *target.mTo * *toModel - result.mPosition;
-            const float along = line * (follow - result.mPosition) / std::max(line.length2(), 1e-3f);
+            osg::Vec3f level(line.x(), line.y(), 0.f); // on a sloping rail, the place under the point
+            if (level.length2() < 0.1f * line.length2())
+                level = line; // a pole
+            const float along = level * (follow - result.mPosition) / std::max(level.length2(), 1e-3f);
             result.mPosition += line * std::clamp(along, 0.f, 1.f);
         }
         else if (target.mFollow && result.mNormal)
-            result.mPosition = *target.mFollow
-                - *result.mNormal * ((*target.mFollow - result.mPosition) * *result.mNormal);
+            result.mPosition = follow - *result.mNormal * ((follow - result.mPosition) * *result.mNormal);
         return result;
     }
 
@@ -208,7 +234,7 @@ namespace MWRender
         const osg::Vec3f shoulder = animated.mShoulder;
         const osg::Vec3f x(1.f, 0.f, 0.f);
 
-        const std::optional<HandIk::Target> wanted = inModel(target, side, frame);
+        const std::optional<HandIk::Target> wanted = inModel(target, side, shoulder, frame);
         std::optional<HandIk::Goal> goal;
         if (wanted)
             goal = HandIk::aim(animated, from, *wanted);
@@ -235,8 +261,8 @@ namespace MWRender
             const HandIk::Shape& shape = goal->mShape;
             if (!hand.mAimed || hand.mWeight < 0.01f)
             {
-                hand.mOffset = hand.mOffsetSpeed = osg::Vec3f();
-                hand.mTurnLeft = hand.mTurnLeftSpeed = 0.f;
+                hand.mOffset = hand.mOffsetSpeed = hand.mOffsetLead = osg::Vec3f();
+                hand.mTurnLeft = hand.mTurnLeftSpeed = hand.mTurnLead = 0.f;
                 hand.mCurl = target.mCurl.value_or(0.f);
                 hand.mCurlWeight = target.mCurl ? 1.f : 0.f;
                 hand.mCurlSpeed = hand.mCurlWeightSpeed = 0.f;
@@ -247,14 +273,14 @@ namespace MWRender
                 if (hand.mPrevious)
                 {
                     osg::Vec3f was = hand.mGoal.mWrist;
-                    if (const auto previous = inModel(*hand.mPrevious, side, frame))
+                    if (const auto previous = inModel(*hand.mPrevious, side, shoulder, frame))
                     {
                         const osg::Vec3f before
                             = HandIk::aim(animated, from, *previous).mShape.mWrist + hand.mOffset;
                         if ((before - was).length2() < 40.f * 40.f)
                             was = before;
                     }
-                    hand.mOffset = was - shape.mWrist;
+                    hand.mOffset = hand.mOffsetLead = was - shape.mWrist;
                 }
                 // a turn that jumps (a new target, or the wrist passing the point where it turns the other way round)
                 // is eased like the place
@@ -270,7 +296,7 @@ namespace MWRender
                     hand.mSwivelOffset = swivelBetween(shoulder, last, shape);
                     hand.mRollOffset = HandIk::wrapAngle(last.mForearmRoll - shape.mForearmRoll);
                     hand.mHandOffset = last.mHand * shape.mHand.inverse();
-                    hand.mTurnLeft = 1.f;
+                    hand.mTurnLeft = hand.mTurnLead = 1.f;
                     hand.mTurnLeftSpeed = 0.f;
                 }
             }
@@ -295,13 +321,14 @@ namespace MWRender
         const float seconds = arm.mPriority >= target.mBelow ? std::min(0.08f, target.mRelease)
             : weight < hand.mWeight                          ? target.mRelease
                                                              : target.mSeconds;
-        spring(hand.mWeight, hand.mWeightSpeed, weight, seconds, frame.mDuration);
+        reach(hand.mWeight, hand.mWeightSpeed, hand.mWeightLead, weight, seconds, frame.mDuration);
         hand.mWeight = std::clamp(hand.mWeight, 0.f, 1.f);
-        spring(hand.mOffset, hand.mOffsetSpeed, osg::Vec3f(), target.mSeconds, frame.mDuration);
-        spring(hand.mTurnLeft, hand.mTurnLeftSpeed, 0.f, target.mSeconds, frame.mDuration);
-        spring(hand.mCurlWeight, hand.mCurlWeightSpeed, target.mCurl ? 1.f : 0.f, target.mSeconds, frame.mDuration);
+        reach(hand.mOffset, hand.mOffsetSpeed, hand.mOffsetLead, osg::Vec3f(), target.mSeconds, frame.mDuration);
+        reach(hand.mTurnLeft, hand.mTurnLeftSpeed, hand.mTurnLead, 0.f, target.mSeconds, frame.mDuration);
+        const float curlRate = 5.8f / std::max(target.mSeconds, 1e-3f);
+        spring(hand.mCurlWeight, hand.mCurlWeightSpeed, target.mCurl ? 1.f : 0.f, curlRate, frame.mDuration);
         if (target.mCurl)
-            spring(hand.mCurl, hand.mCurlSpeed, *target.mCurl, target.mSeconds, frame.mDuration);
+            spring(hand.mCurl, hand.mCurlSpeed, *target.mCurl, curlRate, frame.mDuration);
 
         if (goal)
             hand.mGoal = eased(goal->mShape);
@@ -323,6 +350,8 @@ namespace MWRender
         const Arm& arm = mArms[side];
         if (!hand.mTarget || !arm.mHand)
             return;
+        if (hand.mTarget->mPin)
+            pin(*hand.mTarget, side, frame);
 
         // Bones between the joints ride as animated: the forearm is solved in the upper arm's frame, the hand in the
         // forearm's, through them
@@ -364,7 +393,7 @@ namespace MWRender
         static const bool log = std::getenv("OPENMW_HAND_IK_LOG") != nullptr;
         if (log && frame.mLeads)
         {
-            const auto wanted = inModel(*hand.mTarget, side, frame);
+            const auto wanted = inModel(*hand.mTarget, side, animated.mShoulder, frame);
             const osg::Vec3f miss = wanted ? touchingPart(*hand.mTarget, arm) * newHand - wanted->mPosition : osg::Vec3f();
             const HandIk::Shape shape = HandIk::shapeOf(posed);
             Log(Debug::Info) << "HandIk " << mActor << (side == 0 ? " left" : " right") << " t " << mState->mTime
