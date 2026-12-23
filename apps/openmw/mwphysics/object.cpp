@@ -150,10 +150,12 @@ namespace MWPhysics
 
             if (!(transform == compound->getChildTransform(shapeIndex)))
             {
-                compound->updateChildTransform(shapeIndex, transform);
+                compound->updateChildTransform(shapeIndex, transform, false);
                 result = true;
             }
         }
+        if (result)
+            compound->recalculateLocalAabb();
         return result;
     }
 
