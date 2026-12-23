@@ -464,4 +464,5 @@ void Debug::DebugDrawer::addLine(const osg::Vec3& start, const osg::Vec3& end, c
     colors->dirty();
 
     primitive->setCount(static_cast<GLsizei>(vertices->size()));
+    lines->dirtyGLObjects();
 }
