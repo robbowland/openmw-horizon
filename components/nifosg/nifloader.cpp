@@ -59,6 +59,7 @@
 #include <components/sceneutil/fog.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
+#include <components/sceneutil/pooledgeometry.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/texmat.hpp>
@@ -1678,7 +1679,7 @@ namespace NifOsg
         {
             assert(Nif::isTypeNiGeometry(nifNode->mRecordType));
 
-            osg::ref_ptr<osg::Geometry> geom(new osg::Geometry);
+            osg::ref_ptr<osg::Geometry> geom(new SceneUtil::PooledGeometry);
             handleNiGeometryData(nifNode, parent, geom, parentNode, composite, boundTextures, animflags);
             // If the record had no valid geometry data in it, early-out
             if (geom->empty() || geom->getVertexArray() == nullptr)
@@ -1798,7 +1799,7 @@ namespace NifOsg
             else
                 triangleLists.push_back(&bsTriShape->mTriangles);
 
-            osg::ref_ptr<osg::Geometry> geometry(new osg::Geometry);
+            osg::ref_ptr<osg::Geometry> geometry(new SceneUtil::PooledGeometry);
             for (const auto* triangles : triangleLists)
             {
                 if (triangles->empty())

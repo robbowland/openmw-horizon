@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include <osg/AlphaFunc>
 #include <osg/StateSet>
 #include <osgUtil/CullVisitor>
 #include <osgUtil/RenderStage>
@@ -21,13 +22,18 @@ namespace MWRender
         {
             const osg::StateAttribute* mProgram = nullptr;
             const osg::StateAttribute* mTexture = nullptr;
+            bool mCutOut = false;
             bool mBlended = false;
 
-            /// See-through pieces that their mesh keeps in the opaque bin come last, in the order the cull found them.
+            /// Solid pieces come before cut-out ones: the chip shades a cut-out piece also where a later piece hides
+            /// it, but not where an earlier one does. See-through pieces that their mesh keeps in the opaque bin come
+            /// last, in the order the cull found them.
             bool operator<(const Material& other) const
             {
                 if (mBlended || other.mBlended)
                     return !mBlended;
+                if (mCutOut != other.mCutOut)
+                    return other.mCutOut;
                 const std::less<const osg::StateAttribute*> less;
                 if (mProgram != other.mProgram)
                     return less(mProgram, other.mProgram);
@@ -52,6 +58,9 @@ namespace MWRender
                     material.mProgram = program;
                 if (const osg::StateAttribute* texture = stateSet->getTextureAttribute(0, osg::StateAttribute::TEXTURE))
                     material.mTexture = texture;
+                if (const osg::StateAttribute* test = stateSet->getAttribute(osg::StateAttribute::ALPHAFUNC))
+                    material.mCutOut
+                        = static_cast<const osg::AlphaFunc*>(test)->getFunction() != osg::AlphaFunc::ALWAYS;
                 if (const auto blend = stateSet->getMode(GL_BLEND); blend != osg::StateAttribute::INHERIT)
                     material.mBlended = (blend & osg::StateAttribute::ON) != 0;
             }

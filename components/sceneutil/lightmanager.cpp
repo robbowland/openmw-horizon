@@ -604,7 +604,10 @@ namespace SceneUtil
             return found->second;
 
         osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet;
-        osg::ref_ptr<osg::Uniform> data = generateLightBufferUniform();
+        // Each array is only as long as the list, and the shader reads no further: there are hundreds of lists in a
+        // frame, and each time another one is set, the driver copies its arrays.
+        const int lightCount = static_cast<int>(lightList.size());
+        osg::ref_ptr<osg::Uniform> data = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "LightBuffer", lightCount);
 
         for (size_t i = 0; i < lightList.size(); ++i)
         {
@@ -622,19 +625,16 @@ namespace SceneUtil
         }
 
         stateset->addUniform(data);
-        stateset->addUniform(new osg::Uniform("PointLightCount", static_cast<int>(lightList.size())));
+        stateset->addUniform(new osg::Uniform("PointLightCount", lightCount));
 
         if (mLampShadowsActive)
         {
-            // Each light's slots in one value, (static slot + 1) x 64 + (second tile + 1) x 8 + (tile + 1), 0 for none,
-            // and only as many as the list has lights (the shader reads no further): every light list carries it, and
-            // outdoors there are thousands of them, so arrays of getMaxLights() values cost measurable draw time.
+            // Each light's slots in one value, (static slot + 1) x 64 + (second tile + 1) x 8 + (tile + 1), 0 for none.
             const auto slotOf = [](const std::map<int, int>& slots, int id) {
                 const auto found = slots.find(id);
                 return found == slots.end() ? -1 : found->second;
             };
-            osg::ref_ptr<osg::Uniform> slots
-                = new osg::Uniform(osg::Uniform::FLOAT, "PointLightLampSlots", static_cast<int>(lightList.size()));
+            osg::ref_ptr<osg::Uniform> slots = new osg::Uniform(osg::Uniform::FLOAT, "PointLightLampSlots", lightCount);
             for (size_t i = 0; i < lightList.size(); ++i)
             {
                 const int id = lightList[i]->mLightSource->getId();
@@ -724,13 +724,6 @@ namespace SceneUtil
         }
 
         return it->second;
-    }
-
-    osg::ref_ptr<osg::Uniform> LightManager::generateLightBufferUniform()
-    {
-        osg::ref_ptr<osg::Uniform> uniform = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "LightBuffer", getMaxLights());
-
-        return uniform;
     }
 
     void LightManager::setCollectPPLights(bool enabled)

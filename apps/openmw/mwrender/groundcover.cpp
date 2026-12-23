@@ -21,6 +21,7 @@
 #include <components/misc/convert.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
+#include <components/sceneutil/optimizer.hpp>
 #include <components/sceneutil/perinstanceattributes.hpp>
 #include <components/sceneutil/templateref.hpp>
 #include <components/settings/values.hpp>
@@ -274,6 +275,68 @@ namespace MWRender
             std::span<const Groundcover::GroundcoverEntry> mInstances;
             osg::Vec3f mChunkPosition;
             osg::Vec2f mShape;
+        };
+
+        /// The bounds of merged cards: each turns to the camera about its own place.
+        struct CardBounds : public osg::Drawable::ComputeBoundingBoxCallback
+        {
+            osg::BoundingBox computeBound(const osg::Drawable& drawable) const override
+            {
+                const osg::Geometry& cards = *drawable.asGeometry();
+                const auto& vertices = static_cast<const osg::Vec3Array&>(*cards.getVertexArray());
+                const auto& offsets = static_cast<const osg::Vec4Array&>(*cards.getVertexAttribArray(6));
+                osg::BoundingBox box;
+                for (std::size_t i = 0; i < vertices.size(); ++i)
+                    box.expandBy(osg::BoundingSphere(osg::Vec3f(offsets[i].x(), offsets[i].y(), offsets[i].z()),
+                        vertices[i].length() * offsets[i].w()));
+                return box;
+            }
+        };
+
+        /// Adds a copy of a model's card, which has no transforms, to a chunk for each place it grows at. The shader
+        /// reads the place from each vertex instead of from an instance, so that all cards of a chunk with the same
+        /// state can become one mesh: a card has only four vertices, and a chunk many kinds of plants.
+        class PlaceCards : public osg::NodeVisitor
+        {
+        public:
+            PlaceCards(std::span<const Groundcover::GroundcoverEntry> places, const osg::Vec3f& chunkPosition,
+                osg::Group& chunk)
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+                , mPlaces(places)
+                , mChunkPosition(chunkPosition)
+                , mChunk(chunk)
+            {
+            }
+
+            void apply(osg::Geometry& card) override
+            {
+                const osg::ref_ptr<osg::StateSet> state = new osg::StateSet;
+                for (const osg::Node* node : getNodePath())
+                    if (node->getStateSet() != nullptr)
+                        state->merge(*node->getStateSet());
+
+                for (const Groundcover::GroundcoverEntry& place : mPlaces)
+                {
+                    const osg::ref_ptr<osg::Vec4Array> offsets = new osg::Vec4Array(osg::Array::BIND_PER_VERTEX);
+                    offsets->assign(card.getVertexArray()->getNumElements(),
+                        osg::Vec4f(place.mPos.asVec3() - mChunkPosition, place.mScale));
+
+                    const osg::ref_ptr<osg::Geometry> placed
+                        = osg::clone(&card, osg::CopyOp::DEEP_COPY_ARRAYS | osg::CopyOp::DEEP_COPY_PRIMITIVES);
+                    // Compiling marks a model with user data, and the optimizer leaves meshes with user data alone.
+                    placed->setUserDataContainer(nullptr);
+                    placed->setStateSet(state);
+                    placed->setVertexAttribArray(6, offsets);
+                    placed->setComputeBoundingBoxCallback(mBounds);
+                    mChunk.addChild(placed);
+                }
+            }
+
+        private:
+            std::span<const Groundcover::GroundcoverEntry> mPlaces;
+            osg::Vec3f mChunkPosition;
+            osg::Group& mChunk;
+            osg::ref_ptr<CardBounds> mBounds = new CardBounds;
         };
 
         class DensityCalculator
@@ -694,6 +757,13 @@ namespace MWRender
             // Keep link to original mesh to keep it in cache
             SceneUtil::addTemplateRef(*group, temp);
 
+            if (mCards)
+            {
+                PlaceCards visitor(entries, worldCenter, *group);
+                node->accept(visitor);
+                continue;
+            }
+
             // local (horizon136): the model's height above its origin and its radius, for the wind (shaders sway a
             // tall, wide plant, a bush or a palm, as a woody one, not as a grass blade); measured before instancing
             // replaces the drawables' bounds
@@ -709,6 +779,13 @@ namespace MWRender
                 entries, worldCenter, osg::Vec2f(std::max(modelBox.zMax(), 0.f), modelRadius));
             node->accept(visitor);
             group->addChild(node);
+        }
+
+        if (mCards)
+        {
+            mSceneManager->shareState(group);
+            SceneUtil::Optimizer optimizer;
+            optimizer.optimize(group, SceneUtil::Optimizer::MERGE_GEOMETRY);
         }
 
         osg::ComputeBoundsVisitor cbv;

@@ -78,12 +78,13 @@ namespace SceneUtil
             return value;
         }
 
-        osg::ref_ptr<osg::StateSet> makePaletteState(const osg::Geometry& source)
+        osg::ref_ptr<osg::StateSet> makePaletteState(const osg::Geometry& source, std::size_t boneCount)
         {
             osg::ref_ptr<osg::StateSet> stateSet = source.getStateSet() != nullptr
                 ? new osg::StateSet(*source.getStateSet(), osg::CopyOp::SHALLOW_COPY)
                 : new osg::StateSet;
-            stateSet->addUniform(new osg::Uniform(osg::Uniform::FLOAT_MAT4, "bonePalette", RigGeometry::sMaxGpuBones));
+            stateSet->addUniform(
+                new osg::Uniform(osg::Uniform::FLOAT_MAT4, "bonePalette", static_cast<int>(boneCount)));
             stateSet->addUniform(new osg::Uniform("skinned", true));
             return stateSet;
         }
@@ -382,7 +383,7 @@ namespace SceneUtil
             {
                 // The source vertices are drawn as they are; each copy carries its own palette, written in cull, unless
                 // it draws with a palette shared by copies posed alike.
-                mOwnStates[i] = makePaletteState(from);
+                mOwnStates[i] = makePaletteState(from, mData->mBones.size());
                 to.setStateSet(mOwnStates[i]);
                 to.setVertexAttribArray(sBoneIndexAttribute, gpuIndices, osg::Array::BIND_PER_VERTEX);
                 to.setVertexAttribArray(sBoneWeightAttribute, gpuWeights, osg::Array::BIND_PER_VERTEX);
@@ -663,7 +664,7 @@ namespace SceneUtil
         {
             data.mSharedSource = mSourceGeometry;
             for (osg::ref_ptr<osg::StateSet>& state : data.mSharedStates)
-                state = makePaletteState(*mSourceGeometry);
+                state = makePaletteState(*mSourceGeometry, data.mBones.size());
         }
         if (data.mSharedSource != mSourceGeometry)
             return nullptr;
