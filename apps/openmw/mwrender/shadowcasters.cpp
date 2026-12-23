@@ -15,6 +15,7 @@
 #include <osg/TriangleIndexFunctor>
 #include <osgUtil/CullVisitor>
 
+#include <components/sceneutil/pooledgeometry.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/shadowsbin.hpp>
 
@@ -102,7 +103,8 @@ namespace MWRender
         bool canMerge(const osg::Geometry& geometry, const osg::Matrixf& toObjects, float minRadius)
         {
             const osg::Array* const vertices = geometry.getVertexArray();
-            return typeid(geometry) == typeid(osg::Geometry) && !geometry.getDrawCallback() && vertices != nullptr
+            return (typeid(geometry) == typeid(osg::Geometry) || typeid(geometry) == typeid(SceneUtil::PooledGeometry))
+                && !geometry.getDrawCallback() && vertices != nullptr
                 && vertices->getType() == osg::Array::Vec3ArrayType
                 && geometry.getBound().radius() * toObjects.getScale().length() / std::sqrt(3.f) >= minRadius;
         }
@@ -164,7 +166,7 @@ namespace MWRender
 
         osg::ref_ptr<osg::Geometry> createGeometry(const Mesh& mesh)
         {
-            osg::ref_ptr<osg::Geometry> geometry = new osg::Geometry;
+            osg::ref_ptr<osg::Geometry> geometry = new SceneUtil::PooledGeometry;
             geometry->setUseDisplayList(false);
             geometry->setUseVertexBufferObjects(true);
             geometry->setVertexArray(mesh.mVertices);
