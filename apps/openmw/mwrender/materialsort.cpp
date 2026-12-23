@@ -21,9 +21,13 @@ namespace MWRender
         {
             const osg::StateAttribute* mProgram = nullptr;
             const osg::StateAttribute* mTexture = nullptr;
+            bool mBlended = false;
 
+            /// See-through pieces that their mesh keeps in the opaque bin come last, in the order the cull found them.
             bool operator<(const Material& other) const
             {
+                if (mBlended || other.mBlended)
+                    return !mBlended;
                 const std::less<const osg::StateAttribute*> less;
                 if (mProgram != other.mProgram)
                     return less(mProgram, other.mProgram);
@@ -48,6 +52,8 @@ namespace MWRender
                     material.mProgram = program;
                 if (const osg::StateAttribute* texture = stateSet->getTextureAttribute(0, osg::StateAttribute::TEXTURE))
                     material.mTexture = texture;
+                if (const auto blend = stateSet->getMode(GL_BLEND); blend != osg::StateAttribute::INHERIT)
+                    material.mBlended = (blend & osg::StateAttribute::ON) != 0;
             }
             known.emplace(graph, material);
             return material;
