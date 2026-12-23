@@ -57,6 +57,7 @@ namespace MWLua
         struct OnWeaponContact
         {
             ESM::RefNum mActor;
+            int mAttackType;
             ESM::RefNum mObject;
             glm::vec3 mPosition;
             glm::vec3 mNormal;

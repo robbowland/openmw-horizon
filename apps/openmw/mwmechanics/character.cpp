@@ -1332,7 +1332,12 @@ namespace MWMechanics
         }
         const auto contact = mWeaponPath.follow(*line, mPtr, *MWBase::Environment::get().getWorld()->getRayCasting());
         if (contact)
-            MWBase::Environment::get().getLuaManager()->weaponContact(mPtr, *contact);
+        {
+            const int type = mAttackType == "chop" ? ESM::Weapon::AT_Chop
+                : mAttackType == "slash"           ? ESM::Weapon::AT_Slash
+                                                   : ESM::Weapon::AT_Thrust;
+            MWBase::Environment::get().getLuaManager()->weaponContact(mPtr, type, *contact);
+        }
     }
 
     bool CharacterController::updateWeaponState()

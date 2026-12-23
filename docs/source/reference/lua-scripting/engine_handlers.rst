@@ -106,7 +106,8 @@ Engine handler is a function defined by a script, that can be called by the engi
   * - onWeaponContact(contact)
     - | Called on an actor in every frame of a swing in which its weapon cuts
       | into a wall, a rock, a door or the ground, with no body in front.
-      | ``contact`` has ``hitObject`` (nil for terrain), ``hitPos``, ``hitNormal``,
+      | ``contact`` has ``type`` (one of ``I.Combat.ATTACK_TYPES``),
+      | ``hitObject`` (nil for terrain), ``hitPos``, ``hitNormal``,
       | ``along`` (where on the weapon: 0 at the grip, 1 at the tip) and
       | ``motion`` (the way that spot of the weapon goes, unit length).
       | ``types.Actor.loseSwing`` makes the swing hit nothing.

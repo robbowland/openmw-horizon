@@ -259,6 +259,7 @@ namespace MWLua
             sol::table options = view.newTable();
             if (contact.mObject.isSet())
                 options["hitObject"] = LObject(contact.mObject);
+            options["type"] = contact.mAttackType;
             options["hitPos"] = contact.mPosition;
             options["hitNormal"] = contact.mNormal;
             options["along"] = contact.mAlong;
