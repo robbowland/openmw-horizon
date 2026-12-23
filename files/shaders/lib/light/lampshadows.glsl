@@ -76,13 +76,11 @@ float lampTileVisibilityAt(int tile, vec3 viewPos, vec3 viewNormal, vec3 lightDi
 #endif
 }
 
-// 1 lit, 0 in the shadow of the light's tiles.
-float lampTileVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lightDir, mat4 viewToWorld)
+// 1 lit, 0 in the shadow of the light's tiles: (second tile + 1) x 8 + (tile + 1).
+float lampTileVisibility(float tiles, vec3 viewPos, vec3 viewNormal, vec3 lightDir, mat4 viewToWorld)
 {
-    float slots = PointLightLampSlots[lightIndex];
-    float tile = slots - 8.0 * floor(slots / 8.0 + 0.01) - 1.0;
-    float tiles = floor(slots / 8.0 + 0.01);
-    float secondTile = tiles - 8.0 * floor(tiles / 8.0 + 0.01) - 1.0;
+    float secondTile = floor(tiles / 8.0 + 0.01) - 1.0;
+    float tile = tiles - 8.0 * (secondTile + 1.0) - 1.0;
     float visibility = 1.0;
     if (tile > -0.5)
         visibility = lampTileVisibilityAt(int(tile + 0.5), viewPos, viewNormal, lightDir, viewToWorld);
@@ -120,91 +118,79 @@ uniform vec4 lampStaticLight[LAMP_STATIC_SLOTS];
 // the origin and far plane of each moving light's faces (moving light x 6 + face), which are redrawn in turn where it is
 uniform vec4 lampDynamicFaces[LAMP_DYNAMIC_LIGHTS * 6];
 
-// A point's place on a face: its distance along the face's axis and its coordinates across it (MWShadowTechnique's
-// face views: +x, -x, +y, -y, +z, -z).
-void lampStaticOnFace(float face, vec3 v, out float d, out vec2 xy)
+// The face along v's major axis (MWShadowTechnique's face views: +x, -x, +y, -y, +z, -z) and the point on it: its
+// coordinates across the face, and its distance along the axis.
+float lampStaticFace(vec3 v, out vec3 onFace)
 {
-    if (face < 0.5) { d = v.x; xy = vec2(-v.y, v.z); }
-    else if (face < 1.5) { d = -v.x; xy = vec2(v.y, v.z); }
-    else if (face < 2.5) { d = v.y; xy = vec2(v.x, v.z); }
-    else if (face < 3.5) { d = -v.y; xy = vec2(-v.x, v.z); }
-    else if (face < 4.5) { d = v.z; xy = vec2(-v.x, v.y); }
-    else { d = -v.z; xy = vec2(v.x, v.y); }
+    vec3 a = abs(v);
+    if (a.x >= a.y && a.x >= a.z)
+    {
+        float side = v.x > 0.0 ? 1.0 : -1.0;
+        onFace = vec3(-side * v.y, v.z, a.x);
+        return 0.5 - 0.5 * side;
+    }
+    if (a.y >= a.z)
+    {
+        float side = v.y > 0.0 ? 1.0 : -1.0;
+        onFace = vec3(side * v.x, v.z, a.y);
+        return 2.5 - 0.5 * side;
+    }
+    float side = v.z > 0.0 ? 1.0 : -1.0;
+    onFace = vec3(-side * v.x, v.y, a.z);
+    return 4.5 - 0.5 * side;
 }
 
-#if @lampStaticFilter
-float lampStaticTap(vec2 base, vec2 offset, float depth)
+float lampStaticTap(float x, float y, float depth)
 {
     return shadow2D(lampStaticAtlas,
-        vec3(base + offset / (vec2(LAMP_STATIC_COLUMNS, LAMP_STATIC_ROWS) * LAMP_STATIC_FACE_SIZE), depth)).r;
+        vec3(vec2(x, y) / (vec2(LAMP_STATIC_COLUMNS, LAMP_STATIC_ROWS) * LAMP_STATIC_FACE_SIZE), depth)).r;
 }
-#endif
 
-// 1 lit, 0 in shadow at uv of the atlas. Softer edges are smooth tent filters made of the linear filter's 2x2
-// compares, weighted by where the point falls between texels (Ignacio Castano's, from The Witness, as in MJP's Shadows
-// sample): 3x3 texels in four compares, 5x5 in nine.
-float lampStaticFiltered(vec2 uv, float depth)
+// 1 lit, 0 in shadow at this place of the atlas, in texels. Softer edges are smooth tent filters made of the linear
+// filter's 2x2 compares, weighted by where the point falls between texels (Ignacio Castano's, from The Witness, as in
+// MJP's Shadows sample): 3x3 texels in four compares, 5x5 in nine.
+float lampStaticFiltered(vec2 texel, float depth)
 {
 #if @lampStaticFilter
-    vec2 texelUv = uv * vec2(LAMP_STATIC_COLUMNS, LAMP_STATIC_ROWS) * LAMP_STATIC_FACE_SIZE;
-    vec2 base = floor(texelUv + 0.5);
-    vec2 st = texelUv + 0.5 - base;
-    base = (base - 0.5) / (vec2(LAMP_STATIC_COLUMNS, LAMP_STATIC_ROWS) * LAMP_STATIC_FACE_SIZE);
+    vec2 base = floor(texel + 0.5);
+    vec2 st = texel + 0.5 - base;
+    base -= 0.5;
 #if @lampStaticFilter == 1
     vec2 w0 = 3.0 - 2.0 * st;
-    vec2 w1 = 1.0 + 2.0 * st;
-    vec2 o0 = (2.0 - st) / w0 - 1.0;
-    vec2 o1 = st / w1 + 1.0;
-    float sum = w0.x * w0.y * lampStaticTap(base, vec2(o0.x, o0.y), depth)
-        + w1.x * w0.y * lampStaticTap(base, vec2(o1.x, o0.y), depth)
-        + w0.x * w1.y * lampStaticTap(base, vec2(o0.x, o1.y), depth)
-        + w1.x * w1.y * lampStaticTap(base, vec2(o1.x, o1.y), depth);
+    vec2 w1 = 4.0 - w0;
+    vec2 p0 = base + (2.0 - st) / w0 - 1.0;
+    vec2 p1 = base + st / w1 + 1.0;
+    float sum = w0.y * (w0.x * lampStaticTap(p0.x, p0.y, depth) + w1.x * lampStaticTap(p1.x, p0.y, depth))
+        + w1.y * (w0.x * lampStaticTap(p0.x, p1.y, depth) + w1.x * lampStaticTap(p1.x, p1.y, depth));
     return sum / 16.0;
 #else
     vec2 w0 = 4.0 - 3.0 * st;
     vec2 w1 = vec2(7.0);
     vec2 w2 = 1.0 + 3.0 * st;
-    vec2 o0 = (3.0 - 2.0 * st) / w0 - 2.0;
-    vec2 o1 = (3.0 + st) / w1;
-    vec2 o2 = st / w2 + 2.0;
-    float sum = w0.x * w0.y * lampStaticTap(base, vec2(o0.x, o0.y), depth)
-        + w1.x * w0.y * lampStaticTap(base, vec2(o1.x, o0.y), depth)
-        + w2.x * w0.y * lampStaticTap(base, vec2(o2.x, o0.y), depth)
-        + w0.x * w1.y * lampStaticTap(base, vec2(o0.x, o1.y), depth)
-        + w1.x * w1.y * lampStaticTap(base, vec2(o1.x, o1.y), depth)
-        + w2.x * w1.y * lampStaticTap(base, vec2(o2.x, o1.y), depth)
-        + w0.x * w2.y * lampStaticTap(base, vec2(o0.x, o2.y), depth)
-        + w1.x * w2.y * lampStaticTap(base, vec2(o1.x, o2.y), depth)
-        + w2.x * w2.y * lampStaticTap(base, vec2(o2.x, o2.y), depth);
+    vec2 p0 = base + (3.0 - 2.0 * st) / w0 - 2.0;
+    vec2 p1 = base + (3.0 + st) / w1;
+    vec2 p2 = base + st / w2 + 2.0;
+    float sum = w0.y * (w0.x * lampStaticTap(p0.x, p0.y, depth) + w1.x * lampStaticTap(p1.x, p0.y, depth)
+                    + w2.x * lampStaticTap(p2.x, p0.y, depth))
+        + w1.y * (w0.x * lampStaticTap(p0.x, p1.y, depth) + w1.x * lampStaticTap(p1.x, p1.y, depth)
+                    + w2.x * lampStaticTap(p2.x, p1.y, depth))
+        + w2.y * (w0.x * lampStaticTap(p0.x, p2.y, depth) + w1.x * lampStaticTap(p1.x, p2.y, depth)
+                    + w2.x * lampStaticTap(p2.x, p2.y, depth));
     return sum / 144.0;
 #endif
 #else
     // one tap: the linear filter compares the four nearest texels (2x2 PCF)
-    return shadow2D(lampStaticAtlas, vec3(uv, depth)).r;
+    return lampStaticTap(texel.x, texel.y, depth);
 #endif
 }
 
-// The face along v's major axis.
-float lampStaticMajorFace(vec3 v)
-{
-    vec3 a = abs(v);
-    if (a.x >= a.y && a.x >= a.z)
-        return v.x > 0.0 ? 0.0 : 1.0;
-    if (a.y >= a.z)
-        return v.y > 0.0 ? 2.0 : 3.0;
-    return v.z > 0.0 ? 4.0 : 5.0;
-}
-
 // 1 lit, 0 where the world hides the point from the light.
-float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 viewToWorld)
+float lampStaticVisibility(float slot, vec3 viewPos, vec3 viewNormal, mat4 viewToWorld)
 {
-    float slotValue = floor(PointLightLampSlots[lightIndex] / 64.0 + 0.001) - 1.0;
-    if (slotValue < -0.5)
-        return 1.0;
-    int slot = int(slotValue + 0.5);
-    vec4 lamp = lampStaticLight[slot];
+    vec4 lamp = lampStaticLight[int(slot + 0.5)];
     float code = abs(lamp.w);
-    float fade = fract(code) / 0.99;
+    float farPlane = floor(code);
+    float fade = (code - farPlane) / 0.99;
     if (fade <= 0.0)
         return 1.0;
     lampPrepareWorld(viewPos, viewNormal, viewToWorld);
@@ -212,54 +198,46 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
     vec3 toPoint = worldPos - lamp.xyz;
     // a fixed lamp's shadow ends at its maps' far plane (whole units of w), by distance: nothing further to look up
     float distanceToLamp = length(toPoint);
-    if (lamp.w > 0.0 && distanceToLamp >= floor(code))
+    if (lamp.w > 0.0 && distanceToLamp >= farPlane)
         return 1.0;
-    float tanHalf = LAMP_STATIC_FACE_SIZE / (LAMP_STATIC_FACE_SIZE - 2.0 * LAMP_STATIC_BORDER);
+    const float tanHalf = LAMP_STATIC_FACE_SIZE / (LAMP_STATIC_FACE_SIZE - 2.0 * LAMP_STATIC_BORDER);
     // a texel's width at this distance; the point moves off its surface by the filter's reach, and towards the lamp
     // (acne)
     vec3 a = abs(toPoint);
-    float texelWorld = 2.0 * tanHalf * max(a.x, max(a.y, a.z)) / LAMP_STATIC_FACE_SIZE;
+    float texelWorld = 2.0 * tanHalf / LAMP_STATIC_FACE_SIZE * max(a.x, max(a.y, a.z));
     vec3 offset = lampWorldNormal * ((LAMP_STATIC_FILTER_RADIUS + 0.5) * texelWorld);
-    toPoint += offset;
-    float face = lampStaticMajorFace(toPoint);
-    float farPlane = floor(code);
+    vec3 onFace;
+    float face = lampStaticFace(toPoint + offset, onFace);
     if (lamp.w < 0.0)
     {
         // A moving light: through the origin the face was drawn from, choosing the face again from there (near a
         // seam the faces' origins differ by a few frames of travel); lit where they still disagree.
         int faces = (int(farPlane + 0.5) - 1) * 6;
         vec4 origin = lampDynamicFaces[faces + int(face + 0.5)];
-        toPoint = worldPos + offset - origin.xyz;
-        float fromOrigin = lampStaticMajorFace(toPoint);
+        float fromOrigin = lampStaticFace(worldPos + offset - origin.xyz, onFace);
         if (fromOrigin != face)
         {
             face = fromOrigin;
             origin = lampDynamicFaces[faces + int(face + 0.5)];
-            toPoint = worldPos + offset - origin.xyz;
-            if (lampStaticMajorFace(toPoint) != face)
+            if (lampStaticFace(worldPos + offset - origin.xyz, onFace) != face)
                 return 1.0;
         }
         farPlane = origin.w;
     }
-    float d;
-    vec2 xy;
-    lampStaticOnFace(face, toPoint, d, xy);
-    if (d <= LAMP_STATIC_NEAR || d >= farPlane)
+    if (onFace.z <= LAMP_STATIC_NEAR || onFace.z >= farPlane)
         return 1.0;
-    vec2 local = clamp(0.5 + 0.5 * xy / (d * tanHalf), vec2(LAMP_STATIC_BORDER / LAMP_STATIC_FACE_SIZE),
-        vec2(1.0 - LAMP_STATIC_BORDER / LAMP_STATIC_FACE_SIZE));
-    float index = float(slot) * 6.0 + face;
-    vec2 cell = vec2(mod(index, LAMP_STATIC_COLUMNS), floor(index / LAMP_STATIC_COLUMNS));
-    vec2 uv = (cell + local) / vec2(LAMP_STATIC_COLUMNS, LAMP_STATIC_ROWS);
+    vec2 local = clamp((0.5 + onFace.xy * (0.5 / tanHalf / onFace.z)) * LAMP_STATIC_FACE_SIZE, vec2(LAMP_STATIC_BORDER),
+        vec2(LAMP_STATIC_FACE_SIZE - LAMP_STATIC_BORDER));
+    float index = slot * 6.0 + face;
+    float row = floor(index / LAMP_STATIC_COLUMNS);
+    vec2 cell = vec2(index - LAMP_STATIC_COLUMNS * row, row);
     // the window depth of this distance in the face's perspective projection, a little towards the lamp
-    float nearPlane = LAMP_STATIC_NEAR;
-    float reference = max(nearPlane, d - LAMP_STATIC_FILTER_RADIUS * texelWorld - 1.0);
-    float depth = 0.5 * ((farPlane + nearPlane) / (farPlane - nearPlane)
-        - 2.0 * farPlane * nearPlane / ((farPlane - nearPlane) * reference)) + 0.5;
+    float reference = max(LAMP_STATIC_NEAR, onFace.z - LAMP_STATIC_FILTER_RADIUS * texelWorld - 1.0);
+    float depth = farPlane * (reference - LAMP_STATIC_NEAR) / ((farPlane - LAMP_STATIC_NEAR) * reference);
     // the shadow thins out over the last fifth of the maps' reach (where the light is faint), not ending in a line; by
     // distance from the lamp, so that the lookup can stop there
     fade *= 1.0 - smoothstep(0.8 * farPlane, farPlane, distanceToLamp);
-    return mix(1.0, lampStaticFiltered(uv, depth), fade);
+    return mix(1.0, lampStaticFiltered(cell * LAMP_STATIC_FACE_SIZE + local, depth), fade);
 }
 
 #endif
@@ -267,19 +245,22 @@ float lampStaticVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, mat4 v
 // 1 lit, 0 in shadow: the actors' tile, and with static lamp shadows the world.
 float lampShadowVisibility(int lightIndex, vec3 viewPos, vec3 viewNormal, vec3 lightDir, mat4 viewToWorld)
 {
+    float tiles = PointLightLampSlots[lightIndex];
+    float visibility = 1.0;
 #if @lampStaticShadows
+    float slot = floor(tiles / 64.0 + 0.001) - 1.0;
+    tiles -= 64.0 * (slot + 1.0);
 #if !defined(GROUNDCOVER)
     // a surface facing away from the light gets none of its direct light (grass is lit from both sides): no static lookup
-    if (dot(viewNormal, lightDir) <= 0.0)
-        return lampTileVisibility(lightIndex, viewPos, viewNormal, lightDir, viewToWorld);
-#endif
-    float visibility = lampStaticVisibility(lightIndex, viewPos, viewNormal, viewToWorld);
-    if (visibility <= 0.0)
-        return 0.0;
-    return visibility * lampTileVisibility(lightIndex, viewPos, viewNormal, lightDir, viewToWorld);
+    if (slot > -0.5 && dot(viewNormal, lightDir) > 0.0)
 #else
-    return lampTileVisibility(lightIndex, viewPos, viewNormal, lightDir, viewToWorld);
+    if (slot > -0.5)
 #endif
+        visibility = lampStaticVisibility(slot, viewPos, viewNormal, viewToWorld);
+#endif
+    if (tiles > 0.5 && visibility > 0.0)
+        visibility *= lampTileVisibility(tiles, viewPos, viewNormal, lightDir, viewToWorld);
+    return visibility;
 }
 
 #endif
