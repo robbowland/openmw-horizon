@@ -1,9 +1,9 @@
 #ifndef INTERPRETER_INTERPRETER_H_INCLUDED
 #define INTERPRETER_INTERPRETER_H_INCLUDED
 
-#include <map>
 #include <memory>
 #include <stack>
+#include <unordered_map>
 #include <utility>
 
 #include "opcodes.hpp"
@@ -19,10 +19,10 @@ namespace Interpreter
         std::stack<Runtime> mCallstack;
         bool mRunning = false;
         Runtime mRuntime;
-        std::map<int, std::unique_ptr<Opcode1>> mSegment0;
-        std::map<int, std::unique_ptr<Opcode1>> mSegment2;
-        std::map<int, std::unique_ptr<Opcode1>> mSegment3;
-        std::map<int, std::unique_ptr<Opcode0>> mSegment5;
+        std::unordered_map<int, std::unique_ptr<Opcode1>> mSegment0;
+        std::unordered_map<int, std::unique_ptr<Opcode1>> mSegment2;
+        std::unordered_map<int, std::unique_ptr<Opcode1>> mSegment3;
+        std::unordered_map<int, std::unique_ptr<Opcode0>> mSegment5;
 
         void execute(Type_Code code);
 
