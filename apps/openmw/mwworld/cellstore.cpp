@@ -580,6 +580,7 @@ namespace MWWorld
     {
         mRechargingItemsUpToDate = false;
         mMergedRefsNeedsUpdate = true;
+        mMergedRefsById.clear();
     }
 
     void CellStore::updateMergedRefs(bool includeDeleted) const
@@ -672,9 +673,26 @@ namespace MWWorld
 
     Ptr CellStore::search(const ESM::RefId& id)
     {
-        SearchVisitor<MWWorld::Ptr> searchVisitor(id);
-        forEach(searchVisitor);
-        return searchVisitor.mFound;
+        if (mState != State_Loaded)
+            return Ptr();
+
+        if (mMergedRefsNeedsUpdate)
+            updateMergedRefs();
+        if (mMergedRefs.empty())
+            return Ptr();
+
+        mHasState = true;
+
+        if (mMergedRefsById.empty())
+            for (LiveCellRefBase* ref : mMergedRefs)
+                mMergedRefsById[ref->mRef.getRefId()].push_back(ref);
+
+        const auto refs = mMergedRefsById.find(id);
+        if (refs == mMergedRefsById.end())
+            return Ptr();
+        const auto found = std::ranges::find_if(
+            refs->second, [](const LiveCellRefBase* ref) { return isAccessible(ref->mData, ref->mRef); });
+        return found == refs->second.end() ? Ptr() : Ptr(*found, this);
     }
 
     ConstPtr CellStore::searchConst(const ESM::RefId& id) const

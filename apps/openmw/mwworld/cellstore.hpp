@@ -9,6 +9,7 @@
 #include <string_view>
 #include <tuple>
 #include <typeinfo>
+#include <unordered_map>
 #include <vector>
 
 #include "cell.hpp"
@@ -392,6 +393,8 @@ namespace MWWorld
         // Merged list of ref's currently in this cell - i.e. with added refs from mMovedHere, removed refs from
         // mMovedToAnotherCell
         mutable std::vector<LiveCellRefBase*> mMergedRefs;
+        // The same refs by ID and in the same order, filled by the first search
+        std::unordered_map<ESM::RefId, std::vector<LiveCellRefBase*>> mMergedRefsById;
         mutable bool mMergedRefsNeedsUpdate = false;
 
         // Get the Ptr for the given ref which originated from this cell (possibly moved to another cell at this point).
