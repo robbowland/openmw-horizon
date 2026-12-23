@@ -932,6 +932,12 @@ namespace MWRender
             resetActiveGroups(); // puts its callback in its place among the others
     }
 
+    void ActorAnimation::releaseBoneSprings()
+    {
+        if (mSprings)
+            mSprings->release();
+    }
+
     void ActorAnimation::setBodyShift(const osg::Vec3f& units, float seconds)
     {
         BoneSprings& springs = getSprings();

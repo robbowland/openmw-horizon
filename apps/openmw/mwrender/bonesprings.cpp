@@ -126,6 +126,14 @@ namespace MWRender
         mBound = false;
     }
 
+    void BoneSprings::release()
+    {
+        for (auto& [name, swing] : mSwings)
+            swing.mLeaving = true;
+        mShift.mTarget = osg::Vec3f();
+        mSettled = false;
+    }
+
     std::vector<std::string> BoneSprings::getBones() const
     {
         std::vector<std::string> bones;

@@ -94,6 +94,8 @@ namespace MWRender
 
         /// local: give a bone weight, or take it away again (BoneSpring).
         void setBoneSpring(std::string_view bone, const std::optional<BoneSpring>& spring);
+        /// local: takes every spring and the body's shift away (the scripts that set them are gone)
+        void releaseBoneSprings();
         /// local: move the body over feet that stay planted; model space, units, eased over about `seconds`.
         void setBodyShift(const osg::Vec3f& units, float seconds);
         /// local: a blow or shove (world space, units a second): the bone named, or else the sprung one nearest to `at`,

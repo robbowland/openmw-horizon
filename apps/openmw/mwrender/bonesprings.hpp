@@ -59,6 +59,8 @@ namespace MWRender
         void setSpring(const std::string& bone, const std::optional<BoneSpring>& spring);
         /// A plain spring for the length of a push, on a bone that has none.
         void lendSpring(const std::string& bone);
+        /// No springs and no shift from here on; what swings settles.
+        void release();
 
         /// Moves the body, feet staying put, eased over about `seconds`; model space, units.
         void shiftBody(const osg::Vec3f& units, float seconds);
