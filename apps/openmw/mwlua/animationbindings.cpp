@@ -328,6 +328,16 @@ namespace MWLua
             return anim->getNode(bonename) != nullptr;
         };
 
+        // Reads the scene graph: scripts run before its update traversal or beside culling and drawing, neither of
+        // which moves a bone.
+        api["getBoneTransform"]
+            = [](const LObject& object, std::string_view bone) -> sol::optional<LuaUtil::TransformM> {
+            const std::optional<osg::Matrixf> transform = getConstAnimationOrThrow(object)->getNodeWorldTransform(bone);
+            if (!transform)
+                return sol::nullopt;
+            return LuaUtil::asTransform(Misc::Convert::toGlm(*transform));
+        };
+
         // Creature ground (slope) alignment. Options are validated here and applied on the main
         // thread; returns false for actors without a slope transform (setting off or ineligible).
         api["setGroundAlignment"] = [context](const SelfObject& object, const sol::table& options) -> bool {

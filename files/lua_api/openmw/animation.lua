@@ -211,6 +211,14 @@
 -- @return #boolean 
 
 ---
+-- Where one of the actor's bones is and how it is turned, in the world, as last drawn
+-- @function [parent=#animation] getBoneTransform
+-- @param openmw.core#GameObject actor
+-- @param #string boneName
+-- @return openmw.util#Transform nil without such a bone
+-- @usage local shoulder = anim.getBoneTransform(self, 'Bip01 R UpperArm') * util.vector3(0, 0, 0)
+
+---
 -- Set visual ground (slope) alignment parameters for an actor. With `[Game] creature slope
 -- alignment` enabled, every actor except the player has a slope pose: living walking, non-bipedal,
 -- non-flying creatures are posed, and every actor's corpse is posed; living NPCs and bipeds stay
