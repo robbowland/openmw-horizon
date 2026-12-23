@@ -2,6 +2,7 @@
 #define GAME_MWMECHANICS_CREATURESTATS_H
 
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -11,6 +12,7 @@
 #include "aisetting.hpp"
 #include "drawstate.hpp"
 #include "magiceffects.hpp"
+#include "posture.hpp"
 #include "spells.hpp"
 #include "stat.hpp"
 
@@ -60,6 +62,7 @@ namespace MWMechanics
         bool mHitRecovery = false;
         bool mBlock = false;
         unsigned int mMovementFlags = 0;
+        std::optional<Posture> mPosture;
 
         float mFallHeight = 0.f;
 
@@ -232,6 +235,12 @@ namespace MWMechanics
         bool getBlock() const;
 
         std::multimap<ESM::RefId, ESM::RefNum>& getSummonedCreatureMap(); // <Effect, summoned creature>
+
+        Posture getPosture() const { return mPosture.value_or(Posture::Standing); }
+        /// False until the physics has seen how much room the body has where it was loaded: saves don't hold a posture.
+        bool hasPosture() const { return mPosture.has_value(); }
+        bool isCrouched() const { return getPosture() != Posture::Standing; }
+        void setPosture(Posture posture) { mPosture = posture; }
 
         enum Flag
         {

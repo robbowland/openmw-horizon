@@ -51,6 +51,8 @@ namespace MWPhysics
          */
         void enableCollisionBody(bool collision);
 
+        osg::Vec3f getQueuedVelocity() const { return mVelocity; }
+
         void updateScale();
         void setRotation(osg::Quat quat);
 
@@ -71,6 +73,11 @@ namespace MWPhysics
          * Returns the half extents of the collision body (scaled according to collision scale)
          */
         osg::Vec3f getHalfExtents() const;
+
+        /**
+         * Returns the half extents of the collision body at full height, however low the actor crouches now
+         */
+        osg::Vec3f getStandingHalfExtents() const;
 
         /**
          * Returns the half extents of the collision body (not scaled)
@@ -180,6 +187,7 @@ namespace MWPhysics
         osg::Vec3f mMeshTranslation;
         osg::Vec3f mOriginalHalfExtents;
         osg::Vec3f mHalfExtents;
+        osg::Vec3f mStandingHalfExtents;
         osg::Vec3f mRenderingHalfExtents;
         osg::Quat mRotation;
 

@@ -253,6 +253,9 @@ namespace MWPhysics
         osg::Vec3f scaleVec(scale, scale, scale);
 
         mPtr.getClass().adjustScale(mPtr, scaleVec, false);
+        mStandingHalfExtents = osg::componentMultiply(mOriginalHalfExtents, scaleVec);
+        if (mPtr.getClass().isNpc())
+            scaleVec.z() *= MWMechanics::heightRatio(mPtr.getClass().getCreatureStats(mPtr).getPosture());
         mScale = scaleVec;
         mHalfExtents = osg::componentMultiply(mOriginalHalfExtents, scaleVec);
 
@@ -264,6 +267,11 @@ namespace MWPhysics
     osg::Vec3f Actor::getHalfExtents() const
     {
         return mHalfExtents;
+    }
+
+    osg::Vec3f Actor::getStandingHalfExtents() const
+    {
+        return mStandingHalfExtents;
     }
 
     osg::Vec3f Actor::getOriginalHalfExtents() const
