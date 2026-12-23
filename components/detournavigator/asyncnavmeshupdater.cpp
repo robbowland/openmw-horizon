@@ -54,6 +54,9 @@ namespace DetourNavigator
             return false;
         }
 
+        // How long a tile that keeps changing waits at most, unless the minimum in the settings is longer
+        constexpr std::chrono::milliseconds sMaxUpdateInterval{ 1000 };
+
         auto getAgentAndTile(const Job& job) noexcept
         {
             return std::make_tuple(job.mAgentBounds, job.mChangedTile);
@@ -206,8 +209,7 @@ namespace DetourNavigator
 
     bool JobQueue::hasJob(std::chrono::steady_clock::time_point now) const
     {
-        return !mRemoving.empty() || mUpdating.size() > 0
-            || (!mDelayed.empty() && mDelayed.front()->mProcessTime <= now);
+        return !mRemoving.empty() || mUpdating.size() > 0 || (!mDelayed.empty() && mDelayed.begin()->first <= now);
     }
 
     void JobQueue::clear()
@@ -221,7 +223,7 @@ namespace DetourNavigator
     {
         if (job->mProcessTime > now)
         {
-            mDelayed.push_back(job);
+            mDelayed.emplace(job->mProcessTime, job);
             return;
         }
 
@@ -246,22 +248,19 @@ namespace DetourNavigator
         if (const std::optional<JobIt> result = mUpdating.pop(playerTile))
             return result;
 
-        if (mDelayed.empty() || mDelayed.front()->mProcessTime > now)
+        if (mDelayed.empty() || mDelayed.begin()->first > now)
             return std::nullopt;
 
-        const JobIt result = mDelayed.front();
-        mDelayed.pop_front();
-        return result;
+        return mDelayed.extract(mDelayed.begin()).mapped();
     }
 
     void JobQueue::update(TilePosition playerTile, int maxTiles, std::chrono::steady_clock::time_point now)
     {
         mUpdating.update(playerTile, maxTiles, mRemoving);
 
-        while (!mDelayed.empty() && mDelayed.front()->mProcessTime <= now)
+        while (!mDelayed.empty() && mDelayed.begin()->first <= now)
         {
-            const JobIt job = mDelayed.front();
-            mDelayed.pop_front();
+            const JobIt job = mDelayed.extract(mDelayed.begin()).mapped();
 
             if (shouldAddTile(job->mChangedTile, playerTile, maxTiles))
             {
@@ -324,7 +323,7 @@ namespace DetourNavigator
                     const auto lastUpdate = mLastUpdates.find(std::tie(agentBounds, changedTile));
                     if (lastUpdate == mLastUpdates.end())
                         return std::chrono::steady_clock::time_point();
-                    return lastUpdate->second + mSettings.get().mMinUpdateInterval;
+                    return lastUpdate->second.mTime + lastUpdate->second.mInterval;
                 }();
 
                 const JobIt it = mJobs.emplace(
@@ -751,7 +750,13 @@ namespace DetourNavigator
         }
 
         if (job->mChangeType == ChangeType::update)
-            mLastUpdates[getAgentAndTile(*job)] = std::chrono::steady_clock::now();
+        {
+            const std::chrono::milliseconds minInterval = mSettings.get().mMinUpdateInterval;
+            LastUpdate& lastUpdate = mLastUpdates[getAgentAndTile(*job)];
+            // A tile that keeps changing, such as one with a boat on the waves, is updated ever less often.
+            lastUpdate.mInterval = std::max(minInterval, std::min(2 * lastUpdate.mInterval, sMaxUpdateInterval));
+            lastUpdate.mTime = std::chrono::steady_clock::now();
+        }
         mPushed.erase(getAgentAndTile(*job));
 
         return job;
@@ -790,7 +795,7 @@ namespace DetourNavigator
 
         for (auto it = mLastUpdates.begin(); it != mLastUpdates.end();)
         {
-            if (now - it->second > mSettings.get().mMinUpdateInterval)
+            if (now - it->second.mTime > it->second.mInterval && !mPushed.contains(it->first))
                 it = mLastUpdates.erase(it);
             else
                 ++it;

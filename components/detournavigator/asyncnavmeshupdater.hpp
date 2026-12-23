@@ -23,6 +23,7 @@
 #include <deque>
 #include <iosfwd>
 #include <list>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -117,7 +118,7 @@ namespace DetourNavigator
     private:
         std::vector<JobIt> mRemoving;
         SpatialJobQueue mUpdating;
-        std::deque<JobIt> mDelayed;
+        std::multimap<std::chrono::steady_clock::time_point, JobIt> mDelayed;
     };
 
     enum class JobStatus
@@ -213,6 +214,12 @@ namespace DetourNavigator
         void removeJob(JobIt job);
 
     private:
+        struct LastUpdate
+        {
+            std::chrono::steady_clock::time_point mTime;
+            std::chrono::milliseconds mInterval{ 0 }; // to the next update at least
+        };
+
         std::reference_wrapper<const Settings> mSettings;
         std::reference_wrapper<TileCachedRecastMeshManager> mRecastMeshManager;
         std::reference_wrapper<OffMeshConnectionsManager> mOffMeshConnectionsManager;
@@ -227,7 +234,8 @@ namespace DetourNavigator
         Misc::ScopeGuarded<TilePosition> mPlayerTile;
         NavMeshTilesCache mNavMeshTilesCache;
         Misc::ScopeGuarded<std::set<std::tuple<AgentBounds, TilePosition>>> mProcessingTiles;
-        std::map<std::tuple<AgentBounds, TilePosition>, std::chrono::steady_clock::time_point> mLastUpdates;
+        // of the tiles updated a moment ago
+        std::map<std::tuple<AgentBounds, TilePosition>, LastUpdate> mLastUpdates;
         std::set<std::tuple<AgentBounds, TilePosition>> mPresentTiles;
         std::vector<std::thread> mThreads;
         std::unique_ptr<DbWorker> mDbWorker;

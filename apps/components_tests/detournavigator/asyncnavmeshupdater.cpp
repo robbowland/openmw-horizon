@@ -20,6 +20,7 @@
 
 #include <limits>
 #include <map>
+#include <thread>
 
 namespace
 {
@@ -507,6 +508,26 @@ namespace
         }
     }
 
+    TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, tile_that_keeps_changing_should_be_updated_less_often)
+    {
+        mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
+        mSettings.mMinUpdateInterval = std::chrono::milliseconds(100);
+
+        AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager, nullptr);
+        const auto navMeshCacheItem = std::make_shared<GuardedNavMeshCacheItem>(1, mSettings);
+        const std::map<TilePosition, ChangeType> changedTiles{ { TilePosition{ 0, 0 }, ChangeType::update } };
+
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (std::chrono::steady_clock::now() < end)
+        {
+            updater.post(mAgentBounds, navMeshCacheItem, mPlayerTile, mWorldspace, changedTiles);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        // Updates at 0, 100, 300 and 700 ms and one waiting, instead of one every 100 ms
+        EXPECT_LT(updater.getStats().mPosted, 8u);
+    }
+
     TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, should_write_debug_recast_mesh)
     {
         mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
@@ -746,6 +767,27 @@ namespace
 
         ASSERT_TRUE(queue.hasJob(processTime));
         EXPECT_TRUE(queue.pop(mPlayerTile, processTime).has_value());
+    }
+
+    TEST_F(DetourNavigatorJobQueueTest, pop_should_return_ready_delayed_job_pushed_after_later_one)
+    {
+        const std::chrono::steady_clock::time_point now;
+        std::list<Job> jobs;
+        const auto addJob = [&](std::chrono::seconds delay) {
+            return jobs.emplace(jobs.end(), mAgentBounds, mNavMeshCacheItem, mWorldspace, mChangedTile,
+                ChangeType::update, now + delay);
+        };
+        const JobIt later = addJob(std::chrono::seconds(3));
+        const JobIt sooner = addJob(std::chrono::seconds(1));
+
+        JobQueue queue;
+        queue.push(later, now);
+        queue.push(sooner, now);
+
+        const auto afterSooner = now + std::chrono::seconds(2);
+        EXPECT_TRUE(queue.hasJob(afterSooner));
+        EXPECT_EQ(queue.pop(mPlayerTile, afterSooner), sooner);
+        EXPECT_EQ(queue.pop(mPlayerTile, afterSooner), std::nullopt);
     }
 
     TEST_F(DetourNavigatorJobQueueTest, update_should_move_ready_delayed_to_updating)
