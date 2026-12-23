@@ -22,7 +22,6 @@
 #include <array>
 
 #include <components/esm/records.hpp>
-#include <components/misc/constants.hpp>
 #include <components/misc/mathutil.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
@@ -41,9 +40,6 @@
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
-
-#include "../mwphysics/constants.hpp"
-#include "../mwphysics/raycasting.hpp"
 
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
@@ -2060,32 +2056,6 @@ namespace MWMechanics
         }
     }
 
-    namespace
-    {
-        bool runsIntoWall(
-            const MWBase::World& world, const MWWorld::Ptr& ptr, const osg::Vec3f& movement, Posture posture)
-        {
-            const auto& position = ptr.getRefData().getPosition();
-            const auto heading = Misc::rotateVec2f(osg::Vec2f(movement.x(), movement.y()), -position.rot[2]);
-            const osg::Vec3f direction(heading.x(), heading.y(), 0);
-            const auto half = world.getHalfExtents(ptr);
-            const float radius = half.x();
-            const float low = 2 * half.z() * heightRatio(Posture::Ducking) / heightRatio(posture);
-            // The flat top of a crouched cylinder can catch a lip that a round probe misses.
-            const auto head = position.asVec3() + osg::Vec3f(0, 0, low);
-            const auto* rays = world.getRayCasting();
-            const auto lip = rays->castRay(
-                head, head + direction * (radius + 2 * MWPhysics::sGroundOffset), MWPhysics::CollisionType_World);
-            if (lip.mHit && lip.mHitNormal * direction < -0.5f)
-                return true;
-
-            const auto from = position.asVec3() + osg::Vec3f(0, 0, Constants::sStepSizeUp + radius);
-            const auto hit = rays->castSphere(from, from + direction * radius, radius, MWPhysics::CollisionType_World,
-                MWPhysics::CollisionType_Actor);
-            return hit.mHit && hit.mHitNormal * direction < -0.5f;
-        }
-    }
-
     void CharacterController::update(float duration)
     {
         if (!mAnimation)
@@ -2269,15 +2239,6 @@ namespace MWMechanics
             if (smoothMovement && !isPlayer && !inwater && !creatureTurns)
                 mAnimation->setUpperBodyYawRadians(mAnimation->getUpperBodyYawRadians() + mAnimation->getHeadYaw() / 2);
 
-            // ObstacleCheck needs the requested speed to time the AI's sidestep when blocked.
-            if (!isPlayer && cls.isNpc() && onground && solid && !inwater && !flying && vec.z() == 0.f
-                && movementSettings.mSpeedFactor > 0 && stats.getAiSequence().isInCombat()
-                && runsIntoWall(*world, mPtr, vec, stats.getPosture()))
-            {
-                vec.set(0, 0, 0);
-                isMoving = false;
-            }
-
             speed = cls.getCurrentSpeed(mPtr);
             // A creature with its own side-step clips steps sideways at their pace: side-steps cover less ground per
             // stride than walking forward (generated ones 0.4-0.6 of it), and played fast enough for full speed the
@@ -2287,7 +2248,8 @@ namespace MWMechanics
                 if (mCreatureSideStepPace < 0.f)
                 {
                     const float forward = mAnimation->getVelocity("walkforward");
-                    const float side = std::min(mAnimation->getVelocity("walkleft"), mAnimation->getVelocity("walkright"));
+                    const float side
+                        = std::min(mAnimation->getVelocity("walkleft"), mAnimation->getVelocity("walkright"));
                     mCreatureSideStepPace = (forward > 1.f && side > 1.f) ? std::min(1.f, side / forward) : 0.f;
                 }
                 if (mCreatureSideStepPace > 0.f)
@@ -2564,15 +2526,6 @@ namespace MWMechanics
                 refreshCurrentAnims(idlestate, movestate, jumpstate, updateWeaponState());
                 const bool duck = idlestate == CharState_IdleSneak && stats.getPosture() == Posture::Ducking;
                 updateIdleStormState(inwater || duck || crawling);
-                const bool brace = duck && movestate == CharState_SneakForward
-                    && mUpperBodyState == UpperBodyState::None && stats.getDrawState() == DrawState::Nothing
-                    && !mAnimation->isPlaying("torch") && !isScriptedAnimPlaying() && mCurrentHit.empty()
-                    && !stats.getKnockedDown();
-                if (brace && !mAnimation->isPlaying("duckbrace") && mAnimation->hasAnimation("duckbrace"))
-                    playBlendedAnimation("duckbrace", Priority_Storm, MWRender::BlendMask_RightArm, true, 1.f, "start",
-                        "stop", 0.f, std::numeric_limits<uint32_t>::max(), true);
-                else if (!brace && mAnimation->isPlaying("duckbrace"))
-                    mAnimation->disable("duckbrace");
             }
 
             if (isTurning())

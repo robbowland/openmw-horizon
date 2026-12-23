@@ -32,7 +32,6 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/aisequence.hpp"
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/movement.hpp"
 #include "../mwmechanics/npcstats.hpp"
@@ -749,15 +748,6 @@ namespace MWPhysics
             return animation && animation->hasAnimation("idlesneakdeep");
         }
 
-        bool pursuesPlayer(const MWMechanics::NpcStats& stats, const MWWorld::Ptr& ptr, const MWBase::World& world)
-        {
-            MWWorld::Ptr target;
-            if (!stats.getAiSequence().getCombatTarget(target) || target != world.getPlayerConstPtr())
-                return false;
-            const auto delta = target.getRefData().getPosition().asVec3() - ptr.getRefData().getPosition().asVec3();
-            return std::abs(delta.z()) <= 32 && delta.length2() <= 260 * 260;
-        }
-
         /// Crawling puts both hands on the ground, and only bodies with a person's legs have clips for it.
         bool canCrawl(const MWMechanics::NpcStats& stats, const MWWorld::Ptr& ptr, const MWBase::World& world)
         {
@@ -775,10 +765,8 @@ namespace MWPhysics
             const btCollisionWorld* collisionWorld, const MWBase::World& world)
         {
             const auto ptr = actor.getPtr();
-            const bool player = ptr == world.getPlayerConstPtr();
-            const bool wantsToGoLow = player ? stats.getStance(MWMechanics::CreatureStats::Stance_Sneak)
-                                             : stats.getAiSequence().isInCombat();
-            if (!wantsToGoLow && !stats.isCrouched() && (stats.hasPosture() || !player))
+            const bool wantsToSneak = stats.getStance(MWMechanics::CreatureStats::Stance_Sneak);
+            if (!wantsToSneak && !stats.isCrouched() && stats.hasPosture())
                 return Posture::Standing;
             if (!canChoosePosture(actor, stats, world))
                 return Posture::Standing;
@@ -786,13 +774,11 @@ namespace MWPhysics
             const BodyRoom room(actor, scheduler, collisionWorld);
             const auto current = stats.hasPosture() ? stats.getPosture() : Posture::Crawling;
             const bool onLand = !world.isSwimming(ptr) && !world.isFlying(ptr);
-            const bool sneaking = player && wantsToGoLow && onLand && (actor.getOnGround() || stats.isCrouched());
+            const bool sneaking = wantsToSneak && onLand && (actor.getOnGround() || stats.isCrouched());
             auto posture = sneaking ? Posture::Crouching : Posture::Standing;
             while (posture < current && !room.canRise(current, posture))
                 posture = lower(posture);
-            if (!onLand || !actor.getOnGround() || stats.getKnockedDown())
-                return posture;
-            if (player ? !sneaking : !pursuesPlayer(stats, ptr, world))
+            if (!sneaking || !actor.getOnGround() || stats.getKnockedDown())
                 return posture;
 
             const auto velocity = actor.getQueuedVelocity();
@@ -803,7 +789,7 @@ namespace MWPhysics
             if (direction.normalize() < 1.f)
                 return stats.hasPosture() ? std::max(posture, current) : posture;
 
-            const auto lowest = player && canCrawl(stats, ptr, world) ? Posture::Crawling : Posture::Ducking;
+            const auto lowest = canCrawl(stats, ptr, world) ? Posture::Crawling : Posture::Ducking;
             for (auto next = posture; next <= lowest; next = lower(next))
                 if (room.fitsAhead(next, direction))
                     return next;
@@ -848,7 +834,7 @@ namespace MWPhysics
             const bool inert = stats.isDead()
                 || (!godmode && stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Paralyze).getModifier() > 0);
 
-            if (ptr.getClass().isNpc())
+            if (isPlayer)
             {
                 auto& npc = ptr.getClass().getNpcStats(ptr);
                 const auto before = npc.getPosture();
