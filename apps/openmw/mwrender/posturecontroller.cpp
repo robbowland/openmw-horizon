@@ -6,10 +6,63 @@
 #include <osg/FrameStamp>
 #include <osg/NodeVisitor>
 
+#include <components/misc/strings/lower.hpp>
+
 #include "footikcontroller.hpp"
 
 namespace MWRender
 {
+    namespace
+    {
+        // Moves each layer toward its target (about `seconds` to get there), forgets those eased out, and returns their
+        // turns one after another.
+        osg::Quat easeLayers(PostureState::Layers& layers, float dt)
+        {
+            osg::Quat total;
+            for (auto it = layers.begin(); it != layers.end();)
+            {
+                PostureState::Turn& turn = it->second;
+                const float tau = std::max(turn.mSeconds / 3.f, 1e-3f);
+                turn.mCurrent.slerp(1.f - std::exp(-dt / tau), turn.mCurrent, turn.mTarget);
+                if (turn.mReleased && std::abs(turn.mCurrent.w()) > 1.0 - 1e-9)
+                {
+                    it = layers.erase(it);
+                    continue;
+                }
+                total = total * turn.mCurrent;
+                ++it;
+            }
+            return total;
+        }
+    }
+
+    bool PostureState::setTurn(
+        std::string_view bone, const std::optional<osg::Vec3f>& degrees, float seconds, std::string_view layer)
+    {
+        const auto [entry, isNew] = mBones.try_emplace(Misc::StringUtils::lowerCase(bone));
+        Layers& layers = entry->second;
+        auto found = layers.find(layer);
+        if (found == layers.end())
+        {
+            if (!degrees)
+                return isNew;
+            found = layers.try_emplace(std::string(layer)).first;
+        }
+        Turn& turn = found->second;
+        turn.mSeconds = std::max(seconds, 0.f);
+        turn.mReleased = !degrees;
+        turn.mTarget = osg::Quat();
+        if (degrees)
+        {
+            const osg::Vec3f r = *degrees * static_cast<float>(osg::PI / 180.0);
+            turn.mTarget = osg::Quat(r.x(), osg::Vec3f(1.f, 0.f, 0.f), r.y(), osg::Vec3f(0.f, 1.f, 0.f), r.z(),
+                osg::Vec3f(0.f, 0.f, 1.f));
+        }
+        if (turn.mSeconds <= 0.f)
+            turn.mCurrent = turn.mTarget;
+        return isNew;
+    }
+
     PostureController::PostureController(const osg::Node* modelRoot, std::shared_ptr<PostureState> state,
         const std::map<std::string, osg::ref_ptr<osg::MatrixTransform>>& bones)
         : mModelRoot(modelRoot)
@@ -18,7 +71,7 @@ namespace MWRender
         for (const auto& [name, node] : bones)
         {
             Bone bone;
-            bone.mName = name;
+            bone.mLayers = &mState->mBones.find(name)->second;
             bone.mNode = node;
             for (const osg::Node* n = node.get(); n != nullptr && n != modelRoot;
                  n = n->getNumParents() > 0 ? n->getParent(0) : nullptr)
@@ -38,13 +91,9 @@ namespace MWRender
 
         for (Bone& bone : mBones)
         {
-            auto found = mState->mTurns.find(bone.mName);
-            if (found == mState->mTurns.end())
+            if (bone.mLayers->empty() && !bone.mHasWritten)
                 continue;
-            PostureState::Turn& turn = found->second;
-            // eased toward the target: about `seconds` to get there
-            const float tau = std::max(turn.mSeconds / 3.f, 1e-3f);
-            turn.mCurrent.slerp(1.f - std::exp(-dt / tau), turn.mCurrent, turn.mTarget);
+            const osg::Quat turn = easeLayers(*bone.mLayers, dt);
 
             // the animation's pose this frame: a bone no clip poses keeps what was written, so start from its base
             osg::Matrix local = bone.mNode->getMatrix();
@@ -55,7 +104,7 @@ namespace MWRender
 
             osg::Quat::value_type angle;
             osg::Vec3f axis;
-            turn.mCurrent.getRotate(angle, axis);
+            turn.getRotate(angle, axis);
             if (std::abs(angle) < 1e-4)
             {
                 if (bone.mHasWritten)
@@ -70,7 +119,7 @@ namespace MWRender
             osg::Matrix model = local * parent;
             const osg::Vec3f at = model.getTrans();
             model.setTrans(osg::Vec3f());
-            model = model * osg::Matrix::rotate(turn.mCurrent);
+            model = model * osg::Matrix::rotate(turn);
             model.setTrans(at);
             const osg::Matrix written = model * osg::Matrix::inverse(parent);
             bone.mNode->setMatrix(written);

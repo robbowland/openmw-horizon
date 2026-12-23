@@ -47,6 +47,7 @@ namespace MWRender
     void CreatureAnimation::addControllers()
     {
         Animation::addControllers();
+        addHandIkController();
         addFootIkController();
         addPostureController();
     }
@@ -286,6 +287,7 @@ namespace MWRender
         Animation::addControllers();
         if (mObjectRoot)
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
+        addHandIkController();
         addFootIkController();
         addPostureController();
     }

@@ -32,9 +32,11 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwrender/actoranimation.hpp"
 #include "../mwrender/bonegroup.hpp"
 #include "../mwrender/postprocessor.hpp"
 
+#include "../mwworld/class.hpp"
 #include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
@@ -1000,7 +1002,17 @@ namespace MWLua
         for (const LuaUtil::ScriptsContainerWeakPtr& ptr : mActiveLocalScripts)
         {
             if (LocalScripts* scripts = asLocal(ptr))
+            {
+                const MWWorld::Ptr& object = scripts->getPtrOrEmpty();
+                if (!object.isEmpty() && object.getClass().isActor())
+                {
+                    // Bone turns outlive the scripts that set them: the new ones start from none.
+                    MWRender::Animation* animation = MWBase::Environment::get().getWorld()->getAnimation(object);
+                    if (auto* actor = dynamic_cast<MWRender::ActorAnimation*>(animation))
+                        actor->clearBoneTurns();
+                }
                 scripts->setActive(true);
+            }
         }
 
         if (mGlobalScriptsStarted)

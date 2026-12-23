@@ -27,8 +27,11 @@ file(GLOB UNITTEST_SRC_FILES
 
     mwphysics/testscriptedcollisions.cpp
     mwrender/testfacemorphs.cpp
+    mwrender/testhandikcontroller.cpp
+    mwrender/testhandiksolver.cpp
     mwrender/testoccludermesh.cpp
     mwrender/testpagingchunk.cpp
+    mwrender/testposturecontroller.cpp
 
     mwscript/testscripts.cpp
 
