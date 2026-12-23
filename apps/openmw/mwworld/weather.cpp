@@ -1259,6 +1259,9 @@ namespace MWWorld
             constexpr double drying = 0.75; // dry after about three hours
             const double tau = target > mWetness ? wetting : drying;
             mWetness = target + (mWetness - target) * static_cast<float>(std::exp(-(hours - mWetnessHours) / tau));
+            // the approach alone never arrives, and shaders do all their work on wet ground until it is exactly dry
+            if (target == 0.f && mWetness < 1e-4f)
+                mWetness = 0.f;
         }
         mWetnessHours = hours;
     }

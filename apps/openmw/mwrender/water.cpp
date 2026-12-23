@@ -1,5 +1,6 @@
 #include "water.hpp"
 
+#include <atomic>
 #include <sstream>
 
 #include <osg/ClipNode>
@@ -257,11 +258,37 @@ namespace MWRender
         bool mCoverActive = false;
     };
 
+    /// Finds out while a reflection is drawn whether the water's shader reads it: shader packs with their own water often
+    /// don't. Only the linked program tells, because every shader is offered the function that reads the reflection.
+    class ReflectionUse : public osg::Camera::DrawCallback
+    {
+    public:
+        explicit ReflectionUse(osg::ref_ptr<const osg::Program> water)
+            : mWater(std::move(water))
+        {
+        }
+
+        void operator()(osg::RenderInfo& renderInfo) const override
+        {
+            const osg::Program::PerContextProgram* program = mWater->getPCP(*renderInfo.getState());
+            if (program->isLinked())
+                mRead = program->getUniformLocation(osg::Uniform::getNameID("reflectionMap")) >= 0;
+        }
+
+        /// True until the water has been drawn once.
+        bool isRead() const { return mRead; }
+
+    private:
+        osg::ref_ptr<const osg::Program> mWater;
+        mutable std::atomic<bool> mRead{ true };
+    };
+
     class Reflection : public SceneUtil::RTTNode
     {
     public:
-        Reflection(uint32_t rttSize, bool isInterior)
+        Reflection(uint32_t rttSize, bool isInterior, osg::ref_ptr<const osg::Program> water)
             : RTTNode(rttSize, rttSize, 0, false, 0, StereoAwareness::Aware, shouldAddMSAAIntermediateTarget())
+            , mUse(new ReflectionUse(std::move(water)))
         {
             setInterior(isInterior);
             setDepthBufferInternalFormat(GL_DEPTH32F_STENCIL8);
@@ -287,6 +314,7 @@ namespace MWRender
 
             camera->addChild(mClipCullNode);
             camera->setNodeMask(Mask_RenderToTexture);
+            camera->setPostDrawCallback(mUse);
 
             SceneUtil::ShadowManager::instance().disableShadowsForStateSet(*camera->getOrCreateStateSet());
         }
@@ -297,7 +325,10 @@ namespace MWRender
             camera->setCullMask(mNodeMask);
         }
 
-        bool isRenderingNeeded() const override { return mWaterCulling == nullptr || mWaterCulling->isVisible(); }
+        bool isRenderingNeeded() const override
+        {
+            return mUse->isRead() && (mWaterCulling == nullptr || mWaterCulling->isVisible());
+        }
 
         void setWaterCulling(Terrain::HeightCullCallback* waterCulling) { mWaterCulling = waterCulling; }
 
@@ -348,6 +379,7 @@ namespace MWRender
             return Mask_Scene | Mask_Sky | Mask_Lighting | extraMask;
         }
 
+        osg::ref_ptr<ReflectionUse> mUse;
         osg::ref_ptr<ClipCullNode> mClipCullNode;
         osg::ref_ptr<osg::Node> mScene;
         osg::ref_ptr<Terrain::HeightCullCallback> mWaterCulling;
@@ -462,8 +494,9 @@ namespace MWRender
         if (Settings::water().mShader)
         {
             const unsigned int rttSize = Settings::water().mRttSize;
+            osg::ref_ptr<osg::Program> program = getWaterProgram();
 
-            mReflection = new Reflection(rttSize, mInterior);
+            mReflection = new Reflection(rttSize, mInterior, program);
             mReflection->setWaterLevel(mTop);
             mReflection->setScene(mSceneRoot);
             mReflection->setWaterCulling(mCullCallback);
@@ -475,7 +508,7 @@ namespace MWRender
 
             showWorld(mShowWorld);
 
-            createShaderWaterStateSet(mWaterNode);
+            createShaderWaterStateSet(mWaterNode, std::move(program));
         }
         else
             createSimpleWaterStateSet(mWaterGeom, Fallback::Map::getFloat("Water_World_Alpha"));
@@ -609,7 +642,7 @@ namespace MWRender
         int mOpaqueColorTextureUnit;
     };
 
-    void Water::createShaderWaterStateSet(osg::Node* node)
+    osg::ref_ptr<osg::Program> Water::getWaterProgram() const
     {
         // use a define map to conditionally compile the shader
         std::map<std::string, std::string> defineMap;
@@ -623,9 +656,11 @@ namespace MWRender
 
         Stereo::shaderStereoDefines(defineMap);
 
-        Shader::ShaderManager& shaderMgr = mResourceSystem->getSceneManager()->getShaderManager();
-        osg::ref_ptr<osg::Program> program = shaderMgr.getProgram("water", defineMap);
+        return mResourceSystem->getSceneManager()->getShaderManager().getProgram("water", defineMap);
+    }
 
+    void Water::createShaderWaterStateSet(osg::Node* node, osg::ref_ptr<osg::Program> program)
+    {
         constexpr VFS::Path::NormalizedView waterImage("textures/omw/water_nm.png");
         osg::ref_ptr<osg::Texture2D> normalMap(
             new osg::Texture2D(mResourceSystem->getImageManager()->getImage(waterImage)));

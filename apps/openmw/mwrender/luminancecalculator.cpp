@@ -42,17 +42,9 @@ namespace MWRender
             buffer.luminanceTex->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::NEAREST);
             buffer.luminanceTex->setTextureSize(1, 1);
 
-            buffer.luminanceProxyTex = new osg::Texture2D(*buffer.luminanceTex);
-            buffer.luminanceProxyTex->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
-            buffer.luminanceProxyTex->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
-
             buffer.resolveFbo = new osg::FrameBufferObject;
             buffer.resolveFbo->setAttachment(osg::FrameBufferObject::BufferComponent::COLOR_BUFFER0,
                 osg::FrameBufferAttachment(buffer.luminanceTex));
-
-            buffer.luminanceProxyFbo = new osg::FrameBufferObject;
-            buffer.luminanceProxyFbo->setAttachment(osg::FrameBufferObject::BufferComponent::COLOR_BUFFER0,
-                osg::FrameBufferAttachment(buffer.luminanceProxyTex));
 
             buffer.sceneLumSS = new osg::StateSet;
             buffer.sceneLumSS->setAttributeAndModes(mLuminanceProgram);
@@ -61,7 +53,7 @@ namespace MWRender
 
             buffer.resolveSS = new osg::StateSet;
             buffer.resolveSS->setAttributeAndModes(mResolveProgram);
-            buffer.resolveSS->setTextureAttribute(0, buffer.luminanceProxyTex);
+            buffer.resolveSS->setTextureAttribute(0, buffer.mipmappedSceneLuminanceTex);
             buffer.resolveSS->addUniform(new osg::Uniform("luminanceSceneTex", 0));
             buffer.resolveSS->addUniform(new osg::Uniform("prevLuminanceSceneTex", 1));
         }
@@ -78,6 +70,8 @@ namespace MWRender
         {
             buffer.mipmappedSceneLuminanceTex->setTextureSize(mWidth, mHeight);
             buffer.mipmappedSceneLuminanceTex->setNumMipmapLevels(mipmapLevels);
+            // Reading this texture gives the average of the scene, its last level
+            buffer.mipmappedSceneLuminanceTex->setMinLOD(mipmapLevels - 1);
             buffer.mipmappedSceneLuminanceTex->dirtyTextureObject();
 
             buffer.resolveSceneLumFbo = new osg::FrameBufferObject;
@@ -114,17 +108,12 @@ namespace MWRender
         state.applyTextureAttribute(0, buffer.mipmappedSceneLuminanceTex);
         ext->glGenerateMipmap(GL_TEXTURE_2D);
 
-        buffer.resolveSceneLumFbo->apply(state, osg::FrameBufferObject::READ_FRAMEBUFFER);
-        buffer.luminanceProxyFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
-        ext->glBlitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-
         if (mIsBlank)
         {
             // Use current frame data for previous frame to warm up calculations and prevent popin
+            buffer.resolveSceneLumFbo->apply(state, osg::FrameBufferObject::READ_FRAMEBUFFER);
             mBuffers[(frameId + 1) % 2].resolveFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
             ext->glBlitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-
-            buffer.luminanceProxyFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
             mIsBlank = false;
         }
 

@@ -210,6 +210,9 @@ namespace MWRender
 
             if (mMask & node.mFlags)
                 continue;
+            // Where nothing distorts, the engine's own distortion pass would only copy the picture.
+            if (node.mHandle->getInternal() && mDistortion->isClear(frameId))
+                continue;
 
             filtered.push_back(i);
         }

@@ -20,6 +20,7 @@ namespace osg
     class Geometry;
     class Node;
     class Callback;
+    class Program;
     class Texture2D;
 }
 
@@ -88,7 +89,8 @@ namespace MWRender
 
         void createSimpleWaterStateSet(osg::Node* node, float alpha);
 
-        void createShaderWaterStateSet(osg::Node* node);
+        osg::ref_ptr<osg::Program> getWaterProgram() const;
+        void createShaderWaterStateSet(osg::Node* node, osg::ref_ptr<osg::Program> program);
 
         void updateWaterMaterial();
 

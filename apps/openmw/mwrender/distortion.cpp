@@ -17,6 +17,11 @@ namespace MWRender
         if (!postProcessor || bin->getStage()->getFrameBufferObject() != postProcessor->getPrimaryFbo(frameId))
             return;
 
+        const bool wasClear = mClear[frameId];
+        mClear[frameId] = bin->getRenderLeafList().empty();
+        if (wasClear && mClear[frameId])
+            return;
+
         mFBO[frameId]->apply(*state);
 
         const osg::Texture* tex

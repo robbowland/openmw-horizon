@@ -1,5 +1,7 @@
 #include "waterawaretransparentbin.hpp"
 
+#include <algorithm>
+
 #include <osg/BoundingBox>
 #include <osg/ClipPlane>
 #include <osg/Plane>
@@ -25,6 +27,15 @@ namespace
             bound.expandBy(localBound.corner(i) * localToWorld);
 
         return bound;
+    }
+
+    /// Soft particles and other effects that fade against the scene behind them.
+    bool readsSceneDepth(const osgUtil::RenderLeaf* leaf)
+    {
+        for (const osgUtil::StateGraph* graph = leaf->_parent; graph != nullptr; graph = graph->_parent)
+            if (graph->getStateSet() != nullptr && graph->getStateSet()->getUniform("opaqueDepthTex") != nullptr)
+                return true;
+        return false;
     }
 }
 
@@ -57,6 +68,7 @@ namespace MWRender
     {
         osgUtil::RenderBin::sortBackToFront();
 
+        mBuffersReadBeforeWaterCopy = GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT;
         if (!isSceneCamera())
             return;
 
@@ -97,6 +109,15 @@ namespace MWRender
             mUnderwaterLeaves.clear();
             mStraddlingLeaves.clear();
             mAboveWaterLeaves = _renderLeafList;
+            return;
+        }
+
+        const RenderLeafList& farSideLeaves = mCameraUnderwater ? mAboveWaterLeaves : mUnderwaterLeaves;
+        if (!farSideLeaves.empty() || !mStraddlingLeaves.empty())
+        {
+            const bool readDepth = std::any_of(farSideLeaves.begin(), farSideLeaves.end(), readsSceneDepth)
+                || std::any_of(mStraddlingLeaves.begin(), mStraddlingLeaves.end(), readsSceneDepth);
+            mBuffersReadBeforeWaterCopy = readDepth ? GL_DEPTH_BUFFER_BIT : 0;
         }
     }
 

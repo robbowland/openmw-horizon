@@ -28,6 +28,10 @@ namespace MWRender
         void sortImplementation() override;
         void drawImplementation(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf*& previous) override;
 
+        /// The buffers of the opaque scene's copy that are read before the scene is copied again for the water: all of them
+        /// if it isn't. Known once the bin is sorted.
+        GLbitfield getBuffersReadBeforeWaterCopy() const { return mBuffersReadBeforeWaterCopy; }
+
     private:
         void drawLeavesWithClippedStraddlers(const osgUtil::RenderBin::RenderLeafList& leaves,
             const osgUtil::RenderBin::RenderLeafList& straddlingLeaves, osg::RenderInfo& renderInfo,
@@ -43,6 +47,7 @@ namespace MWRender
         osgUtil::RenderBin::RenderLeafList mStraddlingLeaves;
         osg::ref_ptr<osg::StateSet> mClipStateSet;
         bool mCameraUnderwater = false;
+        GLbitfield mBuffersReadBeforeWaterCopy = GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT;
         const Water* mWater;
     };
 }

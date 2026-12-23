@@ -136,7 +136,10 @@ namespace MWRender
         std::shared_ptr<LuminanceCalculator> luminanceCalculator = std::make_shared<LuminanceCalculator>(shaderManager);
 
         for (auto& canvas : mCanvases)
+        {
             canvas = new PingPongCanvas(shaderManager, luminanceCalculator);
+            canvas->setDistortion(mDistortionCallback);
+        }
 
         mHUDCamera->setReferenceFrame(osg::Camera::ABSOLUTE_RF);
         mHUDCamera->setRenderOrder(osg::Camera::POST_RENDER);
