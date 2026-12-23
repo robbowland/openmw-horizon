@@ -1,5 +1,6 @@
 #include "lightcontroller.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include <osg/NodeVisitor>
@@ -14,6 +15,7 @@ namespace SceneUtil
     LightController::LightController()
         : mType(LT_Normal)
         , mPhase(0.25f + Misc::Rng::rollClosedProbability() * 0.75f)
+        , mFlamePhase(Misc::Rng::rollClosedProbability() * 1000.f)
         , mBrightness(0.675f)
         , mStartTime(0.0)
         , mLastTime(0.0)
@@ -24,6 +26,21 @@ namespace SceneUtil
     void LightController::setType(LightController::LightType type)
     {
         mType = type;
+    }
+
+    // Where a flame's light comes from as the flame licks about: never far from its wick, so that its shadows sway and
+    // nothing drifts. A candle's is quick and small, a hearth's slow and wide, and a flame that burns brighter stands
+    // taller.
+    osg::Vec3f LightController::getFlameOffset(float radius, double time) const
+    {
+        const float size = std::clamp(radius / 512.f, 0.f, 1.f);
+        const float reach = 0.8f + 2.7f * size;
+        const float pace = 7.f - 3.5f * size; // radians a second
+        const auto sway = [&](float phase) {
+            const float at = static_cast<float>(std::fmod(time, 3600.0)) * pace + mFlamePhase + phase;
+            return 0.6f * std::sin(at) + 0.4f * std::sin(2.7f * at + phase);
+        };
+        return osg::Vec3f(sway(0.f), sway(2.f), 1.5f * (mBrightness - 0.675f) + 0.4f * sway(4.f)) * reach;
     }
 
     void LightController::operator()(SceneUtil::LightSource* node, osg::NodeVisitor* nv)
@@ -70,6 +87,9 @@ namespace SceneUtil
 
         light->setDiffuse(mDiffuseColor * result);
         light->setSpecular(mSpecularColor * result);
+
+        if (mType == LT_Flicker || mType == LT_FlickerSlow)
+            node->setFlameOffset(getFlameOffset(node->getRadius(), time));
 
         traverse(node, nv);
     }

@@ -32,10 +32,13 @@ namespace SceneUtil
         void operator()(SceneUtil::LightSource* node, osg::NodeVisitor* nv);
 
     private:
+        osg::Vec3f getFlameOffset(float radius, double time) const;
+
         LightType mType;
         osg::Vec4f mDiffuseColor;
         osg::Vec4f mSpecularColor;
         float mPhase;
+        float mFlamePhase;
         float mBrightness;
         double mStartTime;
         double mLastTime;

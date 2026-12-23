@@ -510,7 +510,8 @@ namespace SceneUtil
 
     void LightManager::addLight(LightSource* lightSource, const osg::NodePath& nodePath, size_t frameNum)
     {
-        const osg::Matrixf worldMat = osg::computeLocalToWorld(nodePath);
+        osg::Matrixf worldMat = osg::computeLocalToWorld(nodePath);
+        worldMat.postMultTranslate(lightSource->getFlameOffset());
         LightSourceTransform l;
         l.mLightSource = lightSource;
         l.mWorldMatrix = worldMat;

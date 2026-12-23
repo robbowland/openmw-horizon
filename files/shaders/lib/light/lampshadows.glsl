@@ -115,6 +115,9 @@ uniform sampler2DShadow lampStaticAtlas;
 // fraction of w is how much of the lamp's shadow shows (x 0.99: it fades in and out as the lamp gets and leaves a slot)
 uniform vec4 lampStaticLight[LAMP_STATIC_SLOTS];
 
+// how far each fixed lamp stands from where its maps were drawn: a flame sways, a lantern swings
+uniform vec3 lampStaticSway[LAMP_STATIC_SLOTS];
+
 // the origin and far plane of each moving light's faces (moving light x 6 + face), which are redrawn in turn where it is
 uniform vec4 lampDynamicFaces[LAMP_DYNAMIC_LIGHTS * 6];
 
@@ -184,6 +187,53 @@ float lampStaticFiltered(vec2 texel, float depth)
 #endif
 }
 
+// The place in the atlas of a point on a face, in texels.
+vec2 lampStaticTexel(float slot, float face, vec3 onFace)
+{
+    const float tanHalf = LAMP_STATIC_FACE_SIZE / (LAMP_STATIC_FACE_SIZE - 2.0 * LAMP_STATIC_BORDER);
+    vec2 local = clamp((0.5 + onFace.xy * (0.5 / tanHalf / onFace.z)) * LAMP_STATIC_FACE_SIZE, vec2(LAMP_STATIC_BORDER),
+        vec2(LAMP_STATIC_FACE_SIZE - LAMP_STATIC_BORDER));
+    float index = slot * 6.0 + face;
+    float row = floor(index / LAMP_STATIC_COLUMNS);
+    return vec2(index - LAMP_STATIC_COLUMNS * row, row) * LAMP_STATIC_FACE_SIZE + local;
+}
+
+// The window depth of a distance along a face's axis, in its perspective projection.
+float lampStaticDepth(float distanceOnAxis, float farPlane)
+{
+    float reference = max(LAMP_STATIC_NEAR, distanceOnAxis);
+    return farPlane * (reference - LAMP_STATIC_NEAR) / ((farPlane - LAMP_STATIC_NEAR) * reference);
+}
+
+// 1 where nothing hides this point (from where the maps were drawn) within half its distance.
+float lampStaticNearHalf(float slot, vec3 point, float farPlane)
+{
+    vec3 onFace;
+    float face = lampStaticFace(point, onFace);
+    vec2 texel = lampStaticTexel(slot, face, onFace);
+    return lampStaticTap(texel.x, texel.y, lampStaticDepth(0.5 * onFace.z, farPlane));
+}
+
+// The point moved aside, slid along the line to the lamp until it is on its own surface again (its plane's normal is
+// lampWorldNormal), or the surface would hide it.
+vec3 lampStaticAside(vec3 point, vec3 move)
+{
+    vec3 aside = point + move;
+    return aside * clamp(dot(lampWorldNormal, point) / min(dot(lampWorldNormal, aside), -0.01), 0.8, 1.25);
+}
+
+// Where in a lamp's maps to look for what hides this point from its flame, which has swayed from where they were drawn.
+// That lies beside the point by the sway times (the point's distance / the blocker's - 1). The maps only tell whether
+// something is nearer than a distance, so there are two kinds of blocker: within half the point's distance (as at a
+// third of it, twice the sway) and beyond (as at three quarters, a third of the sway). So the shadow of a cup by the
+// candle sweeps the wall, and a table's stays with its feet.
+vec3 lampStaticSwayed(float slot, vec3 point, vec3 sway, float farPlane)
+{
+    vec3 wide = lampStaticAside(point, 2.0 * sway);
+    float clear = lampStaticNearHalf(slot, point, farPlane) * lampStaticNearHalf(slot, wide, farPlane);
+    return clear < 0.99 ? wide : lampStaticAside(point, 0.33 * sway);
+}
+
 // 1 lit, 0 where the world hides the point from the light.
 float lampStaticVisibility(float slot, vec3 viewPos, vec3 viewNormal, mat4 viewToWorld)
 {
@@ -206,8 +256,12 @@ float lampStaticVisibility(float slot, vec3 viewPos, vec3 viewNormal, mat4 viewT
     vec3 a = abs(toPoint);
     float texelWorld = 2.0 * tanHalf / LAMP_STATIC_FACE_SIZE * max(a.x, max(a.y, a.z));
     vec3 offset = lampWorldNormal * ((LAMP_STATIC_FILTER_RADIUS + 0.5) * texelWorld);
+    vec3 point = toPoint + offset;
+    vec3 sway = lampStaticSway[int(slot + 0.5)];
+    if (dot(sway, sway) > 0.01)
+        point = lampStaticSwayed(slot, point, sway, farPlane);
     vec3 onFace;
-    float face = lampStaticFace(toPoint + offset, onFace);
+    float face = lampStaticFace(point, onFace);
     if (lamp.w < 0.0)
     {
         // A moving light: through the origin the face was drawn from, choosing the face again from there (near a
@@ -226,18 +280,12 @@ float lampStaticVisibility(float slot, vec3 viewPos, vec3 viewNormal, mat4 viewT
     }
     if (onFace.z <= LAMP_STATIC_NEAR || onFace.z >= farPlane)
         return 1.0;
-    vec2 local = clamp((0.5 + onFace.xy * (0.5 / tanHalf / onFace.z)) * LAMP_STATIC_FACE_SIZE, vec2(LAMP_STATIC_BORDER),
-        vec2(LAMP_STATIC_FACE_SIZE - LAMP_STATIC_BORDER));
-    float index = slot * 6.0 + face;
-    float row = floor(index / LAMP_STATIC_COLUMNS);
-    vec2 cell = vec2(index - LAMP_STATIC_COLUMNS * row, row);
-    // the window depth of this distance in the face's perspective projection, a little towards the lamp
-    float reference = max(LAMP_STATIC_NEAR, onFace.z - LAMP_STATIC_FILTER_RADIUS * texelWorld - 1.0);
-    float depth = farPlane * (reference - LAMP_STATIC_NEAR) / ((farPlane - LAMP_STATIC_NEAR) * reference);
+    // a little towards the lamp
+    float depth = lampStaticDepth(onFace.z - LAMP_STATIC_FILTER_RADIUS * texelWorld - 1.0, farPlane);
     // the shadow thins out over the last fifth of the maps' reach (where the light is faint), not ending in a line; by
     // distance from the lamp, so that the lookup can stop there
     fade *= 1.0 - smoothstep(0.8 * farPlane, farPlane, distanceToLamp);
-    return mix(1.0, lampStaticFiltered(cell * LAMP_STATIC_FACE_SIZE + local, depth), fade);
+    return mix(1.0, lampStaticFiltered(lampStaticTexel(slot, face, onFace), depth), fade);
 }
 
 #endif

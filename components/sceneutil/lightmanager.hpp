@@ -140,6 +140,8 @@ namespace SceneUtil
 
         float mActorFade;
 
+        osg::Vec3f mFlameOffset;
+
         size_t mLastAppliedFrame;
 
         bool mEmpty = false;
@@ -159,6 +161,11 @@ namespace SceneUtil
         void setActorFade(float alpha) { mActorFade = alpha; }
 
         float getActorFade() const { return mActorFade; }
+
+        /// Where the light shines from, off the place of this node, in world directions.
+        void setFlameOffset(const osg::Vec3f& offset) { mFlameOffset = offset; }
+
+        const osg::Vec3f& getFlameOffset() const { return mFlameOffset; }
 
         void setEmpty(bool empty) { mEmpty = empty; }
 

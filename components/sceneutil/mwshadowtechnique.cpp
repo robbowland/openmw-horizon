@@ -2864,6 +2864,8 @@ void MWShadowTechnique::assignLampUniforms(osgUtil::CullVisitor& cv, Uniforms& u
         // maps; a moving light's w is minus one more than its index among the moving lights; the fraction of w is how
         // much of the lamp's shadow shows (x 0.99)
         osg::ref_ptr<osg::Uniform> lights = findOrAdd("lampStaticLight", osg::Uniform::FLOAT_VEC4, sMaxLampStatics);
+        // how far each lamp stands now from where its maps were drawn (a flame sways, a lantern swings)
+        osg::ref_ptr<osg::Uniform> sways = findOrAdd("lampStaticSway", osg::Uniform::FLOAT_VEC3, sMaxLampStatics);
         // each moving light's faces' origins and far plane (moving light x 6 + face)
         osg::ref_ptr<osg::Uniform> dynamicFaces
             = findOrAdd("lampDynamicFaces", osg::Uniform::FLOAT_VEC4, sMaxLampDynamic * 6);
@@ -2884,6 +2886,7 @@ void MWShadowTechnique::assignLampUniforms(osgUtil::CullVisitor& cv, Uniforms& u
             if (state && state->mDynamic && movingIndex[slot] < 0)
                 state = nullptr;
             const float farPlane = state ? std::max(sLampStaticNear + 1.f, state->mReach) : 0.f;
+            sways->setElement(slot, state ? _lampStaticSpecs[slot].mPosition - state->mPosition : osg::Vec3f());
             if (state && state->mDynamic)
             {
                 const int index = movingIndex[slot];
