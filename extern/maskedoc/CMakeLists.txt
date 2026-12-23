@@ -14,6 +14,12 @@ endif()
 add_library(maskedoc STATIC ${MOC_SOURCES})
 target_include_directories(maskedoc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
+if(NOT MSVC)
+    # It reads vectors through pointers to their elements; GCC, told that pointers of different types never meet,
+    # reorders those reads and the rasterizer writes outside its buffer
+    target_compile_options(maskedoc PRIVATE -fno-strict-aliasing)
+endif()
+
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i[3-6]86")
     if(MSVC)
         # Main file must be compiled at SSE2 baseline (no AVX)
