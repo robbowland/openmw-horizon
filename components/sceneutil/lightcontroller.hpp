@@ -2,6 +2,7 @@
 #define OPENMW_COMPONENTS_SCENEUTIL_LIGHTCONTROLLER_H
 
 #include <components/sceneutil/nodecallback.hpp>
+#include <osg/Vec3f>
 #include <osg/Vec4f>
 
 namespace SceneUtil
@@ -32,7 +33,13 @@ namespace SceneUtil
         void operator()(SceneUtil::LightSource* node, osg::NodeVisitor* nv);
 
     private:
-        osg::Vec3f getFlameOffset(float radius, double time) const;
+        struct Flame
+        {
+            osg::Vec3f mOffset;
+            float mBrightness;
+        };
+
+        Flame getFlame(float radius, double time) const;
 
         LightType mType;
         osg::Vec4f mDiffuseColor;
