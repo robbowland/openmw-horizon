@@ -179,7 +179,7 @@ namespace LuaUtil
         sol::object Registry::valueOfType(std::string_view key, Type type)
         {
             Id id = safeIdByKey(key);
-            Info info = mInfo[id];
+            const Info& info = mInfo[id];
             if (info.mType != type)
             {
                 std::string message("Attempt to get value of type \"");
