@@ -44,10 +44,8 @@ namespace MWRender
             osg::ref_ptr<osg::FrameBufferObject> sceneLumFbo;
             osg::ref_ptr<osg::FrameBufferObject> resolveSceneLumFbo;
             osg::ref_ptr<osg::FrameBufferObject> resolveFbo;
-            osg::ref_ptr<osg::FrameBufferObject> luminanceProxyFbo;
             osg::ref_ptr<osg::Texture2D> mipmappedSceneLuminanceTex;
             osg::ref_ptr<osg::Texture2D> luminanceTex;
-            osg::ref_ptr<osg::Texture2D> luminanceProxyTex;
             osg::ref_ptr<osg::StateSet> sceneLumSS;
             osg::ref_ptr<osg::StateSet> resolveSS;
         };
