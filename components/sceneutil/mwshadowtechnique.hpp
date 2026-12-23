@@ -214,6 +214,8 @@ namespace SceneUtil {
             // Staggered updates: when this map's texture was last rendered (-1 = never).
             double                             _lastRenderTime = -1.0;
             unsigned int                       _lastRenderFrame = 0;
+            // The camera's view when the map was drawn: a reused map covers only that view.
+            osg::Matrixd                       _drawnView;
 
             // Near map cache (local; after HDRP's mixed cached shadows): the near cascade's world drawn into
             // _staticTexture at the update interval (_staticCamera); every frame _copyNode writes it into the map and
@@ -274,8 +276,6 @@ namespace SceneUtil {
             mutable ShadowReuse _shadowReuse;
             unsigned int _shadowRevision = 0;
             osg::Matrixd _reuseProjection;
-            // The camera's view when the maps were drawn: a reused map covers only that view.
-            osg::Matrixd _reuseView;
         };
 
         virtual ViewDependentData* createViewDependentData(osgUtil::CullVisitor* cv);
@@ -431,7 +431,8 @@ namespace SceneUtil {
 
         osg::ref_ptr<ComputeLightSpaceBounds>   _clsb;
 
-        typedef std::map< osgUtil::CullVisitor*, osg::ref_ptr<ViewDependentData> >  ViewDependentDataMap;
+        // By camera, or in stereo, where each eye has a cull visitor of its own, by cull visitor.
+        typedef std::map< const osg::Object*, osg::ref_ptr<ViewDependentData> >  ViewDependentDataMap;
         mutable std::mutex                      _viewDependentDataMapMutex;
         ViewDependentDataMap                    _viewDependentDataMap;
         osg::ref_ptr<CustomFrustumCallback>     _customFrustumCallback;

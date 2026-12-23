@@ -1309,12 +1309,18 @@ MWShadowTechnique::ViewDependentData* MWShadowTechnique::createViewDependentData
 
 MWShadowTechnique::ViewDependentData* MWShadowTechnique::getViewDependentData(osgUtil::CullVisitor* cv)
 {
+    // With a drawing thread, two cull visitors take turns at the camera's frames. Had each its own maps, every map
+    // would be drawn twice.
+    const osg::Object* view = cv;
+    if (!_customFrustumCallback)
+        view = cv->getCurrentCamera();
+
     std::lock_guard<std::mutex> lock(_viewDependentDataMapMutex);
-    ViewDependentDataMap::iterator itr = _viewDependentDataMap.find(cv);
+    ViewDependentDataMap::iterator itr = _viewDependentDataMap.find(view);
     if (itr!=_viewDependentDataMap.end()) return itr->second.get();
 
     osg::ref_ptr<ViewDependentData> vdd = createViewDependentData(cv);
-    _viewDependentDataMap[cv] = vdd;
+    _viewDependentDataMap[view] = vdd;
     return vdd.release();
 }
 
@@ -1466,7 +1472,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     osg::CullSettings::ComputeNearFarMode cachedNearFarMode = cv.getComputeNearFarMode();
 
     const osg::Matrixd viewProjectionMatrix = *cv.getProjectionMatrix();
-    const osg::Matrixd viewMatrix = *cv.getModelViewMatrix();
+    const osg::Matrixd cameraView = *cv.getModelViewMatrix();
 
     // check whether this main views projection is perspective or orthographic
     bool orthographicViewFrustum = viewProjectionMatrix(0,3)==0.0 &&
@@ -1535,19 +1541,18 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     const bool stagger = _staggerShadowUpdates && _shadowUpdateInterval > 1 && !_customFrustumCallback && !_debugHud
         && frameStamp;
     // A map covers only the view it was drawn for (its frustum is fitted to that view), so once the camera has turned
-    // or moved further than this, the edge it turns towards would have no shadows until the next update. The two cull
-    // visitors keep separate counters, so with an interval of 3 a map is shown up to 4 frames after it was drawn.
-    const auto viewStillCovered = [&] {
+    // or moved further than this, the edge it turns towards would have no shadows until the next update.
+    const auto viewStillCovered = [&](const osg::Matrixd& drawnView) {
         // QA only: OPENMW_SHADOW_REUSE_ANY_VIEW=1 restores the old rule (reuse whatever the view)
         static const bool anyView = std::getenv("OPENMW_SHADOW_REUSE_ANY_VIEW") != nullptr;
         if (anyView)
             return true;
         constexpr double maxTurnCosine = 0.99991; // 0.75 degrees
         constexpr double maxMove = 24.0;
-        const osg::Vec3d forward(-viewMatrix(0, 2), -viewMatrix(1, 2), -viewMatrix(2, 2));
-        const osg::Vec3d previousForward(-vdd->_reuseView(0, 2), -vdd->_reuseView(1, 2), -vdd->_reuseView(2, 2));
-        const osg::Vec3d eye = osg::Matrixd::inverse(viewMatrix).getTrans();
-        const osg::Vec3d previousEye = osg::Matrixd::inverse(vdd->_reuseView).getTrans();
+        const osg::Vec3d forward(-cameraView(0, 2), -cameraView(1, 2), -cameraView(2, 2));
+        const osg::Vec3d previousForward(-drawnView(0, 2), -drawnView(1, 2), -drawnView(2, 2));
+        const osg::Vec3d eye = osg::Matrixd::inverse(cameraView).getTrans();
+        const osg::Vec3d previousEye = osg::Matrixd::inverse(drawnView).getTrans();
         return forward * previousForward >= maxTurnCosine * forward.length() * previousForward.length()
             && (eye - previousEye).length2() <= maxMove * maxMove;
     };
@@ -1557,11 +1562,11 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     const bool nearEveryFrame = _nearMapEveryFrame && !stagger && _shadowUpdateInterval > 1 && !_customFrustumCallback
         && !_debugHud && frameStamp;
     const bool canReuseMaps = (stagger || nearEveryFrame) && vdd->numValidShadows() > 0
-        && vdd->_shadowRevision == _shadowRevision && vdd->_reuseProjection == viewProjectionMatrix
-        && viewStillCovered();
+        && vdd->_shadowRevision == _shadowRevision && vdd->_reuseProjection == viewProjectionMatrix;
     if (!stagger && !nearEveryFrame && !_customFrustumCallback && !_debugHud && frameStamp && vdd->numValidShadows() > 0
         && vdd->_shadowRevision == _shadowRevision && vdd->_reuseProjection == viewProjectionMatrix
-        && viewStillCovered() && vdd->_shadowReuse.reuse(_shadowUpdateInterval, currentTime, _shadowReuseMaxAge))
+        && viewStillCovered(vdd->getShadowDataList().front()->_drawnView)
+        && vdd->_shadowReuse.reuse(_shadowUpdateInterval, currentTime, _shadowReuseMaxAge))
     {
         // QA: OPENMW_SHADOW_REUSE_LOG logs each main-view frame's choice (1 = maps reused, 0 = drawn)
         static const bool reuseLog = std::getenv("OPENMW_SHADOW_REUSE_LOG") != nullptr;
@@ -1813,6 +1818,8 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 
         const bool debug = settings->getDebugDraw();
 
+        bool nearWorldDrawn = false;
+
         // 4. For each light/shadow map
         for (unsigned int sm_i=0; sm_i<numShadowMapsPerLight; ++sm_i)
         {
@@ -1836,7 +1843,8 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             // Near map cache (local): the near map outdoors while it is drawn every frame
             const bool nearCache = nearEveryFrame && _nearMapCache && sm_i == 0 && !occlusion && !debug
                 && _nearCacheStaticMask != 0 && _nearCacheDynamicMask != 0;
-            if (nearCache && canReuseMaps && sd->_staticValid && sd->_lastRenderTime >= 0.0
+            const bool covered = viewStillCovered(sd->_drawnView);
+            if (nearCache && canReuseMaps && covered && sd->_staticValid && sd->_lastRenderTime >= 0.0
                 && currentTime - sd->_lastRenderTime <= _shadowReuseMaxAge
                 && frameStamp->getFrameNumber() - sd->_lastRenderFrame < _shadowUpdateInterval)
             {
@@ -1863,11 +1871,12 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                 continue;
             }
 
-            const bool reuseThisMap = canReuseMaps && sd->_lastRenderTime >= 0.0
+            // The far maps wait for a frame that needn't draw the near map's world, so that no frame draws all.
+            const unsigned int interval = _shadowUpdateInterval + (nearWorldDrawn ? 1 : 0);
+            const bool reuseThisMap = canReuseMaps && covered && sd->_lastRenderTime >= 0.0
                 && currentTime - sd->_lastRenderTime <= _shadowReuseMaxAge
                 && (stagger ? sm_i != frameStamp->getFrameNumber() % numShadowMapsPerLight
-                            : sm_i != 0
-                            && frameStamp->getFrameNumber() - sd->_lastRenderFrame < _shadowUpdateInterval);
+                            : sm_i != 0 && frameStamp->getFrameNumber() - sd->_lastRenderFrame < interval);
             if (reuseThisMap)
             {
                 // Keep this map's previous texture and matrices for this frame.
@@ -1881,6 +1890,8 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                 ++numValidShadows;
                 continue;
             }
+            nearWorldDrawn = nearWorldDrawn || nearCache;
+            sd->_drawnView = cameraView;
             sd->_lastRenderTime = currentTime;
             if (frameStamp)
                 sd->_lastRenderFrame = frameStamp->getFrameNumber();
@@ -2138,7 +2149,6 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         vdd->_shadowReuse.recordUpdate(currentTime);
         vdd->_shadowRevision = _shadowRevision;
         vdd->_reuseProjection = viewProjectionMatrix;
-        vdd->_reuseView = viewMatrix;
     }
 
     // outdoor lamp mode needs its atlas and uniforms even when no cascade is valid

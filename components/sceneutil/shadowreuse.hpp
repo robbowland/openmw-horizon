@@ -6,10 +6,10 @@
 
 namespace SceneUtil
 {
-    // FreeFPS temporal cadence is per CullVisitor, not per global frame: OSG may
-    // alternate visitors. Never reuse a texture longer than maxAge after rendering
-    // (default 40 ms). A fixed age cap silently disables reuse below ~25 fps, which
-    // is where reuse matters most, so the cap is a setting.
+    // FreeFPS temporal cadence counts a camera's frames. Never reuse a texture
+    // longer than maxAge after rendering (default 40 ms). A fixed age cap silently
+    // disables reuse below ~25 fps, which is where reuse matters most, so the cap is
+    // a setting.
     struct ShadowReuse
     {
         unsigned int mFramesSinceUpdate = 0;
