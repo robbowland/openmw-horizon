@@ -38,7 +38,6 @@ namespace SceneUtil
         osg::VertexArrayState* createVertexArrayStateImplementation(osg::RenderInfo& renderInfo) const override;
 
     private:
-        bool enterPool(osg::State& state) const;
         void leavePool() const;
 
         // By graphics context. None while the mesh is drawn as an osg::Geometry.

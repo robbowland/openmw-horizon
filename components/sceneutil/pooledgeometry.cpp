@@ -443,7 +443,11 @@ namespace SceneUtil
 
     void PooledGeometry::compileGLObjects(osg::RenderInfo& renderInfo) const
     {
-        if (!enterPool(*renderInfo.getState()))
+        const osg::State& state = *renderInfo.getState();
+        osg::ref_ptr<osg::VertexArrayState>& vertexArray = _vertexArrayStateList[state.getContextID()];
+        if (!vertexArray && state.useVertexArrayObject(getUseVertexArrayObject()))
+            vertexArray = createVertexArrayState(renderInfo);
+        if (!mMeshes[state.getContextID()])
             osg::Geometry::compileGLObjects(renderInfo);
     }
 
@@ -467,20 +471,16 @@ namespace SceneUtil
         osg::Geometry::releaseGLObjects(state);
     }
 
+    // A mesh enters the pool here and nowhere else, together with the vertex array that reads its place. Drawn with one
+    // of its own, it would look for its indices in its own, smaller buffer and read past the end.
     osg::VertexArrayState* PooledGeometry::createVertexArrayStateImplementation(osg::RenderInfo& renderInfo) const
     {
-        if (enterPool(*renderInfo.getState()))
-            return mMeshes[renderInfo.getContextID()]->getVertexArray();
-        return osg::Geometry::createVertexArrayStateImplementation(renderInfo);
-    }
-
-    bool PooledGeometry::enterPool(osg::State& state) const
-    {
+        osg::State& state = *renderInfo.getState();
+        if (!isSupported(*state.get<osg::GLExtensions>()) || !canShare(*this))
+            return osg::Geometry::createVertexArrayStateImplementation(renderInfo);
         osg::ref_ptr<PooledMesh>& mesh = mMeshes[state.getContextID()];
-        if (!mesh && state.useVertexArrayObject(getUseVertexArrayObject())
-            && isSupported(*state.get<osg::GLExtensions>()) && canShare(*this))
-            mesh = new PooledMesh(*this, state);
-        return mesh != nullptr;
+        mesh = new PooledMesh(*this, state);
+        return mesh->getVertexArray();
     }
 
     void PooledGeometry::leavePool() const
