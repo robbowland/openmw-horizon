@@ -386,8 +386,6 @@ namespace MWRender
 
             if (waterClip)
                 popWaterClip(*state, previous);
-
-            state->checkGLErrors("after DepthClearCallback::drawImplementation");
         }
 
     private:

@@ -31,6 +31,10 @@ namespace SDLUtil
         {
             setState(new SceneUtil::StateWithVertexBufferHint);
             getState()->setGraphicsContext(this);
+            // Once after the swap instead of after every render stage: each check waits for a driver that works on
+            // another thread.
+            if (getState()->getCheckForGLErrors() == osg::State::ONCE_PER_FRAME)
+                getState()->setCheckForGLErrors(osg::State::NEVER_CHECK_GL_ERRORS);
 
             if (_traits.valid() && _traits->sharedContext.valid())
             {
@@ -247,6 +251,7 @@ namespace SDLUtil
             return;
 
         SDL_GL_SwapWindow(mWindow);
+        getState()->checkGLErrors("after swapping the buffers");
     }
 
     void GraphicsWindowSDL2::setSyncToVBlank(bool on)
