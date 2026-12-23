@@ -406,7 +406,8 @@ namespace MWRender
                 = std::abs(hand.mWeightSpeed) * (hand.mGoal.mWrist - from.mWrist).length() + hand.mOffsetSpeed.length();
             hand.mLift = *wanted->mTarget.mNormal * (3.5f * (1.f - std::exp(-0.008f * speed)));
         }
-        hand.mTouches = goal && wanted->mMet && !hand.mLetGo && hand.mWeight > 0.9f && hand.mOffset.length2() < 4.f;
+        hand.mTouches = goal && wanted->mMet && !hand.mLetGo && goal->mStretch < 1.02f && hand.mWeight > 0.9f
+            && hand.mOffset.length2() < 4.f;
         return hand.mGoal;
     }
 
