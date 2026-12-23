@@ -127,6 +127,12 @@ namespace MWLua
                 if (spring.mWeightAt->length() < 1.f)
                     throw std::runtime_error("setBoneSpring: `weightAt` is at least one unit from the joint");
             }
+            if (const auto hinge = options.get<sol::optional<glm::vec3>>("hinge"))
+            {
+                spring.mHinge = Misc::Convert::toOsg(*hinge);
+                if (spring.mHinge->normalize() < 1e-3f)
+                    throw std::runtime_error("setBoneSpring: `hinge` is an axis, not zero");
+            }
             return spring;
         }
     }

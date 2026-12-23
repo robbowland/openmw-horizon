@@ -37,6 +37,7 @@ namespace MWRender
         bool mFollowsBone = true; // shaken by its parent bone's movement, else by the actor's own only
         int mBelow = std::numeric_limits<int>::max(); // clip priority
         std::string mGrips; // a bone's name in lower case, or empty
+        std::optional<osg::Vec3f> mHinge; // unit length, along the parent bone's axes
         std::optional<osg::Vec3f> mWeightAt; // in the bone's own frame; by default the next bone
     };
 

@@ -9,6 +9,7 @@
 #include <osg/MatrixTransform>
 #include <osgUtil/UpdateVisitor>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 
@@ -283,6 +284,34 @@ namespace MWRender
                 EXPECT_NEAR((place("bip01 l hand") - place("bip01 r hand")).length(), haft.length(), 0.3f);
             });
             EXPECT_GT(swung, 2.f);
+        }
+
+        TEST_F(BoneSpringsTest, elbowBendsOneWayAndNeverPastStraight)
+        {
+            const osg::Vec3f hinge(1.f, 0.f, 0.f);
+            const osg::Matrix bent = osg::Matrix::rotate(0.3, hinge) * mPose["bip01 l forearm"];
+            mBones["bip01 l forearm"]->setMatrix(bent);
+            BoneSpring spring;
+            spring.mHinge = hinge;
+            spring.mLimit = 1.f;
+            setSpring("bip01 l forearm", spring);
+            move(osg::Vec3f(), 0.2f);
+            for (const float way : { -1.f, 1.f })
+            {
+                float least = 1.f;
+                float most = 0.f;
+                mSprings->turnBone("bip01 l forearm", osg::Vec3f(20.f * way, 9.f, -7.f));
+                move(osg::Vec3f(), 1.f, 1.f / 60.f, [&] {
+                    double angle;
+                    osg::Vec3d axis;
+                    mBones["bip01 l forearm"]->getMatrix().getRotate().getRotate(angle, axis);
+                    EXPECT_NEAR(axis * osg::Vec3d(hinge), 1.0, 1e-3);
+                    least = std::min(least, static_cast<float>(angle));
+                    most = std::max(most, static_cast<float>(angle));
+                });
+                EXPECT_GT(least, 0.05f);
+                EXPECT_GT(way < 0.f ? 0.3f - least : most - 0.3f, 0.15f);
+            }
         }
 
         TEST_F(BoneSpringsTest, struckPlaceStartsWithThePushedVelocity)

@@ -272,6 +272,8 @@
 --     Pushes still show (default: it never rests).
 --   * `weightAt` - an @{openmw.util#Vector3} in the bone's own frame, where its weight sits: farther out swings slower
 --     to the same jolt (default: the next bone).
+--   * `hinge` - an @{openmw.util#Vector3}, for an elbow or a knee: the one axis it bends about, in the frame of the bone
+--     that carries it, (0, 0, 1) on the skeletons people use. It never opens past straight (default: it turns any way).
 --   * `grips` - a string, for a hand: the bone name of the hand holding the same haft. This hand keeps its place to it.
 -- @usage -- a tail that whips
 -- for _, bone in ipairs({ 'Bip01 Tail1', 'Bip01 Tail2', 'Bip01 Tail3' }) do

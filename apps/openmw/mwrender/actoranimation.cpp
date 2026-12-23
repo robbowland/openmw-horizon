@@ -955,8 +955,10 @@ namespace MWRender
 
     void ActorAnimation::pushBody(const osg::Vec3f& velocity, const osg::Vec3f& at)
     {
-        if (mSprings)
-            mSprings->push(velocity, at);
+        if (!mSprings || !mSprings->isNeeded())
+            return;
+        bindBoneSprings(); // a script may give the springs and the push in one frame
+        mSprings->push(velocity, at);
     }
 
     void ActorAnimation::pushBone(std::string_view bone, const osg::Vec3f& velocity)

@@ -70,6 +70,13 @@ namespace MWRender
             return angle > 1e-6f ? osg::Quat(angle, turn / angle) : osg::Quat();
         }
 
+        /// The part of a turn that is about one axis, in radians.
+        float turnAbout(const osg::Quat& turn, const osg::Vec3f& axis)
+        {
+            const osg::Vec3d along(turn.x(), turn.y(), turn.z());
+            return static_cast<float>(Misc::normalizeAngle(2.0 * std::atan2(along * osg::Vec3d(axis), turn.w())));
+        }
+
         float heading(const osg::Matrix& world)
         {
             return static_cast<float>(std::atan2(-world(1, 0), world(1, 1)));
@@ -491,6 +498,12 @@ namespace MWRender
             }
         }
 
+        if (spring.mHinge)
+        {
+            swing.mTurnSpeed = *spring.mHinge * (swing.mTurnSpeed * *spring.mHinge);
+            leanTurn = *spring.mHinge * (leanTurn * *spring.mHinge);
+        }
+
         const Misc::DampedSpringStep step(spring.mFrequency, spring.mDamping, seconds);
         const auto swingAbout = [&](osg::Vec3f& offset, osg::Vec3f& speed, const osg::Vec3f& middle, float limit) {
             offset -= middle;
@@ -510,7 +523,15 @@ namespace MWRender
         osg::Quat turn;
         if (swing.mSpring.mLevel > 0.f && joint.mParent >= 0 && mJoints[joint.mParent].mCarried)
             turn.slerp(swing.mSpring.mLevel, osg::Quat(), (parentFound * osg::Matrix::inverse(parent)).getRotate());
-        turn = turn * toQuat(within(swing.mTurn, swing.mSpring.mLimit));
+        float limit = swing.mSpring.mLimit;
+        if (swing.mSpring.mHinge)
+        {
+            // an elbow or a knee opens towards straight, never past it
+            const float bend = turnAbout(joint.mLocal.getRotate(), *swing.mSpring.mHinge);
+            if (bend * (swing.mTurn * *swing.mSpring.mHinge) < 0.f)
+                limit = std::min(limit, 0.8f * std::abs(bend));
+        }
+        turn = turn * toQuat(within(swing.mTurn, limit));
         const osg::Vec3f move = within(swing.mMove, swing.mSpring.mShift);
         if (turn.zeroRotation() && move == osg::Vec3f())
             return;
