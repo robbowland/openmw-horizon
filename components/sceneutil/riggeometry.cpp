@@ -24,6 +24,20 @@ namespace SceneUtil
 {
     namespace
     {
+        // The product as osg::Matrixf gives it, by rows, which the compiler turns into vector instructions. OSG
+        // multiplies element by element in a function of its library, and every bone of every skin needs it.
+        osg::Matrixf multiply(const osg::Matrixf& left, const osg::Matrixf& right)
+        {
+            const float* a = left.ptr();
+            const float* b = right.ptr();
+            float result[16];
+            for (int row = 0; row < 16; row += 4)
+                for (int column = 0; column < 4; ++column)
+                    result[row + column] = a[row] * b[column] + a[row + 1] * b[4 + column] + a[row + 2] * b[8 + column]
+                        + a[row + 3] * b[12 + column];
+            return osg::Matrixf(result);
+        }
+
         // QA only, both off when unset: OPENMW_SKIN_STATS=1 logs skinned and reused rigs, vertices and CPU time per
         // frame every 300 frames; OPENMW_SKIN_PREUPLOAD=1 uploads every rig skinned so far from an initial draw
         // callback on the scene camera, before its pre-render stages, instead of one by one as each rig is drawn.
@@ -524,7 +538,8 @@ namespace SceneUtil
             {
                 // A bone the skeleton lacks contributes nothing, as on the CPU.
                 if (mNodes[i] != nullptr)
-                    mPalette[i] = mData->mBones[i].mInvBindMatrix * mNodes[i]->mMatrixInSkeletonSpace * skinTransform;
+                    mPalette[i] = multiply(
+                        multiply(mData->mBones[i].mInvBindMatrix, mNodes[i]->mMatrixInSkeletonSpace), skinTransform);
                 else
                     mPalette[i] = osg::Matrixf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
             }
@@ -696,7 +711,7 @@ namespace SceneUtil
                 continue;
 
             osg::BoundingSpheref bs = info.mBoundSphere;
-            transformBoundingSphere(bone->mMatrixInSkeletonSpace * transform, bs);
+            transformBoundingSphere(multiply(bone->mMatrixInSkeletonSpace, transform), bs);
             box.expandBy(bs);
         }
 
