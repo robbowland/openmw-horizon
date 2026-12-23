@@ -225,6 +225,9 @@ namespace MWRender
         typedef std::vector<std::shared_ptr<AnimSource>> AnimSourceList;
         AnimSourceList mAnimSources;
 
+        /// The beast skeleton's clips for a Khajiit or an Argonian, else empty: a person's clip is put on their legs.
+        VFS::Path::Normalized mBeastClips;
+
         std::unordered_set<std::string_view> mSupportedAnimations;
         mutable std::vector<std::pair<std::string, MWWorld::MovementDirectionFlags>> mSupportedDirections;
         /// The answers of getTextKeyTime until the sources change, as a fighter asks for the same keys every frame.

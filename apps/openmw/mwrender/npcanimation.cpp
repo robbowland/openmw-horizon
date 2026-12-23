@@ -725,6 +725,15 @@ namespace MWRender
 
         updateParts();
 
+        mBeastClips = VFS::Path::Normalized();
+        if (isBeast && !isWerewolf)
+        {
+            mBeastClips = Misc::ResourceHelpers::correctActorModelPath(
+                Settings::models().mBaseanimkna.get(), mResourceSystem->getVFS());
+            constexpr VFS::Path::ExtensionView kf("kf");
+            mBeastClips.changeExtension(kf);
+        }
+
         if (!base.empty())
             addAnimSource(base, smodel);
 

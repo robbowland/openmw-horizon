@@ -134,6 +134,16 @@ namespace NifOsg
 
         bool empty() const { return !mKeys || mKeys->mKeys.empty(); }
 
+        /// Appends the keys' times. Two keys at one moment make the value jump: the second gets a time just after it.
+        void addKeyTimes(std::vector<float>& times) const
+        {
+            if (mKeys == nullptr)
+                return;
+            const auto& keys = mKeys->mKeys;
+            for (std::size_t i = 0; i < keys.size(); ++i)
+                times.push_back(i > 0 && keys[i].first == keys[i - 1].first ? keys[i].first + 1e-4f : keys[i].first);
+        }
+
     private:
         template <typename ValueType>
         ValueType interpolate(
@@ -257,6 +267,7 @@ namespace NifOsg
         KeyframeController();
         KeyframeController(const KeyframeController& copy, const osg::CopyOp& copyop);
         KeyframeController(const Nif::NiKeyframeController* keyctrl);
+        KeyframeController(Nif::QuaternionKeyMapPtr rotations, Nif::Vector3KeyMapPtr translations);
 
         META_Object(NifOsg, KeyframeController)
 
@@ -264,6 +275,12 @@ namespace NifOsg
         osg::Callback* getAsCallback() override { return this; }
 
         KfTransform getCurrentTransformation(osg::NodeVisitor* nv) override;
+
+        /// The bone's place at a moment of the clip. Moves this copy's place in the keys: not for a shared controller.
+        KfTransform getTransformation(float time) const;
+
+        /// Appends the times of every key, and one just after each jump.
+        void addKeyTimes(std::vector<float>& times) const;
 
         void operator()(NifOsg::MatrixTransform*, osg::NodeVisitor*);
 

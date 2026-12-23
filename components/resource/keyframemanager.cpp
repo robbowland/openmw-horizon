@@ -12,6 +12,7 @@
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/conversion.hpp>
+#include <components/nifosg/beastlegs.hpp>
 #include <components/nifosg/nifloader.hpp>
 #include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/osgacontroller.hpp>
@@ -234,6 +235,20 @@ namespace Resource
         }
         mCache->addEntryToObjectCache(name.value(), loaded);
         return loaded;
+    }
+
+    std::shared_ptr<const SceneUtil::KeyframeHolder> KeyframeManager::getForBeast(
+        VFS::Path::NormalizedView name, VFS::Path::NormalizedView person, VFS::Path::NormalizedView beast)
+    {
+        const std::string key = std::string(name.value()) + " on a beast's legs";
+        if (std::shared_ptr<const SceneUtil::KeyframeHolder> cached = mCache->getRefFromObjectCache(key))
+            return cached;
+
+        std::shared_ptr<const SceneUtil::KeyframeHolder> clip = get(name);
+        if (NifOsg::isPosedOnPerson(*clip))
+            clip = NifOsg::putOnBeast(*clip, *get(person), *get(beast));
+        mCache->addEntryToObjectCache(key, clip);
+        return clip;
     }
 
     std::shared_ptr<const SceneUtil::TextKeyMap> KeyframeManager::getTextKeys(VFS::Path::NormalizedView name)

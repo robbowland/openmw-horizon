@@ -413,6 +413,9 @@ namespace MWRender
         VFS::Path::Normalized mName;
         std::string mBaseModel;
 
+        /// The beast skeleton's clips for a Khajiit or an Argonian, else empty.
+        VFS::Path::Normalized mBeastClips;
+
         /// Empty until one of the animations plays: see Animation::getControllers.
         std::optional<std::array<ControllerMap, sNumBlendMasks>> mControllerMaps;
 
@@ -579,7 +582,9 @@ namespace MWRender
         {
             try
             {
-                mKeyframes = manager.get(mName);
+                mKeyframes = mBeastClips.empty()
+                    ? manager.get(mName)
+                    : manager.getForBeast(mName, Settings::models().mXbaseanimkf.get(), mBeastClips);
             }
             catch (const std::exception& e)
             {
@@ -695,6 +700,7 @@ namespace MWRender
         animsrc->mTextKeys = std::move(textKeys);
         animsrc->mName = kfname;
         animsrc->mBaseModel = baseModel;
+        animsrc->mBeastClips = mBeastClips;
 
         mAnimSources.push_back(animsrc);
 

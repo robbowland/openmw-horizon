@@ -142,6 +142,12 @@ namespace NifOsg
         }
     }
 
+    KeyframeController::KeyframeController(Nif::QuaternionKeyMapPtr rotations, Nif::Vector3KeyMapPtr translations)
+        : mRotations(std::move(rotations))
+        , mTranslations(std::move(translations))
+    {
+    }
+
     osg::Quat KeyframeController::getXYZRotation(float time) const
     {
         float xrot = 0, yrot = 0, zrot = 0;
@@ -216,25 +222,33 @@ namespace NifOsg
 
     KeyframeController::KfTransform KeyframeController::getCurrentTransformation(osg::NodeVisitor* nv)
     {
+        return hasInput() ? getTransformation(getInputValue(nv)) : KfTransform();
+    }
+
+    KeyframeController::KfTransform KeyframeController::getTransformation(float time) const
+    {
         KfTransform out;
 
-        if (hasInput())
-        {
-            float time = getInputValue(nv);
+        if (!mRotations.empty())
+            out.mRotation = mRotations.interpKey(time);
+        else if (!mXRotations.empty() || !mYRotations.empty() || !mZRotations.empty())
+            out.mRotation = getXYZRotation(time);
 
-            if (!mRotations.empty())
-                out.mRotation = mRotations.interpKey(time);
-            else if (!mXRotations.empty() || !mYRotations.empty() || !mZRotations.empty())
-                out.mRotation = getXYZRotation(time);
+        if (!mTranslations.empty())
+            out.mTranslation = mTranslations.interpKey(time);
 
-            if (!mTranslations.empty())
-                out.mTranslation = mTranslations.interpKey(time);
-
-            if (!mScales.empty())
-                out.mScale = mScales.interpKey(time);
-        }
+        if (!mScales.empty())
+            out.mScale = mScales.interpKey(time);
 
         return out;
+    }
+
+    void KeyframeController::addKeyTimes(std::vector<float>& times) const
+    {
+        mRotations.addKeyTimes(times);
+        for (const FloatInterpolator* values : { &mXRotations, &mYRotations, &mZRotations, &mScales })
+            values->addKeyTimes(times);
+        mTranslations.addKeyTimes(times);
     }
 
     GeomMorpherController::GeomMorpherController() {}

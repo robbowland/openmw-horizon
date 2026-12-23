@@ -62,6 +62,13 @@ namespace Resource
         /// @note Throws an exception if the resource is not found.
         std::shared_ptr<const SceneUtil::KeyframeHolder> get(VFS::Path::NormalizedView name);
 
+        /// Retrieve a keyframe resource for a Khajiit or an Argonian: a clip posed on a person is put on their legs.
+        /// @param person The clips of the person's own skeleton.
+        /// @param beast The clips of the beast's.
+        /// @note Throws an exception if a resource is not found.
+        std::shared_ptr<const SceneUtil::KeyframeHolder> getForBeast(
+            VFS::Path::NormalizedView name, VFS::Path::NormalizedView person, VFS::Path::NormalizedView beast);
+
         /// Retrieve only the text keys, empty if the resource has nothing to play. They are kept for good: they are
         /// small, and an actor needs those of every animation of its skeleton but plays few.
         /// @note Throws an exception if the resource is not found.
