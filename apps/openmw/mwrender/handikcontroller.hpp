@@ -74,6 +74,7 @@ namespace MWRender
             std::optional<HandTarget> mTarget;
             std::optional<HandTarget> mPrevious; // replaced since the last frame
             bool mReleased = true;
+            double mTime = -1.0; // when it last moved on; none for a hand without a target
             bool mLetGo = false; // out of reach, until back well within it
             bool mAimed = false;
             bool mTouches = false; // there, and so is the surface
@@ -105,7 +106,6 @@ namespace MWRender
             osg::Vec3f mPlace; // of its touching part in the world, likewise
         };
         std::array<Hand, 2> mHands;
-        double mTime = -1.0; // when they last moved on
     };
 
     /// The bones turned in the last frame, and the animation's matrices to give back before it poses them again: a bone
@@ -154,14 +154,15 @@ namespace MWRender
     private:
         struct Frame // of one update
         {
-            float mDuration = 0.f;
-            bool mLeads = false; // moves the state on (the body that comes second in a frame only follows it)
+            double mTime = 0.0;
+            float mDuration = 0.f; // since the hand last moved on
+            bool mLeads = false; // moves the hand on (the body that comes second in a frame only follows it)
             const osg::Node* mSceneRoot = nullptr;
             osg::Matrix mToWorld; // the model's
             osg::Matrix mToModel; // the world's
         };
 
-        void solve(std::size_t side, const Frame& frame);
+        void solve(std::size_t side, Frame frame);
         HandIk::Shape advance(HandIkState::Hand& hand, std::size_t side, const osg::Vec3f& collar,
             const HandIk::Arm& animated, const HandIk::Shape& from, const Frame& frame);
         std::optional<osg::Matrix> frameToModel(const HandTarget& target, std::size_t side, const Frame& frame);

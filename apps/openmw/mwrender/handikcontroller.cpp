@@ -104,15 +104,11 @@ namespace MWRender
         const auto paths = mModelRoot->getParentalNodePaths();
         if (paths.empty())
             return;
-        const double now = nv->getFrameStamp() ? nv->getFrameStamp()->getSimulationTime() : 0.0;
         Frame frame;
+        frame.mTime = nv->getFrameStamp() ? nv->getFrameStamp()->getSimulationTime() : 0.0;
         frame.mSceneRoot = paths[0].front();
         frame.mToWorld = osg::computeLocalToWorld(paths[0]);
         frame.mToModel = osg::Matrix::inverse(frame.mToWorld);
-        frame.mLeads = now != mState->mTime;
-        if (frame.mLeads && mState->mTime >= 0.0)
-            frame.mDuration = static_cast<float>(std::clamp(now - mState->mTime, 0.0, 0.25));
-        mState->mTime = now;
         for (std::size_t side = 0; side < mArms.size(); ++side)
             solve(side, frame);
     }
@@ -429,12 +425,16 @@ namespace MWRender
         return hand.mGoal;
     }
 
-    void HandIkController::solve(std::size_t side, const Frame& frame)
+    void HandIkController::solve(std::size_t side, Frame frame)
     {
         HandIkState::Hand& hand = mState->mHands[side];
         const Arm& arm = mArms[side];
         if (!hand.mTarget || !arm.mHand)
             return;
+        frame.mLeads = frame.mTime != hand.mTime;
+        if (frame.mLeads && hand.mTime >= 0.0)
+            frame.mDuration = static_cast<float>(std::clamp(frame.mTime - hand.mTime, 0.0, 0.25));
+        hand.mTime = frame.mTime;
         if (hand.mTarget->mPin)
             pin(*hand.mTarget, side, frame);
 
@@ -492,7 +492,7 @@ namespace MWRender
             const auto wanted = inModel(*hand.mTarget, side, followedFrom(animated, *hand.mTarget), frame);
             const osg::Vec3f miss = touchingPart(*hand.mTarget, arm) * newHand - hand.mAt;
             const HandIk::Shape shape = HandIk::shapeOf(posed);
-            Log(Debug::Info) << "HandIk " << mActor << (side == 0 ? " left" : " right") << " t " << mState->mTime
+            Log(Debug::Info) << "HandIk " << mActor << (side == 0 ? " left" : " right") << " t " << hand.mTime
                              << " weight " << hand.mWeight << " stretch " << hand.mStretch << " miss " << miss.length()
                              << " above " << (wanted && wanted->mTarget.mNormal ? miss * *wanted->mTarget.mNormal : 0.f)
                              << (hand.mPlanted                    ? " planted"
