@@ -3,15 +3,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <numbers>
 #include <span>
 #include <unordered_map>
+#include <vector>
 
 #include <osg/AlphaFunc>
 #include <osg/BlendFunc>
 #include <osg/ComputeBoundsVisitor>
 #include <osg/Geometry>
 #include <osg/Program>
+#include <osg/TriangleIndexFunctor>
 #include <osgUtil/CullVisitor>
 
 #include <components/debug/debuglog.hpp>
@@ -293,9 +296,20 @@ namespace MWRender
             }
         };
 
-        /// Adds a copy of a model's card, which has no transforms, to a chunk for each place it grows at. The shader
-        /// reads the place from each vertex instead of from an instance, so that all cards of a chunk with the same
-        /// state can become one mesh: a card has only four vertices, and a chunk many kinds of plants.
+        /// Makes an array hold its elements this many times over.
+        void repeat(osg::Array& array, std::size_t times)
+        {
+            const std::size_t size = array.getTotalDataSize();
+            array.resizeArray(static_cast<unsigned int>(array.getNumElements() * times));
+            char* const data = static_cast<char*>(const_cast<void*>(array.getDataPointer()));
+            for (std::size_t i = 1; i < times; ++i)
+                std::memcpy(data + i * size, data, size);
+        }
+
+        /// Turns a chunk's copy of a model, a card without transforms, into a mesh of cards at all the places it grows
+        /// at, and adds that to the chunk. The shader reads the place from each vertex instead of from an instance, so
+        /// that all cards of a chunk with the same state can become one mesh: a card has only four vertices, and a
+        /// chunk many kinds of plants.
         class PlaceCards : public osg::NodeVisitor
         {
         public:
@@ -314,29 +328,49 @@ namespace MWRender
                 for (const osg::Node* node : getNodePath())
                     if (node->getStateSet() != nullptr)
                         state->merge(*node->getStateSet());
+                card.setStateSet(state);
 
+                const unsigned int cardVertices = card.getVertexArray()->getNumElements();
+                osg::TriangleIndexFunctor<AddTriangle> triangles;
+                card.accept(triangles);
+                const osg::ref_ptr<osg::DrawElementsUInt> indices = new osg::DrawElementsUInt(GL_TRIANGLES);
+                indices->reserve(triangles.mIndices.size() * mPlaces.size());
+                const osg::ref_ptr<osg::Vec4Array> offsets = new osg::Vec4Array(osg::Array::BIND_PER_VERTEX);
+                offsets->reserve(cardVertices * mPlaces.size());
                 for (const Groundcover::GroundcoverEntry& place : mPlaces)
                 {
-                    const osg::ref_ptr<osg::Vec4Array> offsets = new osg::Vec4Array(osg::Array::BIND_PER_VERTEX);
-                    offsets->assign(card.getVertexArray()->getNumElements(),
-                        osg::Vec4f(place.mPos.asVec3() - mChunkPosition, place.mScale));
-
-                    const osg::ref_ptr<osg::Geometry> placed
-                        = osg::clone(&card, osg::CopyOp::DEEP_COPY_ARRAYS | osg::CopyOp::DEEP_COPY_PRIMITIVES);
-                    // Compiling marks a model with user data, and the optimizer leaves meshes with user data alone.
-                    placed->setUserDataContainer(nullptr);
-                    placed->setStateSet(state);
-                    placed->setVertexAttribArray(6, offsets);
-                    placed->setComputeBoundingBoxCallback(mBounds);
-                    mChunk.addChild(placed);
+                    for (const unsigned int index : triangles.mIndices)
+                        indices->push_back(static_cast<unsigned int>(offsets->size()) + index);
+                    offsets->insert(
+                        offsets->end(), cardVertices, osg::Vec4f(place.mPos.asVec3() - mChunkPosition, place.mScale));
                 }
+
+                osg::Geometry::ArrayList arrays;
+                card.getArrayList(arrays);
+                for (const osg::ref_ptr<osg::Array>& array : arrays)
+                    repeat(*array, mPlaces.size());
+                card.setVertexAttribArray(6, offsets);
+                card.setPrimitiveSetList({ indices });
+                card.setComputeBoundingBoxCallback(new CardBounds);
+                // Compiling marks a model with user data, and the optimizer leaves meshes with user data alone.
+                card.setUserDataContainer(nullptr);
+                mChunk.addChild(&card);
             }
 
         private:
+            struct AddTriangle
+            {
+                std::vector<unsigned int> mIndices;
+
+                void operator()(unsigned int a, unsigned int b, unsigned int c)
+                {
+                    mIndices.insert(mIndices.end(), { a, b, c });
+                }
+            };
+
             std::span<const Groundcover::GroundcoverEntry> mPlaces;
             osg::Vec3f mChunkPosition;
             osg::Group& mChunk;
-            osg::ref_ptr<CardBounds> mBounds = new CardBounds;
         };
 
         class DensityCalculator
