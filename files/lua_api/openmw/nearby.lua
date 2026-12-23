@@ -93,6 +93,9 @@
 -- A table of parameters for @{#nearby.castRenderingRay} and @{#nearby.asyncCastRenderingRay}
 -- @type CastRenderingRayOptions
 -- @field #any ignore A @{openmw.core#GameObject} or @{openmw.core#ObjectList} to ignore while doing the ray cast
+-- @field #boolean drawnOnly If true, the ray passes through faces that are not drawn because they are seen from behind, such as
+-- the outer walls of a house from inside it, and the normal of a two-sided face points to the side the ray comes from
+-- (default: false)
 
 ---
 -- Cast a ray from one point to another and find the first visual intersection with anything in the scene.

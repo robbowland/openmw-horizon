@@ -173,13 +173,16 @@ namespace MWLua
             }
 
             std::vector<MWWorld::Ptr> ignore;
+            bool drawnOnly = false;
             if (options.has_value())
             {
                 ignore = parseIgnoreList(*options);
+                drawnOnly = options->get_or("drawnOnly", false);
             }
 
             MWPhysics::RayCastingResult res;
-            MWBase::Environment::get().getWorld()->castRenderingRay(res, from, to, false, false, false, ignore);
+            MWBase::Environment::get().getWorld()->castRenderingRay(
+                res, from, to, false, false, false, ignore, drawnOnly);
             return res;
         };
         api["asyncCastRenderingRay"] = [context](const sol::table& callback, const glm::vec3& fromIn,
@@ -187,15 +190,19 @@ namespace MWLua
             const osg::Vec3f from = Misc::Convert::toOsg(fromIn);
             const osg::Vec3f to = Misc::Convert::toOsg(toIn);
             std::vector<MWWorld::Ptr> ignore;
+            bool drawnOnly = false;
             if (options.has_value())
             {
                 ignore = parseIgnoreList(*options);
+                drawnOnly = options->get_or("drawnOnly", false);
             }
 
             context.mLuaManager->addAction(
-                [context, ignore = std::move(ignore), callback = LuaUtil::Callback::fromLua(callback), from, to] {
+                [context, ignore = std::move(ignore), drawnOnly, callback = LuaUtil::Callback::fromLua(callback), from,
+                    to] {
                     MWPhysics::RayCastingResult res;
-                    MWBase::Environment::get().getWorld()->castRenderingRay(res, from, to, false, false, false, ignore);
+                    MWBase::Environment::get().getWorld()->castRenderingRay(
+                        res, from, to, false, false, false, ignore, drawnOnly);
                     context.mLuaManager->queueCallback(
                         callback, sol::main_object(context.mLua->unsafeState(), sol::in_place, res));
                 });

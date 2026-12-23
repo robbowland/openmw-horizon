@@ -112,6 +112,7 @@ file(GLOB UNITTEST_SRC_FILES
 
     sceneutil/testanimblendrules.cpp
     sceneutil/osgacontroller.cpp
+    sceneutil/testdrawnfacesintersector.cpp
     sceneutil/userdata.cpp
     sceneutil/util.cpp
 

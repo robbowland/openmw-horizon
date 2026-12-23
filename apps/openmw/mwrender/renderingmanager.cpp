@@ -40,6 +40,7 @@
 
 #include <components/sceneutil/cullsafeboundsvisitor.hpp>
 #include <components/sceneutil/depth.hpp>
+#include <components/sceneutil/drawnfacesintersector.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/occlusionculling.hpp>
@@ -1324,6 +1325,7 @@ namespace MWRender
                 result.mHit = true;
                 result.mHitPointWorld = intersection.getWorldIntersectPoint();
                 result.mHitNormalWorld = intersection.getWorldIntersectNormal();
+                result.mHitNormalWorld.normalize(); // of a scaled object it isn't
                 result.mRatio = static_cast<float>(intersection.ratio);
             }
         };
@@ -1422,10 +1424,13 @@ namespace MWRender
     }
 
     RenderingManager::RayResult RenderingManager::castRay(const osg::Vec3f& origin, const osg::Vec3f& dest,
-        bool ignorePlayer, bool ignoreActors, bool ignoreTerrain, std::span<const MWWorld::Ptr> ignoreList)
+        bool ignorePlayer, bool ignoreActors, bool ignoreTerrain, std::span<const MWWorld::Ptr> ignoreList,
+        bool drawnOnly)
     {
-        osg::ref_ptr<osgUtil::LineSegmentIntersector> intersector(
-            new osgUtil::LineSegmentIntersector(osgUtil::LineSegmentIntersector::MODEL, origin, dest));
+        constexpr auto frame = osgUtil::Intersector::MODEL;
+        osg::ref_ptr<osgUtil::LineSegmentIntersector> intersector(drawnOnly
+                ? new SceneUtil::DrawnFacesIntersector(frame, origin, dest)
+                : new osgUtil::LineSegmentIntersector(frame, origin, dest));
         intersector->setIntersectionLimit(osgUtil::LineSegmentIntersector::LIMIT_NEAREST);
 
         osg::ref_ptr<osgUtil::IntersectionVisitor> visitor
