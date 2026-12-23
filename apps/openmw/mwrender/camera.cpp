@@ -16,6 +16,7 @@
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
 
+#include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/movement.hpp"
 
 #include "../mwphysics/raycasting.hpp"
@@ -96,7 +97,13 @@ namespace MWRender
         osg::Matrix worldMat = osg::computeLocalToWorld(nodepaths[0]);
         osg::Vec3d res = worldMat.getTrans();
         if (mMode != Mode::FirstPerson)
-            res.z() += mHeight * mHeightScale;
+        {
+            float height = mHeight * mHeightScale;
+            if (!mTrackingPtr.isEmpty() && mTrackingPtr.getClass().isNpc()
+                && mTrackingPtr.getClass().getCreatureStats(mTrackingPtr).isCrouched())
+                height = 2 * MWBase::Environment::get().getWorld()->getHalfExtents(mTrackingPtr).z() - 13.f;
+            res.z() += height;
+        }
         return res;
     }
 

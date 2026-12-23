@@ -9,6 +9,7 @@
 #include <BulletCollision/CollisionDispatch/btCollisionWorld.h>
 #include <BulletCollision/CollisionDispatch/btDefaultCollisionConfiguration.h>
 #include <BulletCollision/CollisionShapes/btConeShape.h>
+#include <BulletCollision/CollisionShapes/btCylinderShape.h>
 #include <BulletCollision/CollisionShapes/btSphereShape.h>
 #include <BulletCollision/CollisionShapes/btStaticPlaneShape.h>
 
@@ -19,6 +20,7 @@
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadmgef.hpp>
+#include <components/esm3/loadrace.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/strings/conversion.hpp>
@@ -30,16 +32,22 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
+#include "../mwmechanics/aisequence.hpp"
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/movement.hpp"
+#include "../mwmechanics/npcstats.hpp"
+
+#include "../mwrender/animation.hpp"
 
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/esmstore.hpp"
+#include "../mwworld/inventorystore.hpp"
 #include "../mwworld/player.hpp"
 
 #include "../mwworld/class.hpp"
 
 #include "actor.hpp"
+#include "actorconvexcallback.hpp"
 #include "collisiontype.hpp"
 
 #include "closestnotmerayresultcallback.hpp"
@@ -650,6 +658,123 @@ namespace MWPhysics
         found->second->holdNextStep();
     }
 
+    namespace
+    {
+        using Stats = MWMechanics::CreatureStats;
+        using Posture = Stats::Posture;
+
+        bool isPursuingPlayer(const Stats& stats, const MWWorld::Ptr& ptr, const MWBase::World& game)
+        {
+            MWWorld::Ptr target;
+            if (!stats.getAiSequence().getCombatTarget(target) || target != game.getPlayerConstPtr())
+                return false;
+
+            const auto delta = target.getRefData().getPosition().asVec3() - ptr.getRefData().getPosition().asVec3();
+            return std::abs(delta.z()) <= 32 && delta.length2() <= 260 * 260;
+        }
+
+        Posture choosePosture(const Actor& actor, const Stats& stats, PhysicsTaskScheduler& scheduler,
+            const btCollisionWorld* world, const MWBase::World& game)
+        {
+            const auto ptr = actor.getPtr();
+            const auto current = stats.getPosture();
+            const bool player = ptr == game.getPlayerConstPtr();
+            if (!actor.getCollisionMode() || stats.isDead())
+                return Posture::Standing;
+            if (current == Posture::Standing && !(player ? stats.getStance(Stats::Stance_Sneak)
+                                                       : stats.getAiSequence().isInCombat()))
+                return Posture::Standing;
+
+            const auto* animation = game.getAnimation(ptr);
+            if (!animation || !animation->hasAnimation("idlesneakcrouch"))
+                return Posture::Standing;
+
+            const auto* race = MWBase::Environment::get().getESMStore()->get<ESM::Race>().find(ptr.get<ESM::NPC>()->mBase->mRace);
+            if ((race->mData.mFlags & ESM::Race::Beast) || ptr.getClass().getNpcStats(ptr).isWerewolf())
+                return Posture::Standing;
+
+            const bool onLand = !game.isSwimming(ptr) && !game.isFlying(ptr);
+            const bool sneaking = player && onLand && stats.getStance(Stats::Stance_Sneak)
+                && (actor.getOnGround() || stats.isCrouched());
+            const auto* body = actor.getCollisionObject();
+            const auto start = body->getWorldTransform();
+            const auto half = actor.getHalfExtents();
+            const float floor = start.getOrigin().z() - half.z();
+            const float height = 2 * actor.getOriginalHalfExtents().z() * ptr.getCellRef().getScale();
+            const float low = height * Stats::heightRatio(Posture::Crouching);
+            const float deep = height * Stats::heightRatio(Posture::Ducking);
+            const bool round = actor.getCollisionShapeType() == DetourNavigator::CollisionShapeType::Cylinder;
+            const auto canRiseTo = [&](float top) {
+                const float bottom = 2 * half.z();
+                const btVector3 size(half.x(), half.y(), (top - bottom) / 2);
+                auto head = start;
+                head.getOrigin().setZ(floor + bottom + size.z());
+                btCylinderShapeZ cylinder(size);
+                btBoxShape box(size);
+                btCollisionObject probe;
+                probe.setCollisionShape(round ? static_cast<btConvexShape*>(&cylinder) : &box);
+                probe.setWorldTransform(head);
+                ContactTestResultCallback contacts(&probe);
+                contacts.m_collisionFilterGroup = CollisionType_Actor;
+                contacts.m_collisionFilterMask = CollisionType_Default;
+                scheduler.contactTest(&probe, contacts);
+                return std::ranges::none_of(contacts.mResult, [&](const auto& c) { return c.mObject != ptr; });
+            };
+
+            Posture required = Posture::Standing;
+            if (current == Posture::Crawling && !canRiseTo(deep))
+                return Posture::Crawling;
+            if ((current == Posture::Crawling || current == Posture::Ducking) && !canRiseTo(low))
+                required = Posture::Ducking;
+            else if (sneaking || (stats.isCrouched() && !canRiseTo(height)))
+                required = Posture::Crouching;
+            if (!onLand || !actor.getOnGround() || stats.getKnockedDown())
+                return required;
+            if (player ? !sneaking : !isPursuingPlayer(stats, ptr, game))
+                return required;
+
+            const auto velocity = actor.getQueuedVelocity();
+            osg::Vec3f direction(velocity.x(), velocity.y(), 0);
+            if (direction.normalize() < 1.f)
+                return required;
+            const auto yaw = ptr.getRefData().getPosition().rot[2];
+            const auto ahead = Misc::Convert::toBullet(osg::Quat(-yaw, osg::Vec3f(0, 0, 1)) * direction * 38.f);
+            const auto fits = [&](float top) {
+                const btVector3 size(half.x(), half.y(), (top - 2) / 2);
+                auto from = start;
+                from.getOrigin().setZ(floor + size.z() + 2);
+                auto to = from;
+                to.getOrigin() += ahead;
+                btCylinderShapeZ cylinder(size);
+                btBoxShape box(size);
+                ActorConvexCallback hit(body, -ahead, 0, world);
+                hit.m_collisionFilterGroup = CollisionType_Actor;
+                hit.m_collisionFilterMask = CollisionType_World;
+                scheduler.convexSweepTest(round ? static_cast<btConvexShape*>(&cylinder) : &box, from, to, hit);
+                return !hit.hasHit();
+            };
+
+            if (required == Posture::Standing && fits(height))
+                return required;
+            if (required != Posture::Ducking && fits(low))
+                return Posture::Crouching;
+            if (!animation->hasAnimation("idlesneakdeep"))
+                return required;
+            if (fits(deep))
+                return Posture::Ducking;
+            if (!player || stats.getDrawState() != MWMechanics::DrawState::Nothing
+                || !animation->hasAnimation("idlesneakcrawl"))
+                return required;
+            const auto& inventory = ptr.getClass().getInventoryStore(ptr);
+            const auto left = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+            if (left != inventory.end() && left->getType() == ESM::Light::sRecordId)
+                return required;
+            if (fits(height * Stats::heightRatio(Posture::Crawling)))
+                return Posture::Crawling;
+            return required;
+        }
+    }
+
     void PhysicsSystem::prepareSimulation(bool willSimulate, std::vector<Simulation>& simulations)
     {
         assert(simulations.empty());
@@ -686,6 +811,18 @@ namespace MWPhysics
             const bool godmode = isPlayer && world->getGodModeState();
             const bool inert = stats.isDead()
                 || (!godmode && stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Paralyze).getModifier() > 0);
+
+            if (ptr.getClass().isNpc())
+            {
+                auto& npc = ptr.getClass().getCreatureStats(ptr);
+                const auto posture = choosePosture(*physicActor, npc, *mTaskScheduler, mCollisionWorld.get(), *world);
+                if (posture != npc.getPosture())
+                {
+                    npc.setPosture(posture);
+                    physicActor->updateScale();
+                    mTaskScheduler->updateSingleAabb(physicActor, true);
+                }
+            }
 
             simulations.emplace_back(ActorSimulation{
                 physicActor, ActorFrameData{ *physicActor, inert, waterCollision, slowFall, waterlevel, isPlayer } });

@@ -3935,8 +3935,9 @@ namespace MWWorld
             return DetourNavigator::AgentBounds{ Settings::game().mActorCollisionShapeType,
                 Settings::game().mDefaultActorPathfindHalfExtents };
         else
+            // Paths are for a standing body: the navigator has no mesh for each height an actor can crouch to.
             return DetourNavigator::AgentBounds{ physicsActor->getCollisionShapeType(),
-                physicsActor->getHalfExtents() };
+                physicsActor->getStandingHalfExtents() };
     }
 
     bool World::hasCollisionWithDoor(

@@ -233,6 +233,27 @@ namespace MWMechanics
 
         std::multimap<ESM::RefId, ESM::RefNum>& getSummonedCreatureMap(); // <Effect, summoned creature>
 
+        enum class Posture : unsigned { Standing = 0, Crouching = 64, Ducking = 128, Crawling = 192 };
+
+        static constexpr float heightRatio(Posture posture)
+        {
+            if (posture == Posture::Crawling)
+                return 60.f / 130.f;
+            if (posture == Posture::Ducking)
+                return 84.f / 130.f;
+            return posture == Posture::Crouching ? 96.f / 130.f : 1.f;
+        }
+
+        static constexpr unsigned sPostureMask = static_cast<unsigned>(Posture::Crouching)
+            | static_cast<unsigned>(Posture::Ducking);
+
+        Posture getPosture() const { return static_cast<Posture>(mMovementFlags & sPostureMask); }
+        bool isCrouched() const { return getPosture() != Posture::Standing; }
+        void setPosture(Posture posture)
+        {
+            mMovementFlags = (mMovementFlags & ~sPostureMask) | static_cast<unsigned>(posture);
+        }
+
         enum Flag
         {
             Flag_ForceRun = 1,

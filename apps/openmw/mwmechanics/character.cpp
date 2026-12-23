@@ -22,6 +22,7 @@
 #include <array>
 
 #include <components/esm/records.hpp>
+#include <components/misc/constants.hpp>
 #include <components/misc/mathutil.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
@@ -40,6 +41,9 @@
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
+
+#include "../mwphysics/constants.hpp"
+#include "../mwphysics/raycasting.hpp"
 
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
@@ -646,9 +650,34 @@ namespace MWMechanics
         return groupName;
     }
 
+    namespace
+    {
+        std::string_view postureSuffix(const MWWorld::Ptr& ptr, CharacterState state)
+        {
+            if (state != CharState_IdleSneak && (state < CharState_SneakForward || state > CharState_SneakRight))
+                return {};
+            const auto posture = ptr.getClass().getCreatureStats(ptr).getPosture();
+            if (posture == CreatureStats::Posture::Crawling)
+                return "crawl";
+            if (posture == CreatureStats::Posture::Ducking)
+                return "deep";
+            if (posture == CreatureStats::Posture::Crouching)
+                return "crouch";
+            return {};
+        }
+
+        bool matchesPosture(std::string_view group, std::string_view suffix)
+        {
+            if (!suffix.empty())
+                return group.ends_with(suffix);
+            return !group.ends_with("deep") && !group.ends_with("crawl") && !group.ends_with("crouch");
+        }
+    }
+
     void CharacterController::refreshMovementAnims(CharacterState movement, bool force)
     {
-        if (movement == mMovementState && !force)
+        const auto suffix = postureSuffix(mPtr, movement);
+        if (movement == mMovementState && !force && matchesPosture(mCurrentMovement, suffix))
             return;
 
         std::string_view movementAnimGroup = movementStateToAnimGroup(movement);
@@ -717,9 +746,21 @@ namespace MWMechanics
             }
         }
 
-        // If we're playing the same animation, start it from the point it ended
+        const bool sameStride = mCurrentMovement == movementAnimName
+            || (!suffix.empty() && mCurrentMovement.starts_with(movementAnimGroup));
+        if (!suffix.empty())
+        {
+            movementAnimName += suffix;
+            if (!mAnimation->hasAnimation(movementAnimName))
+            {
+                movementAnimName = movementAnimGroup;
+                movementAnimName += suffix;
+                movemask = MWRender::BlendMask_LowerBody;
+            }
+        }
+
         float startpoint = 0.f;
-        if (!mCurrentMovement.empty() && movementAnimName == mCurrentMovement)
+        if (!mCurrentMovement.empty() && sameStride)
             mAnimation->getInfo(mCurrentMovement, &startpoint);
 
         mMovementAnimationHasMovement = true;
@@ -780,12 +821,15 @@ namespace MWMechanics
             return;
         }
 
-        if (!force && idle == mIdleState && (mAnimation->isPlaying(mCurrentIdle) || !mAnimQueue.empty()))
+        const auto suffix = postureSuffix(mPtr, idle);
+        if (!force && idle == mIdleState && matchesPosture(mCurrentIdle, suffix)
+            && (mAnimation->isPlaying(mCurrentIdle) || !mAnimQueue.empty()))
             return;
 
         mIdleState = idle;
 
         std::string idleGroup = idleStateToAnimGroup(mIdleState);
+        idleGroup += suffix;
         if (idleGroup.empty())
         {
             resetCurrentIdleState();
@@ -831,7 +875,7 @@ namespace MWMechanics
         float startPoint = 0.f;
         // There is no need to restart anim if the new and old anims are the same.
         // Just update the number of loops.
-        if (mCurrentIdle == idleGroup)
+        if (mCurrentIdle == idleGroup || (idle == CharState_IdleSneak && mCurrentIdle.starts_with("idlesneak")))
             mAnimation->getInfo(mCurrentIdle, &startPoint);
 
         clearStateAnimation(mCurrentIdle);
@@ -2020,6 +2064,32 @@ namespace MWMechanics
         }
     }
 
+    namespace
+    {
+        bool runsIntoWall(const MWBase::World& world, const MWWorld::Ptr& ptr, const osg::Vec3f& movement, CreatureStats::Posture posture)
+        {
+            const auto& position = ptr.getRefData().getPosition();
+            const auto heading = Misc::rotateVec2f(osg::Vec2f(movement.x(), movement.y()), -position.rot[2]);
+            const osg::Vec3f direction(heading.x(), heading.y(), 0);
+            const auto half = world.getHalfExtents(ptr);
+            const float radius = half.x();
+            const float low = 2 * half.z() * CreatureStats::heightRatio(CreatureStats::Posture::Ducking)
+                / CreatureStats::heightRatio(posture);
+            // The flat top of a crouched cylinder can catch a lip that a round probe misses.
+            const auto head = position.asVec3() + osg::Vec3f(0, 0, low);
+            const auto* rays = world.getRayCasting();
+            const auto lip = rays->castRay(head, head + direction * (radius + 2 * MWPhysics::sGroundOffset),
+                MWPhysics::CollisionType_World);
+            if (lip.mHit && lip.mHitNormal * direction < -0.5f)
+                return true;
+
+            const auto from = position.asVec3() + osg::Vec3f(0, 0, Constants::sStepSizeUp + radius);
+            const auto hit = rays->castSphere(from, from + direction * radius, radius,
+                MWPhysics::CollisionType_World, MWPhysics::CollisionType_Actor);
+            return hit.mHit && hit.mHitNormal * direction < -0.5f;
+        }
+    }
+
     void CharacterController::update(float duration)
     {
         if (!mAnimation)
@@ -2069,8 +2139,10 @@ namespace MWMechanics
             bool flying = world->isFlying(mPtr);
             bool solid = world->isActorCollisionEnabled(mPtr);
             // Can't run and sneak while flying (see speed formula in Npc/Creature::getSpeed)
-            bool sneak
-                = cls.getCreatureStats(mPtr).getStance(MWMechanics::CreatureStats::Stance_Sneak) && !flying && !inwater;
+            const auto& posture = cls.getCreatureStats(mPtr);
+            const bool sneak = (posture.getStance(CreatureStats::Stance_Sneak)
+                                   || posture.isCrouched())
+                && !flying && !inwater;
             bool isrunning = cls.getCreatureStats(mPtr).getStance(MWMechanics::CreatureStats::Stance_Run) && !flying;
             CreatureStats& stats = cls.getCreatureStats(mPtr);
             Movement& movementSettings = cls.getMovementSettings(mPtr);
@@ -2198,6 +2270,15 @@ namespace MWMechanics
                 mAnimation->setUpperBodyYawRadians(stats.getSideMovementAngle() / 4);
             if (smoothMovement && !isPlayer && !inwater && !creatureTurns)
                 mAnimation->setUpperBodyYawRadians(mAnimation->getUpperBodyYawRadians() + mAnimation->getHeadYaw() / 2);
+
+            // ObstacleCheck needs the requested speed to time the AI's sidestep when blocked.
+            if (!isPlayer && cls.isNpc() && onground && solid && !inwater && !flying && vec.z() == 0.f
+                && movementSettings.mSpeedFactor > 0 && stats.getAiSequence().isInCombat()
+                && runsIntoWall(*world, mPtr, vec, stats.getPosture()))
+            {
+                vec.set(0, 0, 0);
+                isMoving = false;
+            }
 
             speed = cls.getCurrentSpeed(mPtr);
             // A creature with its own side-step clips steps sideways at their pace: side-steps cover less ground per
@@ -2483,7 +2564,17 @@ namespace MWMechanics
             if (!mSkipAnim)
             {
                 refreshCurrentAnims(idlestate, movestate, jumpstate, updateWeaponState());
-                updateIdleStormState(inwater);
+                const bool duck = idlestate == CharState_IdleSneak
+                    && stats.getPosture() == CreatureStats::Posture::Ducking;
+                updateIdleStormState(inwater || duck || stats.getPosture() == CreatureStats::Posture::Crawling);
+                const bool brace = duck && movestate == CharState_SneakForward && mUpperBodyState == UpperBodyState::None
+                    && stats.getDrawState() == DrawState::Nothing && !mAnimation->isPlaying("torch")
+                    && !isScriptedAnimPlaying() && mCurrentHit.empty() && !stats.getKnockedDown();
+                if (brace && !mAnimation->isPlaying("duckbrace") && mAnimation->hasAnimation("duckbrace"))
+                    playBlendedAnimation("duckbrace", Priority_Storm, MWRender::BlendMask_RightArm, true,
+                        1.f, "start", "stop", 0.f, std::numeric_limits<uint32_t>::max(), true);
+                else if (!brace && mAnimation->isPlaying("duckbrace"))
+                    mAnimation->disable("duckbrace");
             }
 
             if (isTurning())

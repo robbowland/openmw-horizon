@@ -482,7 +482,9 @@ namespace MWWorld
         }
 
         // Sink the camera while sneaking
-        bool sneaking = playerClass.getCreatureStats(player).getStance(MWMechanics::CreatureStats::Stance_Sneak);
+        const auto& stats = playerClass.getCreatureStats(player);
+        const bool sneaking = stats.getStance(MWMechanics::CreatureStats::Stance_Sneak)
+            || stats.isCrouched();
         bool swimming = world->isSwimming(player);
         bool flying = world->isFlying(player);
 

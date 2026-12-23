@@ -889,7 +889,8 @@ namespace MWClass
         }
         else if (world->isSwimming(ptr))
             moveSpeed = getSwimSpeed(ptr);
-        else if (running && !MWBase::Environment::get().getMechanicsManager()->isSneaking(ptr))
+        else if (running && !stats.isCrouched()
+            && !MWBase::Environment::get().getMechanicsManager()->isSneaking(ptr))
             moveSpeed = getRunSpeed(ptr);
         else
             moveSpeed = getWalkSpeed(ptr);
@@ -1366,7 +1367,8 @@ namespace MWClass
         const GMST& gmst = getGmst();
         const MWMechanics::NpcStats& stats = getNpcStats(ptr);
         const float normalizedEncumbrance = getNormalizedEncumbrance(ptr);
-        const bool sneaking = MWBase::Environment::get().getMechanicsManager()->isSneaking(ptr);
+        const bool sneaking = stats.isCrouched()
+            || MWBase::Environment::get().getMechanicsManager()->isSneaking(ptr);
 
         float walkSpeed = gmst.fMinWalkSpeed->mValue.getFloat()
             + 0.01f * stats.getAttribute(ESM::Attribute::Speed).getModified()
@@ -1376,6 +1378,8 @@ namespace MWClass
         if (sneaking)
             walkSpeed *= gmst.fSneakSpeedMultiplier->mValue.getFloat();
 
+        if (stats.getPosture() == MWMechanics::CreatureStats::Posture::Crawling)
+            return std::min(walkSpeed * 0.4f, 42.f);
         return walkSpeed;
     }
 
