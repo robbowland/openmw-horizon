@@ -107,6 +107,7 @@ Engine handler is a function defined by a script, that can be called by the engi
     - | Called on an actor in every frame of a swing in which its weapon cuts
       | into a wall, a rock, a door or the ground, with no body in front.
       | ``contact`` has ``type`` (one of ``I.Combat.ATTACK_TYPES``),
+      | ``group`` (the animation group that times the swing),
       | ``hitObject`` (nil for terrain), ``hitPos``, ``hitNormal``,
       | ``along`` (where on the weapon: 0 at the grip, 1 at the tip) and
       | ``motion`` (the way that spot of the weapon goes, unit length).

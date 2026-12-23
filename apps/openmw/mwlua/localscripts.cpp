@@ -260,6 +260,7 @@ namespace MWLua
             if (contact.mObject.isSet())
                 options["hitObject"] = LObject(contact.mObject);
             options["type"] = contact.mAttackType;
+            options["group"] = contact.mGroup;
             options["hitPos"] = contact.mPosition;
             options["hitNormal"] = contact.mNormal;
             options["along"] = contact.mAlong;

@@ -1320,9 +1320,19 @@ namespace MWMechanics
         mReadyToHit = true;
     }
 
+    void CharacterController::loseSwing()
+    {
+        if (mUpperBodyState != UpperBodyState::AttackRelease)
+            return;
+        mReadyToHit = false;
+        mUpperBodyState = UpperBodyState::AttackEnd;
+    }
+
     void CharacterController::followWeapon()
     {
-        const bool swinging = mAttackType != "shoot"
+        const float windUp = calculateWindUp();
+        const bool woundUp = windUp < 0.f || windUp >= 1.f; // a quick blow is released before that
+        const bool swinging = mAttackType != "shoot" && woundUp
             && (mUpperBodyState == UpperBodyState::AttackRelease || mUpperBodyState == UpperBodyState::AttackEnd);
         const std::optional<WeaponLine> line = swinging ? mAnimation->getWeaponLine() : std::nullopt;
         if (!line)
@@ -1336,7 +1346,7 @@ namespace MWMechanics
             const int type = mAttackType == "chop" ? ESM::Weapon::AT_Chop
                 : mAttackType == "slash"           ? ESM::Weapon::AT_Slash
                                                    : ESM::Weapon::AT_Thrust;
-            MWBase::Environment::get().getLuaManager()->weaponContact(mPtr, type, *contact);
+            MWBase::Environment::get().getLuaManager()->weaponContact(mPtr, type, mCurrentWeapon, *contact);
         }
     }
 

@@ -291,8 +291,9 @@ namespace MWMechanics
 
         void update(float duration);
 
-        /// Makes the swing that is on its way hit nothing. It ends when it would have.
-        void loseSwing() { mReadyToHit = false; }
+        /// Makes the swing that is on its way hit nothing. It has no follow-through: the attack ends with the clip that
+        /// plays now, which would have led up to the hit.
+        void loseSwing();
 
         bool onOpen() const;
         void onClose() const;

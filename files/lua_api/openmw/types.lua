@@ -171,7 +171,9 @@
 
 ---
 -- Makes the swing that is on its way hit nothing, as when the weapon met a wall first (see the engine handler
--- `onWeaponContact`). It ends when it would have. Does nothing before the weapon is released or after the hit.
+-- `onWeaponContact`). Such a swing has no follow-through: the attack ends as soon as the weapon group's clip reaches the
+-- hit or is cancelled, so a script that slows or turns that clip decides how long the attack still takes.
+-- Does nothing before the weapon is released or after the hit.
 -- Available in local scripts. Can only be used on self.
 -- @function [parent=#Actor] loseSwing
 -- @param openmw.core#GameObject actor

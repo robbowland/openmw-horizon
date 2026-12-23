@@ -58,6 +58,7 @@ namespace MWLua
         {
             ESM::RefNum mActor;
             int mAttackType;
+            std::string mGroup;
             ESM::RefNum mObject;
             glm::vec3 mPosition;
             glm::vec3 mNormal;
