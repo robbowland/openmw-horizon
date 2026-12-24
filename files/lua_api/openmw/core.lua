@@ -304,7 +304,7 @@
 -- money:split(50):moveInto(types.Container.content(cont))
 
 ---
--- The axis aligned bounding box in world coordinates.
+-- The axis aligned bounding box in world coordinates; an empty one at the object's position if the object draws nothing.
 -- @function [parent=#GameObject] getBoundingBox
 -- @param self
 -- @return openmw.util#Box

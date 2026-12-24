@@ -5,6 +5,7 @@
 #include <components/lua/luastate.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
+#include <components/misc/finitevalues.hpp>
 #include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -161,8 +162,8 @@ namespace MWLua
             //       and use this callback from the main thread at the beginning of the next frame processing.
             rayCasting->asyncCastRay(callback, from, to, ignore, std::vector<MWWorld::Ptr>(), collisionType);
         };*/
-        api["castRenderingRay"] = [manager = context.mLuaManager](const glm::vec3& fromIn, const glm::vec3& toIn,
-                                      const sol::optional<sol::table>& options) {
+        api["castRenderingRay"] = [manager = context.mLuaManager](const Misc::FiniteVec3f& fromIn,
+                                      const Misc::FiniteVec3f& toIn, const sol::optional<sol::table>& options) {
             const osg::Vec3f from = Misc::Convert::toOsg(fromIn);
             const osg::Vec3f to = Misc::Convert::toOsg(toIn);
             if (!manager->isProcessingInputEvents())
@@ -185,8 +186,8 @@ namespace MWLua
                 res, from, to, false, false, false, ignore, drawnOnly);
             return res;
         };
-        api["asyncCastRenderingRay"] = [context](const sol::table& callback, const glm::vec3& fromIn,
-                                           const glm::vec3& toIn, const sol::optional<sol::table>& options) {
+        api["asyncCastRenderingRay"] = [context](const sol::table& callback, const Misc::FiniteVec3f& fromIn,
+                                           const Misc::FiniteVec3f& toIn, const sol::optional<sol::table>& options) {
             const osg::Vec3f from = Misc::Convert::toOsg(fromIn);
             const osg::Vec3f to = Misc::Convert::toOsg(toIn);
             std::vector<MWWorld::Ptr> ignore;

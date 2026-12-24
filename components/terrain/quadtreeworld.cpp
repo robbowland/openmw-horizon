@@ -465,6 +465,8 @@ namespace Terrain
         osg::Object* viewer = isCullVisitor ? static_cast<osgUtil::CullVisitor*>(&nv)->getCurrentCamera() : nullptr;
         bool needsUpdate = true;
         osg::Vec3f viewPoint = viewer ? nv.getViewPoint() : nv.getEyePoint();
+        if (viewPoint.isNaN()) // it would be at no distance from every cell, and each would be built at its finest
+            return;
         ViewData* vd = mViewDataMap->getViewData(viewer, viewPoint, mActiveGrid, needsUpdate);
         if (needsUpdate)
         {

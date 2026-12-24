@@ -348,6 +348,8 @@ namespace MWLua
                 MWRender::RenderingManager* renderingManager
                     = MWBase::Environment::get().getWorld()->getRenderingManager();
                 osg::BoundingBox bb = renderingManager->getCullSafeBoundingBox(o.ptr());
+                if (!bb.valid()) // it draws nothing
+                    bb.expandBy(o.ptr().getRefData().getPosition().asVec3());
                 const glm::vec3 center = Misc::Convert::toGlm(bb.center());
                 const glm::vec3 halfSize = Misc::Convert::toGlm(bb._max) - center;
                 return LuaUtil::Box{ center, halfSize };
