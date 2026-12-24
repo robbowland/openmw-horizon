@@ -1548,7 +1548,7 @@ namespace MWRender
 
     void ActorAnimation::updateSlopePose(float duration)
     {
-        if (!mSlopeTransform)
+        if (!mSlopeTransform || mFalling) // a body that falls finds the ground by itself
             return;
         const bool dead = mPtr.getClass().getCreatureStats(mPtr).isDead();
         if (!dead && !mSlopeAliveEligible)
