@@ -3183,15 +3183,16 @@ namespace MWWorld
 
         if (result.mHit)
         {
-            MWMechanics::projectileHit(
-                actor, result.mHitObject, bow, projectile, result.mHitPos, attackStrength, attackWindUp);
+            MWMechanics::projectileHit(actor, result.mHitObject, bow, projectile, result.mHitPos,
+                worldPos - sourcePos, attackStrength, attackWindUp);
             return;
         }
 
         // Bail out if the launch position is underwater
         if (isUnderwater(MWMechanics::getPlayer().getCell(), worldPos))
         {
-            MWMechanics::projectileHit(actor, Ptr(), bow, projectile, worldPos, attackStrength, attackWindUp);
+            MWMechanics::projectileHit(
+                actor, Ptr(), bow, projectile, worldPos, worldPos - sourcePos, attackStrength, attackWindUp);
             mRendering->emitWaterRipple(worldPos);
             return;
         }

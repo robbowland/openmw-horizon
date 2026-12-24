@@ -1373,9 +1373,8 @@ namespace MWRender
                 step.z() = 0.f;
                 const float speed = duration > 0.f && !moved ? step.length() / duration : 1e6f;
                 mFootIkAnkleWorld[i] = ankle;
-                const float still
-                    = 1.f - std::clamp((speed - 60.f * scale) / (100.f * scale), 0.f, 1.f);
-                const float plant = planted[i] * still;
+                const float rest = 1.f - std::clamp((speed - 60.f * scale) / (100.f * scale), 0.f, 1.f);
+                const float plant = planted[i] * rest;
                 mFootIkPlantTime[i] = plant > 0.9f ? mFootIkPlantTime[i] + duration : 0.f;
                 if (moved)
                     mFootIkLocked[i] = 0;

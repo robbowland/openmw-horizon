@@ -20,6 +20,8 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwrender/animation.hpp"
+
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/globals.hpp"
@@ -46,6 +48,26 @@ namespace
 
 namespace MWMechanics
 {
+    namespace
+    {
+        /// A projectile stops at the box round an actor. This follows its flight on to the body inside.
+        BlowSpot findProjectileBlow(const MWWorld::Ptr& target, const osg::Vec3f& position, const osg::Vec3f& velocity)
+        {
+            constexpr float boxDepth = 80.f;
+
+            osg::Vec3f direction = velocity;
+            direction.normalize();
+            BlowSpot spot{ position, direction, {} };
+            if (target.isEmpty() || !target.getClass().isActor())
+                return spot;
+            const MWRender::Animation* const animation = MWBase::Environment::get().getWorld()->getAnimation(target);
+            if (animation == nullptr)
+                return spot;
+            const osg::Vec3f behind = position + direction * boxDepth;
+            const std::array flight{ WeaponLine{ position, position }, WeaponLine{ behind, behind } };
+            return findBlowSpot(flight, animation->getBodyParts()).value_or(spot);
+        }
+    }
 
     bool applyOnStrikeEnchantment(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, const MWWorld::Ptr& object,
         const osg::Vec3f& hitPosition, const bool fromProjectile)
@@ -223,8 +245,10 @@ namespace MWMechanics
     }
 
     void projectileHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, MWWorld::Ptr weapon,
-        const MWWorld::Ptr& projectile, const BlowSpot& spot, float attackStrength, float attackWindUp)
+        const MWWorld::Ptr& projectile, const osg::Vec3f& hitPosition, const osg::Vec3f& flight, float attackStrength,
+        float attackWindUp)
     {
+        const BlowSpot spot = findProjectileBlow(victim, hitPosition, flight);
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const MWWorld::Store<ESM::GameSetting>& gmst = world->getStore().get<ESM::GameSetting>();
 
@@ -245,8 +269,7 @@ namespace MWMechanics
             if (Misc::Rng::roll0to99(world->getPrng()) >= getHitChance(attacker, victim, skillValue))
             {
                 MWBase::Environment::get().getLuaManager()->onHit(attacker, victim, weapon, projectile, 0,
-                    attackStrength, attackWindUp, damage, false, spot, false,
-                    MWMechanics::DamageSourceType::Ranged);
+                    attackStrength, attackWindUp, damage, false, spot, false, MWMechanics::DamageSourceType::Ranged);
                 MWMechanics::reduceWeaponCondition(damage, false, weapon, attacker);
                 return;
             }

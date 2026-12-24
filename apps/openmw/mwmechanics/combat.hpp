@@ -15,8 +15,6 @@ namespace MWWorld
 
 namespace MWMechanics
 {
-    struct BlowSpot;
-
 
     bool applyOnStrikeEnchantment(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, const MWWorld::Ptr& object,
         const osg::Vec3f& hitPosition, const bool fromProjectile = false);
@@ -34,9 +32,11 @@ namespace MWMechanics
     void applyWerewolfDamageMult(const MWWorld::Ptr& actor, const MWWorld::Ptr& weapon, float& damage);
 
     /// @note for a thrown weapon, \a weapon == \a projectile, for bows/crossbows, \a projectile is the arrow/bolt
+    /// @param flight the way the projectile goes, of any length
     /// @note \a victim may be empty (e.g. for a hit on terrain), a non-actor (environment objects) or an actor
     void projectileHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, MWWorld::Ptr weapon,
-        const MWWorld::Ptr& projectile, const BlowSpot& spot, float attackStrength, float attackWindUp);
+        const MWWorld::Ptr& projectile, const osg::Vec3f& hitPosition, const osg::Vec3f& flight, float attackStrength,
+        float attackWindUp);
 
     /// Get the chance (in percent) for \a attacker to successfully hit \a victim with a given weapon skill value
     float getHitChance(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, int skillValue);

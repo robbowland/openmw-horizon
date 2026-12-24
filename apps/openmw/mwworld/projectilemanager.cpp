@@ -1,6 +1,5 @@
 #include "projectilemanager.hpp"
 
-#include <array>
 #include <iomanip>
 #include <cstdlib>
 #include <memory>
@@ -51,7 +50,6 @@
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/aisequence.hpp"
-#include "../mwmechanics/blow.hpp"
 #include "../mwmechanics/combat.hpp"
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/spellcasting.hpp"
@@ -119,25 +117,6 @@ namespace
             predicted = target.mPosition + leadVelocity * flightTime;
         }
         return predicted;
-    }
-
-    /// A projectile stops at the box round an actor. This follows its flight on to the body inside.
-    MWMechanics::BlowSpot findProjectileBlow(
-        const MWWorld::Ptr& target, const osg::Vec3f& position, const osg::Vec3f& velocity)
-    {
-        constexpr float boxDepth = 80.f;
-
-        osg::Vec3f direction = velocity;
-        direction.normalize();
-        MWMechanics::BlowSpot spot{ position, direction, {} };
-        if (target.isEmpty() || !target.getClass().isActor())
-            return spot;
-        const MWRender::Animation* const animation = MWBase::Environment::get().getWorld()->getAnimation(target);
-        if (animation == nullptr)
-            return spot;
-        const osg::Vec3f behind = position + direction * boxDepth;
-        const std::array flight{ MWMechanics::WeaponLine{ position, position }, MWMechanics::WeaponLine{ behind, behind } };
-        return MWMechanics::findBlowSpot(flight, animation->getBodyParts()).value_or(spot);
     }
 
     ESM::EffectList getMagicBoltData(std::vector<ESM::RefId>& projectileIDs, std::set<ESM::RefId>& sounds, float& speed,
@@ -727,9 +706,8 @@ namespace MWWorld
             if (projectile->getHitWater())
                 mRendering->emitWaterRipple(hitPosition);
 
-            MWMechanics::projectileHit(caster, target, bow, projectileRef.getPtr(),
-                findProjectileBlow(target, hitPosition, projectileState.mVelocity),
-                projectileState.mAttackStrength, projectileState.mAttackWindUp);
+            MWMechanics::projectileHit(caster, target, bow, projectileRef.getPtr(), hitPosition,
+                projectileState.mVelocity, projectileState.mAttackStrength, projectileState.mAttackWindUp);
             projectileState.mToDelete = true;
         }
 
