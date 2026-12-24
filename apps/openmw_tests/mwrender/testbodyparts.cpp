@@ -59,6 +59,22 @@ namespace
         EXPECT_NEAR(head->mTo.z() - head->mFrom.z(), 8, 1e-3) << "the head goes on above its bone";
     }
 
+    TEST(MWRenderBodyPartsTest, whatModsHangOnASkeletonHasNoFlesh)
+    {
+        Skeleton person;
+        auto* chest = person.add("Bip01 Spine2", nullptr, { 0, 0, 100 });
+        person.add("Bip01 Neck", chest, { 0, 0, 10 });
+        auto* pack = person.add("Bip01 backpackWE", chest, { 0, 0, -113 });
+        pack->setDescriptions({ "CustomBone" });
+        person.add("Bip01 strap", pack, { 0, 0, 5 });
+
+        const auto parts = person.find();
+
+        ASSERT_EQ(parts.size(), 2);
+        EXPECT_TRUE(get(parts, "Bip01 Neck"));
+        EXPECT_FLOAT_EQ(get(parts, "Bip01 Spine2")->mTo.z(), 110);
+    }
+
     TEST(MWRenderBodyPartsTest, aCreatureTwiceAsLargeHasTwiceTheFlesh)
     {
         Skeleton guar;

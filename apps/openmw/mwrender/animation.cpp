@@ -2352,12 +2352,19 @@ namespace MWRender
         return osg::computeLocalToWorld(node->getParentalNodePaths()[0]);
     }
 
+    std::vector<std::pair<std::string_view, const osg::Node*>> Animation::getBones() const
+    {
+        const bool tailless = !hasTail();
+        std::vector<std::pair<std::string_view, const osg::Node*>> bones;
+        for (const auto& [name, node] : getNodeMap())
+            if (!tailless || !Misc::StringUtils::ciStartsWith(name, "Bip01 Tail"))
+                bones.emplace_back(name, node.get());
+        return bones;
+    }
+
     std::vector<MWMechanics::BodyPart> Animation::getBodyParts() const
     {
-        std::vector<std::pair<std::string_view, const osg::Node*>> nodes;
-        for (const auto& [name, node] : getNodeMap())
-            nodes.emplace_back(name, node.get());
-        return findBodyParts(nodes);
+        return findBodyParts(getBones());
     }
 
     std::optional<osg::Matrixf> Animation::getHeadWorldTransform() const

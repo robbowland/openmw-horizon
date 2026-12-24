@@ -1459,6 +1459,12 @@ namespace MWRender
     typedef std::map<std::pair<ESM::RefId, int>, std::vector<const ESM::BodyPart*>> RaceMapping;
     static RaceMapping sRaceMapping;
 
+    bool NpcAnimation::hasTail() const
+    {
+        const ESM::Race* race = MWBase::Environment::get().getESMStore()->get<ESM::Race>().find(mNpc->mRace);
+        return (race->mData.mFlags & ESM::Race::Beast) != 0 || mNpcType == Type_Werewolf;
+    }
+
     const std::vector<const ESM::BodyPart*>& NpcAnimation::getBodyParts(
         const ESM::RefId& race, bool female, bool firstPerson, bool werewolf)
     {

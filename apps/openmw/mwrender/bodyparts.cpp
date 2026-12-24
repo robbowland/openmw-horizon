@@ -10,6 +10,7 @@
 #include <osg/Transform>
 
 #include <components/misc/strings/algorithm.hpp>
+#include <components/sceneutil/util.hpp>
 
 namespace MWRender
 {
@@ -62,6 +63,13 @@ namespace MWRender
             return std::ranges::none_of(others, [&](std::string_view other) { return contains(name, other); });
         }
 
+        /// A bone that a mod hangs on every skeleton holds a sheath, a pack or a ring, or only guides an animation.
+        bool isAddedByMod(const osg::Node& node)
+        {
+            return SceneUtil::hasUserDescription(&node, "CustomBone")
+                || (node.getNumParents() != 0 && isAddedByMod(*node.getParent(0)));
+        }
+
         float getGirth(std::string_view bone, float length, float size)
         {
             for (const auto& [name, girth] : sGirths)
@@ -77,7 +85,7 @@ namespace MWRender
         const bool biped = std::ranges::any_of(nodes, [](const auto& node) { return isBiped(node.first); });
         std::map<const osg::Node*, Joint> joints;
         for (const auto& [name, node] : nodes)
-            if (isJoint(name, biped))
+            if (isJoint(name, biped) && !isAddedByMod(*node))
                 joints.emplace(
                     node, Joint{ name, osg::computeLocalToWorld(node->getParentalNodePaths()[0]).getTrans() });
 

@@ -29,6 +29,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace ESM
@@ -596,6 +597,9 @@ namespace MWRender
         /// Return the world transform of the node with the specified name, or nothing if not existing.
         std::optional<osg::Matrixf> getNodeWorldTransform(std::string_view name) const;
 
+        /// The bones that can have flesh on them, by name.
+        std::vector<std::pair<std::string_view, const osg::Node*>> getBones() const;
+
         /// Where the parts of the body are, and how thick.
         std::vector<MWMechanics::BodyPart> getBodyParts() const;
 
@@ -609,6 +613,8 @@ namespace MWRender
         void setPlayScriptedOnly(bool playScriptedOnly) { mPlayScriptedOnly = playScriptedOnly; }
 
         virtual bool useShieldAnimations() const { return false; }
+        /// Whether the bones of a tail on the skeleton have a tail round them.
+        virtual bool hasTail() const { return true; }
         virtual bool getWeaponsShown() const { return false; }
         virtual void showWeapons(bool showWeapon) {}
 
