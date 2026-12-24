@@ -6,7 +6,7 @@
 
 #include <osg/FrameStamp>
 #include <osg/MatrixTransform>
-#include <osg/NodeVisitor>
+#include <osgUtil/UpdateVisitor>
 
 #include <gtest/gtest.h>
 
@@ -67,7 +67,7 @@ namespace
 
         void live(float seconds)
         {
-            osg::NodeVisitor visitor(osg::NodeVisitor::UPDATE_VISITOR, osg::NodeVisitor::TRAVERSE_ALL_CHILDREN);
+            osgUtil::UpdateVisitor visitor;
             osg::ref_ptr<osg::FrameStamp> stamp = new osg::FrameStamp;
             visitor.setFrameStamp(stamp);
             for (const double end = mTime + seconds; mTime < end; mTime += 1. / 60)
