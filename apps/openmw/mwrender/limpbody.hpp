@@ -56,8 +56,6 @@ namespace MWRender
         void push(const osg::Vec3f& velocity, const osg::Vec3f& at);
 
         void fall(float seconds);
-        /// Falls until it lies still, at once.
-        void settle();
         bool isAtRest() const { return mStill >= 0.5f; }
 
         const osg::Vec3f& getPlace(std::size_t joint) const { return mWeights[joint].mPlace; }

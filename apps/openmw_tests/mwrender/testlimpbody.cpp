@@ -114,7 +114,8 @@ namespace
         up.normalize();
         const Person person;
         LimpBody body = person.drop(plane({}, up));
-        body.settle();
+        fall(body, 7.f);
+        ASSERT_TRUE(body.isAtRest());
         for (std::size_t i = 0; i < person.mJoints.size(); ++i)
         {
             EXPECT_GE(body.getPlace(i) * up, person.mJoints[i].mGirth - 1.f) << i;

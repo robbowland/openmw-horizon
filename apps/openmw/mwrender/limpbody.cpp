@@ -196,12 +196,6 @@ namespace MWRender
             mStill = 1.f;
     }
 
-    void LimpBody::settle()
-    {
-        while (mLimp && !isAtRest())
-            fall(sLongestStep);
-    }
-
     void LimpBody::step(float seconds)
     {
         const float stretch = mLastStep > 0.f ? seconds / mLastStep : 0.f; // steps are not all as long

@@ -1,13 +1,16 @@
 #ifndef OPENMW_MWRENDER_FALLINGBODY_H
 #define OPENMW_MWRENDER_FALLINGBODY_H
 
+#include <map>
 #include <span>
+#include <string>
 #include <vector>
 
 #include <osg/Matrix>
 #include <osg/Vec3f>
 #include <osg/observer_ptr>
 
+#include <components/misc/strings/algorithm.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 
 #include "bodyparts.hpp"
@@ -16,6 +19,9 @@
 
 namespace MWRender
 {
+    /// How a body lies: its bones by name, each against the one it hangs from.
+    using BodyPose = std::map<std::string, osg::Matrix, Misc::StringUtils::CiComp>;
+
     /// How animation.dropBody (files/lua_api/openmw/animation.lua) lets a body go.
     struct BodyDrop
     {
@@ -23,7 +29,7 @@ namespace MWRender
         osg::Vec3f mVelocity; // of the whole body, as at a run; world space, units a second
         osg::Vec3f mPush; // of the struck place; world space, units a second
         osg::Vec3f mPushedAt; // world space
-        bool mAtOnce = false; // it already lies there
+        BodyPose mPose; // it fell before, and lies like this
     };
 
     /// Lets a dead body fall by its weight: the limp body's joints, on the skeleton. Its death goes on underneath. Runs
@@ -35,6 +41,9 @@ namespace MWRender
             const BodyDrop& drop);
 
         void operator()(osg::Node* node, osg::NodeVisitor* nv);
+
+        /// Empty while it falls.
+        BodyPose getRestingPose() const;
 
     private:
         struct Bone
@@ -62,7 +71,7 @@ namespace MWRender
         std::vector<osg::Matrix> mPose; // world space, unscaled
         double mLastTime = -1.0;
         int mFollowed = 0; // frames of the clip, until it falls
-        bool mLies = false;
+        bool mLies;
     };
 }
 

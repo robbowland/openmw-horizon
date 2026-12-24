@@ -87,15 +87,19 @@ namespace MWRender
         : mModelRoot(modelRoot)
         , mBody(makeLimp(joints), std::move(findGround))
         , mDrop(drop)
+        , mLies(!drop.mPose.empty())
     {
         for (const BodyJoint& joint : joints)
         {
+            const auto lies = drop.mPose.find(joint.mName);
+            if (mLies && lies == drop.mPose.end())
+                continue; // the model has changed since
             if (joint.mTip)
                 mTips.push_back({ mBones.size(),
                     getTurn(getWorldMatrix(joint.mNode)).inverse() * osg::Vec3d(*joint.mTip - joint.mPosition) });
             // the scene keeps its nodes writable; the finder only reads them
             osg::Transform* transform = const_cast<osg::Node*>(joint.mNode)->asTransform();
-            mBones.push_back({ LayerBone(transform->asMatrixTransform()), {}, {} });
+            mBones.push_back({ LayerBone(transform->asMatrixTransform()), {}, mLies ? lies->second : osg::Matrix() });
         }
         mPose.resize(mBones.size() + mTips.size());
     }
@@ -118,12 +122,7 @@ namespace MWRender
 
         readPose();
         mBody.follow(mPose, seconds);
-        if (mDrop.mAtOnce)
-        {
-            mBody.letGo(0.f);
-            mBody.settle();
-        }
-        else if (!mBody.isLimp() && seconds > 0.f && ++mFollowed == sFollowed)
+        if (!mBody.isLimp() && seconds > 0.f && ++mFollowed == sFollowed)
         {
             mBody.letGo(mDrop.mSeconds);
             mBody.carry(mDrop.mVelocity);
@@ -133,6 +132,15 @@ namespace MWRender
         if (mBody.isLimp())
             writePose();
         mLies = mBody.isAtRest();
+    }
+
+    BodyPose FallingBody::getRestingPose() const
+    {
+        BodyPose pose;
+        if (mLies)
+            for (const Bone& bone : mBones)
+                pose.emplace(bone.mLayer.mNode->getName(), bone.mResting);
+        return pose;
     }
 
     void FallingBody::readPose()

@@ -113,6 +113,8 @@ namespace MWRender
         void releaseBoneSprings();
         /// local: a dead body falls by its weight from here on (FallingBody), over its death animation.
         void dropBody(const BodyDrop& drop);
+        /// local: how a dropped body lies, once it does.
+        BodyPose getRestingPose() const;
         /// local: move the body over feet that stay planted; model space, units, eased over about `seconds`.
         void setBodyShift(const osg::Vec3f& units, float seconds);
         /// local: a blow or shove (world space, units a second): the bone named, or else the sprung one nearest to `at`,

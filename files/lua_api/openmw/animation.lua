@@ -305,8 +305,8 @@
 
 ---
 -- Let a dead body fall by its weight, over its death animation: it lands on slopes, stairs and rocks as they are, and a
--- blow carries it along. Its joints bend only so far from the animation's pose. It stays as it has fallen until the
--- game is loaded again. Does nothing to the living, or twice.
+-- blow carries it along. Its joints bend only so far from the animation's pose. It stays as it has fallen while its
+-- actor is active: keep `getRestingPose` and give it back. Does nothing to the living, or twice.
 -- @function [parent=#animation] dropBody
 -- @param openmw.self#Self actor
 -- @param #table options A table with any of:
@@ -315,7 +315,14 @@
 --   * `velocity` - an @{openmw.util#Vector3}, world space, units a second: how the body moved when it died, as at a run.
 --   * `push` - an @{openmw.util#Vector3}, world space, units a second: how the struck place starts to move.
 --   * `at` - an @{openmw.util#Vector3}, the struck place in the world, for `push`.
---   * `atOnce` - a boolean: it fell long ago; it lies where it would have come to rest (default: false).
+--   * `pose` - a table from `getRestingPose`: it fell before, and lies like this.
+
+---
+-- How a dropped body has come to rest. A script can save it.
+-- @function [parent=#animation] getRestingPose
+-- @param openmw.core#GameObject actor
+-- @return #table The bones' names, each with an @{openmw.util#Transform} against the bone it hangs from; nil while the
+-- body falls, and for one that `dropBody` never let go.
 
 ---
 -- Move the body over feet that stay planted: weight on one leg, a crouch before a leap. The knees bend for it.

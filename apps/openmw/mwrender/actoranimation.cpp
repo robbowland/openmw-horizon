@@ -892,6 +892,11 @@ namespace MWRender
         resetActiveGroups(); // puts its callback outside the others
     }
 
+    BodyPose ActorAnimation::getRestingPose() const
+    {
+        return mFalling ? mFalling->getRestingPose() : BodyPose();
+    }
+
     void ActorAnimation::addFallingBody()
     {
         if (mFalling && !mPtr.getClass().getCreatureStats(mPtr).isDead())

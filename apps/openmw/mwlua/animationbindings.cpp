@@ -173,7 +173,10 @@ namespace MWLua
             }
             if (const auto velocity = options.get<sol::optional<glm::vec3>>("velocity"))
                 drop.mVelocity = Misc::Convert::toOsg(*velocity);
-            drop.mAtOnce = options.get_or("atOnce", false);
+            if (const auto pose = options.get<sol::optional<sol::table>>("pose"))
+                for (const auto& [bone, transform] : *pose)
+                    drop.mPose.emplace(LuaUtil::cast<std::string>(bone),
+                        Misc::Convert::toOsg(LuaUtil::cast<LuaUtil::TransformM>(transform).mM));
             return drop;
         }
 
@@ -624,6 +627,16 @@ namespace MWLua
                         anim->dropBody(drop);
                 },
                 "dropBodyAction");
+        };
+        api["getRestingPose"] = [](sol::this_state lua, const LObject& object) -> sol::optional<sol::table> {
+            const auto* anim = dynamic_cast<const MWRender::ActorAnimation*>(getShownAnimation(object));
+            const MWRender::BodyPose pose = anim ? anim->getRestingPose() : MWRender::BodyPose();
+            if (pose.empty())
+                return sol::nullopt;
+            sol::table result(lua, sol::create);
+            for (const auto& [bone, matrix] : pose)
+                result[bone] = LuaUtil::asTransform(Misc::Convert::toGlm(osg::Matrixf(matrix)));
+            return result;
         };
         // local: an expression over an NPC's own talk and blink: `weight` (0-1) added to the head's morph targets of
         // `role`, the head's text-key range they move most in ("blink": the eyelids, "talk": the mouth; a head may
