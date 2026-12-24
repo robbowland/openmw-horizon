@@ -251,6 +251,66 @@
 -- `onTerrain` (true when the pose is fitted to terrain rather than the physics contact)
 
 ---
+-- Give a bone weight: a spring that starts every frame from the pose the animation, bone turns and foot IK left. The
+-- feet, and a hand that grips a two-handed weapon, go back to their places afterwards. Nothing swings in the
+-- first-person view, or more than 2500 units from the player.
+-- Set it once and again only to change it; setting it anew keeps the swing under way.
+-- @function [parent=#animation] setBoneSpring
+-- @param openmw.self#Self actor
+-- @param #string bone Any bone but the skeleton's root
+-- @param #table options What the spring is like; `nil` takes it away once it has settled. Can contain:
+--
+--   * `frequency` - a number, swings a second: low for something heavy or slack, high for something stiff (default: 2).
+--   * `damping` - a number 0 to 1; 1 comes back without passing the pose, 0.3 passes it a few times (default: 0.6).
+--   * `lag` - a number; how far it is left behind when what carries it speeds up, stops or turns: 0 not at all, 1 like
+--     something hanging free (default: 1).
+--   * `sink` - a number; the same for speeding up and stopping upwards or downwards, as in a leap or a landing (default:
+--     as `lag`).
+--   * `lean` - a number 0 to 1; how far it turns the way the actor speeds up, or into a turn, for as long as that lasts:
+--     the share of the angle that would balance it (default: 0).
+--   * `level` - a number 0 to 1; how much of the swing of the bones that carry it this bone takes back, as a head does
+--     that stays level (default: 0).
+--   * `limit` - a number of degrees it nears but never passes (default: 15).
+--   * `shift` - a number of units the bone may also move, for the pelvis: it sinks as the body lands and leans over the
+--     feet (default: 0).
+--   * `give` - a number; its share when the body is pushed, next to the other bones that carry the struck place
+--     (default: 1).
+--   * `follows` - a string, "bone": shaken by its parent bone's movement in the world, clips included, for tails, ears
+--     and scabbards; or "actor": only by the actor's own walking, stopping, turning, jumping and landing, for trunk and
+--     arms (default: "bone").
+--   * `below` - a @{#Priority}; the bone rests while a clip of this priority or higher plays on its part of the body.
+--     Pushes still show (default: it never rests).
+--   * `weightAt` - an @{openmw.util#Vector3} in the bone's own frame, where its weight sits: farther out swings slower
+--     to the same jolt (default: the next bone).
+--   * `hinge` - an @{openmw.util#Vector3}, for an elbow or a knee: the one axis it bends about, in the frame of the bone
+--     that carries it, (0, 0, 1) on the skeletons people use. It never opens past straight (default: it turns any way).
+--   * `grips` - a string, for a hand: the bone name of the hand holding the same haft. This hand keeps its place to it.
+-- @usage -- a tail that whips
+-- for _, bone in ipairs({ 'Bip01 Tail1', 'Bip01 Tail2', 'Bip01 Tail3' }) do
+--     animation.setBoneSpring(self, bone, { frequency = 1.5, damping = 0.35, limit = 25 })
+-- end
+
+---
+-- Push the body, as a blow or a shove does: the struck place starts to move with the given velocity, the bones that
+-- carry it give way with it, and their springs bring them back.
+-- @function [parent=#animation] pushBody
+-- @param openmw.self#Self actor
+-- @param openmw.util#Vector3 velocity World space, units a second. Can be nil with `turn`.
+-- @param #table options Must contain `at` or `bone`:
+--
+--   * `at` - an @{openmw.util#Vector3}, the struck place in the world: the nearest bone with a spring takes the push.
+--   * `bone` - a string, the bone struck. Without a spring of its own it gets a plain one until it has settled.
+--   * `turn` - an @{openmw.util#Vector3}; with `bone`, a twitch in degrees a second about the model's x, y and z axes.
+-- @usage animation.pushBody(self, attack.direction * 200, { at = attack.hitPos })
+
+---
+-- Move the body over feet that stay planted: weight on one leg, a crouch before a leap. The knees bend for it.
+-- @function [parent=#animation] setBodyShift
+-- @param openmw.self#Self actor
+-- @param openmw.util#Vector3 units Model space: x to the right, y ahead, z up. `nil` brings the body back.
+-- @param #number seconds About the time it takes (default: 0.4).
+
+---
 -- Mix a second KF's joint rotations into the current movement on self.
 -- Both KFs use the same absolute sample time. The movement keeps its travel, events and priority.
 -- Requires NIF bones and smooth animation transitions. The pose ends with the movement state.

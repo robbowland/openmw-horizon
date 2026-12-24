@@ -16,6 +16,7 @@
 #include "../mwworld/containerstore.hpp"
 
 #include "animation.hpp"
+#include "bonesprings.hpp"
 #include "footikcontroller.hpp"
 #include "handikcontroller.hpp"
 #include "posturecontroller.hpp"
@@ -81,6 +82,12 @@ namespace MWRender
         void addHandIkController();
         /// The player's shadow body puts its hands where the body in view does.
         void followHands(const ActorAnimation& other);
+        // local: weight (BoneSprings); call addBoneSprings from addControllers before foot IK, whose feet it keeps, and
+        // updateBoneSprings once per frame after foot IK's update
+        void addBoneSprings();
+        void updateBoneSprings();
+        // local: the bone the layers over the animation run on: everything any of them turns hangs from it
+        osg::MatrixTransform* getLayerRoot();
 
     public:
         /// local: turn a bone in the actor's model space over its animation, `degrees` about the model's x (pitch),
@@ -96,6 +103,19 @@ namespace MWRender
         void setHandTarget(std::size_t side, std::optional<HandTarget> target, std::optional<float> release);
         /// What a hand is doing, if it has a target.
         const HandIkState::Hand* getHandTarget(std::size_t side) const;
+        /// local: give a bone weight, or take it away again (BoneSpring).
+        void setBoneSpring(std::string_view bone, const std::optional<BoneSpring>& spring);
+        void setWalkVelocity(const osg::Vec2f& velocity) override { mWalkVelocity = velocity; }
+        /// local: takes every spring and the body's shift away (the scripts that set them are gone)
+        void releaseBoneSprings();
+        /// local: move the body over feet that stay planted; model space, units, eased over about `seconds`.
+        void setBodyShift(const osg::Vec3f& units, float seconds);
+        /// local: a blow or shove (world space, units a second): the bone named, or else the sprung one nearest to `at`,
+        /// starts to move with this velocity and those that carry it give way with it.
+        void pushBody(const osg::Vec3f& velocity, const osg::Vec3f& at);
+        void pushBone(std::string_view bone, const osg::Vec3f& velocity);
+        /// local: a twitch: degrees a second about the model's axes.
+        void turnBone(std::string_view bone, const osg::Vec3f& degrees);
 
     public:
         /// The inventory doll and other previews: no foot IK (they are not in the world).
@@ -127,6 +147,9 @@ namespace MWRender
         void resetControllers(osg::Node* node);
         void removeFromSceneImpl();
         void applyFootIkDrop();
+        BoneSprings& getSprings();
+        void bindBoneSprings();
+        void lendBoneSpring(const std::string& bone);
 
         typedef std::map<MWWorld::ConstPtr, osg::ref_ptr<SceneUtil::LightSource>> ItemLightMap;
         ItemLightMap mItemLights;
@@ -161,6 +184,9 @@ namespace MWRender
         std::shared_ptr<HandIkState> mHands;
         std::shared_ptr<HandIkBones> mHandBones;
         osg::ref_ptr<HandIkController> mHandIk;
+        osg::ref_ptr<BoneSprings> mSprings;
+        osg::Vec2f mWalkVelocity;
+        std::size_t mSpringLegs = 0; // the legs foot IK knew of when the springs were bound to the skeleton
         FootIkKind mFootIkKind = FootIkKind::None;
         std::vector<osg::Vec3f> mFootIkHints; // each leg's bend, from its animation
         std::vector<float> mFootIkGround; // ground under each foot, from the body's ground plane, smoothed

@@ -26,6 +26,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwmechanics/testweaponpath.cpp
 
     mwphysics/testscriptedcollisions.cpp
+    mwrender/testbonesprings.cpp
     mwrender/testfacemorphs.cpp
     mwrender/testhandikcontroller.cpp
     mwrender/testhandiksolver.cpp
