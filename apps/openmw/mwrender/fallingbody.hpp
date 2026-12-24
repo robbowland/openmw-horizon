@@ -20,7 +20,8 @@ namespace MWRender
     struct BodyDrop
     {
         float mSeconds = 0.5f; // the muscles take to give way
-        osg::Vec3f mPush; // world space, units a second
+        osg::Vec3f mVelocity; // of the whole body, as at a run; world space, units a second
+        osg::Vec3f mPush; // of the struck place; world space, units a second
         osg::Vec3f mPushedAt; // world space
         bool mAtOnce = false; // it already lies there
     };
@@ -52,6 +53,7 @@ namespace MWRender
         BodyDrop mDrop;
         std::vector<osg::Matrix> mPose; // world space, unscaled
         double mLastTime = -1.0;
+        int mFollowed = 0; // frames of the clip, until it falls
         bool mLies = false;
     };
 }

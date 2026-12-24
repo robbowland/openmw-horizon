@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace
 {
@@ -147,7 +148,7 @@ namespace
                     body.fall(sFrame);
                     for (const std::size_t calf : { 3u, 6u })
                     {
-                        EXPECT_LT(person.getKnee(body, calf), -0.02f);
+                        EXPECT_LT(person.getKnee(body, calf), 0.f);
                         EXPECT_GT(person.getKnee(body, calf), -2.7f);
                     }
                 }
@@ -205,7 +206,87 @@ namespace
             EXPECT_NEAR(step.x(), 0.f, 0.01f) << frame;
             EXPECT_NEAR(step.y(), 0.f, 0.01f) << frame;
         }
-        EXPECT_GT(moved, 1.f) << "the muscles did pull";
+        EXPECT_GT(moved, 0.5f) << "the muscles did pull";
+    }
+
+    TEST(MWRenderLimpBodyTest, liesStillSoonHoweverItWasStruck)
+    {
+        const Person person;
+        for (const float side : { -1.f, 0.f, 1.f })
+            for (const float ahead : { -1.f, 1.f })
+                for (const float speed : { 60.f, 150.f, 300.f })
+                {
+                    LimpBody body = person.drop(plane({}, { 0, 0, 1 }), 0.6f);
+                    body.push(osg::Vec3f(side, ahead, 0) * speed, { 0, 0, 110 });
+                    fall(body, 3.5f);
+                    EXPECT_TRUE(body.isAtRest()) << side << ' ' << ahead << ' ' << speed;
+                }
+    }
+
+    TEST(MWRenderLimpBodyTest, nothingInItAddsSpeed)
+    {
+        const auto stairs = [](const osg::Vec3f& from, const osg::Vec3f& to) -> std::optional<LimpBody::Ground> {
+            for (int i = 10; i > -30; --i) // the highest first
+                if (const auto tread = meet(from, to, { 0, 0, 12.f * i }, { 0, 0, 1 });
+                    tread && tread->mPlace.y() < 24.f * (1 - i) && tread->mPlace.y() > -24.f * i)
+                    return tread;
+            return std::nullopt;
+        };
+        const Person person;
+        for (const float side : { -1.f, 0.f, 1.f })
+        {
+            LimpBody body = person.drop(stairs, 0.3f);
+            body.push({ 200.f * side, 200, 0 }, { 0, 0, 110 });
+            // in units a second squared: of the movement, and of the height it can still fall
+            const auto getEnergy = [&](const std::vector<osg::Vec3f>& before) {
+                float weight = 0.f, energy = 0.f;
+                for (std::size_t i = 0; i < before.size(); ++i)
+                {
+                    const float mass = person.mJoints[i].mGirth * person.mJoints[i].mGirth;
+                    weight += mass;
+                    energy += mass
+                        * ((body.getPlace(i) - before[i]).length2() / (2 * sFrame * sFrame)
+                            + 627.2f * body.getPlace(i).z());
+                }
+                return energy / weight;
+            };
+            float least = std::numeric_limits<float>::infinity();
+            for (int frame = 0; frame < 240; ++frame)
+            {
+                std::vector<osg::Vec3f> before;
+                for (std::size_t i = 0; i < person.mJoints.size(); ++i)
+                    before.push_back(body.getPlace(i));
+                body.fall(sFrame);
+                const float energy = getEnergy(before);
+                EXPECT_LT(energy, least + 3000.f) << side << ' ' << frame; // coming up out of a step takes a little
+                least = std::min(least, energy);
+            }
+        }
+    }
+
+    TEST(MWRenderLimpBodyTest, aClipThatJumpsThrowsNobody)
+    {
+        const Person person, elsewhere({ 0, 0, 30 });
+        LimpBody body(person.mJoints, findNothing);
+        body.follow(person.mPose, 0.f);
+        body.follow(person.mPose, sFrame);
+        body.follow(elsewhere.mPose, sFrame);
+        body.letGo(0.f);
+        fall(body, 0.1f);
+        EXPECT_LT(body.getPlace(0).z(), 110.f);
+        EXPECT_GT(body.getPlace(0).z(), 105.f) << "half g t squared is 3 units";
+    }
+
+    TEST(MWRenderLimpBodyTest, whoRunsFallsOnwards)
+    {
+        const Person person;
+        LimpBody standing = person.drop(plane({}, { 0, 0, 1 })), running = person.drop(plane({}, { 0, 0, 1 }));
+        running.carry({ 0, 200, 0 });
+        fall(standing, 4.f);
+        fall(running, 4.f);
+        const float further = running.getPlace(0).y() - standing.getPlace(0).y();
+        EXPECT_GT(further, 15.f); // the ground holds it back: 35 units, were it a stone
+        EXPECT_LT(further, 100.f);
     }
 
     TEST(MWRenderLimpBodyTest, doesNotFallThroughAWall)

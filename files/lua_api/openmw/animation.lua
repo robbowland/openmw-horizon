@@ -312,6 +312,7 @@
 -- @param #table options A table with any of:
 --
 --   * `seconds` - a number: how long the muscles take to give way (default: 0.5).
+--   * `velocity` - an @{openmw.util#Vector3}, world space, units a second: how the body moved when it died, as at a run.
 --   * `push` - an @{openmw.util#Vector3}, world space, units a second: how the struck place starts to move.
 --   * `at` - an @{openmw.util#Vector3}, the struck place in the world, for `push`.
 --   * `atOnce` - a boolean: it fell long ago; it lies where it would have come to rest (default: false).

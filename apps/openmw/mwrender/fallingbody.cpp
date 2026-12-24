@@ -29,6 +29,7 @@ namespace MWRender
             { "Calf", 1.2f },
         } };
         constexpr float sBend = 0.45f; // tails, hands, feet, and bones with names of their own
+        constexpr int sFollowed = 3; // frames of the clip that tell how the limbs move in it
 
         bool isHinge(std::string_view bone)
         {
@@ -140,9 +141,10 @@ namespace MWRender
             mBody.letGo(0.f);
             mBody.settle();
         }
-        else if (!mBody.isLimp() && seconds > 0.f)
+        else if (!mBody.isLimp() && seconds > 0.f && ++mFollowed == sFollowed)
         {
             mBody.letGo(mDrop.mSeconds);
+            mBody.carry(mDrop.mVelocity);
             mBody.push(mDrop.mPush, mDrop.mPushedAt);
         }
         mBody.fall(seconds);

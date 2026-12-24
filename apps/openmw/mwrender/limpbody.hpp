@@ -6,6 +6,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <osg/Matrix>
@@ -48,6 +49,8 @@ namespace MWRender
         void letGo(float seconds);
         bool isLimp() const { return mLimp; }
 
+        /// The whole body goes on with this velocity, on top of its own.
+        void carry(const osg::Vec3f& velocity);
         /// The struck place starts to move with this velocity; the rest of the body is dragged along by its rods.
         void push(const osg::Vec3f& velocity, const osg::Vec3f& at);
 
@@ -65,6 +68,9 @@ namespace MWRender
         {
             osg::Vec3f mPlace;
             osg::Vec3f mBefore; // a step ago
+            osg::Vec3f mSpeed; // in the clip, over its last frame
+            float mGiven = 0.f; // how far the joint may turn, but for a hinge's own axis; radians
+            float mFolded = 0.f; // and a hinge about it, in from the clip's pose
             osg::Quat mTurn; // of its bone, from the clip's pose
             std::optional<Ground> mFloor;
             std::optional<Ground> mWall;
@@ -78,6 +84,13 @@ namespace MWRender
         };
 
         void step(float seconds);
+        osg::Vec3f getDrift() const;
+        float getSwing() const;
+        void calm(float most);
+        void giveWay();
+        osg::Quat getBent(std::size_t joint) const;
+        osg::Vec3f getHinge(std::size_t joint) const;
+        std::pair<float, osg::Quat> split(std::size_t joint, const osg::Quat& bent) const;
         void feelGround();
         void keepLengths();
         void bend(float tone);
@@ -88,6 +101,7 @@ namespace MWRender
         osg::Matrix getLooseness(std::size_t joint) const;
         void rotateLump(std::size_t joint, const osg::Vec3f& turn);
         void turnBones();
+        float getDepth(std::size_t joint, const Ground& ground, const osg::Vec3f& place) const;
         void stayAbove(std::vector<float>& pressed);
         void rub(std::span<const float> pressed);
         osg::Quat getCarried(std::size_t joint) const;

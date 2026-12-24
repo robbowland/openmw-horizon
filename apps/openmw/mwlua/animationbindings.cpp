@@ -171,6 +171,8 @@ namespace MWLua
                 drop.mPush = Misc::Convert::toOsg(*push);
                 drop.mPushedAt = Misc::Convert::toOsg(*at);
             }
+            if (const auto velocity = options.get<sol::optional<glm::vec3>>("velocity"))
+                drop.mVelocity = Misc::Convert::toOsg(*velocity);
             drop.mAtOnce = options.get_or("atOnce", false);
             return drop;
         }
