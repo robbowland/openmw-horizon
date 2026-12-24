@@ -2668,7 +2668,8 @@ namespace MWRender
     void ObjectAnimation::harvest(const MWWorld::Ptr& ptr)
     {
         const MWWorld::ContainerStore& store = ptr.getClass().getContainerStore(ptr);
-        if (!store.hasVisibleItems())
+        // Until its levelled lists are drawn it holds something, as its tooltip says.
+        if (store.isResolved() && !store.hasVisibleItems())
         {
             HarvestVisitor visitor;
             mObjectRoot->accept(visitor);
