@@ -28,8 +28,8 @@ namespace MWMechanics
         std::string mBone; // empty if unknown
     };
 
-    /// The first spot of the body that a weapon on this path touches. If it touches none, the one it comes closest to:
-    /// the game grants a blow more reach than the weapon has.
+    /// The first spot of the body that a weapon on this path touches; a hand or a forearm only if the weapon gets no
+    /// further. If it touches none, the one it comes closest to: the game grants a blow more reach than the weapon has.
     std::optional<BlowSpot> findBlowSpot(std::span<const WeaponLine> path, std::span<const BodyPart> body);
 
     /// The fist, claw or jaws of a body without a weapon that are nearest to the middle of the other.

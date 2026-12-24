@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 #include <components/misc/strings/algorithm.hpp>
 
@@ -75,35 +76,62 @@ namespace MWMechanics
             motion.normalize();
             return motion;
         }
+
+        struct Landing
+        {
+            Approach mSpot;
+            osg::Vec3f mMotion;
+        };
+
+        /// The first touch, or if there is none, the closest approach.
+        Landing findLanding(std::span<const WeaponLine> path, std::span<const BodyPart> body)
+        {
+            if (path.empty())
+                return {};
+            Approach best = findNearestPart(path.front(), body);
+            osg::Vec3f motion = path.size() > 1 ? getMotion(path[0], path[1], best.mAlong) : osg::Vec3f();
+            for (std::size_t i = 1; i < path.size() && best.mGap > 0.f; ++i)
+            {
+                const WeaponLine& from = path[i - 1];
+                const WeaponLine& to = path[i];
+                const float travel = std::max((to.mGrip - from.mGrip).length(), (to.mTip - from.mTip).length());
+                const int steps = 1 + static_cast<int>(travel / sStep);
+                for (int step = 1; step <= steps && best.mGap > 0.f; ++step)
+                {
+                    const float share = static_cast<float>(step) / steps;
+                    const Approach here = findNearestPart(
+                        { between(from.mGrip, to.mGrip, share), between(from.mTip, to.mTip, share) }, body);
+                    if (here.mGap >= best.mGap)
+                        continue;
+                    best = here;
+                    motion = getMotion(from, to, here.mAlong);
+                }
+            }
+            return { best, motion };
+        }
+
+        /// The arms held out in a guard. They stop no weapon in this game: a blow through them lands behind them.
+        bool isRaised(const BodyPart& part)
+        {
+            return Misc::StringUtils::ciEndsWith(part.mBone, "Hand")
+                || Misc::StringUtils::ciEndsWith(part.mBone, "Forearm");
+        }
     }
 
     std::optional<BlowSpot> findBlowSpot(std::span<const WeaponLine> path, std::span<const BodyPart> body)
     {
-        if (path.empty() || body.empty())
+        std::vector<BodyPart> parts(body.begin(), body.end());
+        const auto hands = std::ranges::stable_partition(parts, [](const BodyPart& part) { return !isRaised(part); });
+        const Landing onBody = findLanding(path, std::span(parts.begin(), hands.begin()));
+        const Landing onHand = findLanding(path, hands);
+        const bool stopsAtHand = onHand.mSpot.mGap <= 0.f && onBody.mSpot.mGap > 0.f;
+        const auto& [spot, motion] = stopsAtHand ? onHand : onBody;
+        if (!spot.mPart)
             return std::nullopt;
-        Approach best = findNearestPart(path.front(), body);
-        osg::Vec3f motion = path.size() > 1 ? getMotion(path[0], path[1], best.mAlong) : osg::Vec3f();
-        for (std::size_t i = 1; i < path.size() && best.mGap > 0.f; ++i)
-        {
-            const WeaponLine& from = path[i - 1];
-            const WeaponLine& to = path[i];
-            const float travel = std::max((to.mGrip - from.mGrip).length(), (to.mTip - from.mTip).length());
-            const int steps = 1 + static_cast<int>(travel / sStep);
-            for (int step = 1; step <= steps && best.mGap > 0.f; ++step)
-            {
-                const float share = static_cast<float>(step) / steps;
-                const Approach here = findNearestPart(
-                    { between(from.mGrip, to.mGrip, share), between(from.mTip, to.mTip, share) }, body);
-                if (here.mGap >= best.mGap)
-                    continue;
-                best = here;
-                motion = getMotion(from, to, here.mAlong);
-            }
-        }
-        osg::Vec3f outward = best.mOnWeapon - best.mOnBone;
+        osg::Vec3f outward = spot.mOnWeapon - spot.mOnBone;
         if (outward.normalize() <= 0.f)
             outward = -motion;
-        return BlowSpot{ best.mOnBone + outward * best.mPart->mGirth, motion, best.mPart->mBone };
+        return BlowSpot{ spot.mOnBone + outward * spot.mPart->mGirth, motion, spot.mPart->mBone };
     }
 
     std::optional<WeaponLine> findStrikingLimb(std::span<const BodyPart> attacker, std::span<const BodyPart> victim)

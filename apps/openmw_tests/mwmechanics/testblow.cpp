@@ -50,6 +50,17 @@ namespace
         EXPECT_LT(blow->mDirection.z(), -0.9f);
     }
 
+    TEST(MWMechanicsBlowTest, aBlowThroughARaisedHandLandsBehindIt)
+    {
+        std::vector<BodyPart> guard = sBody;
+        guard.push_back({ "Bip01 L Hand", { 0, -30, 100 }, { 0, -35, 100 }, 5 });
+        const std::vector<WeaponLine> through{ heldTo(80, 100), heldTo(0, 100) };
+        const std::vector<WeaponLine> tooShort{ heldTo(80, 100, -30), heldTo(0, 100, -30) };
+
+        EXPECT_EQ(MWMechanics::findBlowSpot(through, guard)->mBone, "Left Arm");
+        EXPECT_EQ(MWMechanics::findBlowSpot(tooShort, guard)->mBone, "Bip01 L Hand") << "it gets no further";
+    }
+
     TEST(MWMechanicsBlowTest, aBlowThatFallsShortCountsWhereItCameClosest)
     {
         const std::vector<WeaponLine> path{ heldTo(80, 20, -40), heldTo(12, 20, -40) };
