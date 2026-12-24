@@ -202,10 +202,21 @@ namespace MWRender
         // how far an object moves, or turns (degrees), before the static lamp shadows that see it are drawn again
         constexpr float sLampStaticMarkMove = 16.f;
         constexpr double sLampStaticMarkTurn = 10.0;
-        // objects smaller than this (casting radius) are left out: what appears or vanishes, and what moves (a lantern
-        // a mod sways, a dropped dagger)
-        constexpr float sLampStaticMarkSmall = 24.f;
-        constexpr float sLampStaticMarkMoving = 64.f;
+        // Objects smaller than this (casting radius) are left out. A cup's shadow must go with the cup someone takes; what
+        // moves may do so without end (a lantern a mod sways).
+        float getSmallestLampStaticChange(RenderingManager::LampStaticChange change)
+        {
+            switch (change)
+            {
+                case RenderingManager::LampStaticChange::Loaded:
+                    return 24.f;
+                case RenderingManager::LampStaticChange::PlacedOrTaken:
+                    return 3.f;
+                case RenderingManager::LampStaticChange::Moved:
+                    return 64.f;
+            }
+            return 0.f;
+        }
     }
 
     class PreloadCommonAssetsWorkItem : public SceneUtil::WorkItem
@@ -1113,7 +1124,7 @@ namespace MWRender
         mWater->removeEmitter(player);
     }
 
-    void RenderingManager::markLampStaticChange(const MWWorld::Ptr& ptr, bool always)
+    void RenderingManager::markLampStaticChange(const MWWorld::Ptr& ptr, LampStaticChange change)
     {
         // actors are not in the static maps (the lamps' tiles draw them each frame)
         if (!mShadowManager || ptr.isEmpty() || ptr.getClass().isActor())
@@ -1129,12 +1140,13 @@ namespace MWRender
         if (!casting.getBoundingBox().valid())
             return;
         const osg::BoundingSphere bound(casting.getBoundingBox());
-        if (bound.radius() < (always ? sLampStaticMarkSmall : sLampStaticMarkMoving))
+        if (bound.radius() < getSmallestLampStaticChange(change))
             return;
         // A boat that bobs moves a little every frame: its shadows are redrawn only once it has moved or turned clearly
         // away from where they were last drawn (a door opening, a cart pushed).
         auto [mark, added] = mLampStaticMarks.try_emplace(ptr.getBase(), LampStaticMark{ ptr.getCell(), bound, node->getAttitude() });
-        if (!added && !always)
+        const bool moved = change == LampStaticChange::Moved;
+        if (!added && moved)
         {
             const double turned = 2.0
                 * std::acos(std::min(1.0, std::abs(mark->second.mAttitude.asVec4() * node->getAttitude().asVec4())));
@@ -1150,7 +1162,7 @@ namespace MWRender
         static const bool qaLog = std::getenv("OPENMW_LAMP_STATIC_LOG") != nullptr;
         if (qaLog)
             Log(Debug::Info) << "Lamp static change: " << ptr.getCellRef().getRefId().toDebugString() << " "
-                             << ptr.getTypeDescription() << (added ? " added" : always ? " always" : " moved") << " r "
+                             << ptr.getTypeDescription() << (added ? " added" : moved ? " moved" : " always") << " r "
                              << bound.radius();
     }
 
@@ -1162,19 +1174,19 @@ namespace MWRender
         }
 
         ptr.getRefData().getBaseNode()->setAttitude(rot);
-        markLampStaticChange(ptr, false);
+        markLampStaticChange(ptr, LampStaticChange::Moved);
     }
 
     void RenderingManager::moveObject(const MWWorld::Ptr& ptr, const osg::Vec3f& pos)
     {
         ptr.getRefData().getBaseNode()->setPosition(pos);
-        markLampStaticChange(ptr, false);
+        markLampStaticChange(ptr, LampStaticChange::Moved);
     }
 
     void RenderingManager::scaleObject(const MWWorld::Ptr& ptr, const osg::Vec3f& scale)
     {
         ptr.getRefData().getBaseNode()->setScale(scale);
-        markLampStaticChange(ptr, true);
+        markLampStaticChange(ptr, LampStaticChange::PlacedOrTaken);
 
         if (ptr == mCamera->getTrackingPtr()) // update height of camera
             mCamera->processViewChange();
@@ -1182,7 +1194,7 @@ namespace MWRender
 
     void RenderingManager::removeObject(const MWWorld::Ptr& ptr)
     {
-        markLampStaticChange(ptr, true);
+        markLampStaticChange(ptr, LampStaticChange::PlacedOrTaken);
         mLampStaticMarks.erase(ptr.getBase());
         mActorsPaths->remove(ptr);
         mObjects->removeObject(ptr);

@@ -180,9 +180,15 @@ namespace MWRender
         void scaleObject(const MWWorld::Ptr& ptr, const osg::Vec3f& scale);
 
         void removeObject(const MWWorld::Ptr& ptr);
+        enum class LampStaticChange
+        {
+            Loaded, // with its cell, among thousands
+            PlacedOrTaken,
+            Moved,
+        };
         /// The object appeared, moved or is about to vanish: the static lamp shadows that see it are drawn again, for a
-        /// move or turn once it is clearly away from where they last saw it (always: whatever the change).
-        void markLampStaticChange(const MWWorld::Ptr& ptr, bool always = true);
+        /// move or turn once it is clearly away from where they last saw it.
+        void markLampStaticChange(const MWWorld::Ptr& ptr, LampStaticChange change);
 
         void setWaterEnabled(bool enabled);
         void setWaterHeight(float level);

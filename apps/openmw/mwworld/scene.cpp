@@ -138,7 +138,6 @@ namespace
         {
             ptr.getClass().insertObjectRendering(ptr, model, rendering);
             setNodeRotation(ptr, rendering, rotation);
-            rendering.markLampStaticChange(ptr);
         }
         else
         {
@@ -1058,8 +1057,10 @@ namespace MWWorld
         const bool isInterior = !cell.isExterior();
         InsertVisitor insertVisitor(cell, loadingListener);
         cell.forEach(insertVisitor);
-        insertVisitor.insert(
-            [&](const MWWorld::Ptr& ptr) { addObject(ptr, mWorld, mPagedRefs, *mPhysics, mRendering); });
+        insertVisitor.insert([&](const MWWorld::Ptr& ptr) {
+            addObject(ptr, mWorld, mPagedRefs, *mPhysics, mRendering);
+            mRendering.markLampStaticChange(ptr, MWRender::RenderingManager::LampStaticChange::Loaded);
+        });
         insertVisitor.insert([&](const MWWorld::Ptr& ptr) {
             addObject(ptr, mWorld, *mPhysics, mLowestPoint, isInterior, mNavigator, navigatorUpdateGuard);
         });
@@ -1073,6 +1074,7 @@ namespace MWWorld
             addObject(ptr, mWorld, mPagedRefs, *mPhysics, mRendering);
             addObject(ptr, mWorld, *mPhysics, mLowestPoint, isInterior, mNavigator);
             mWorld.scaleObject(ptr, ptr.getCellRef().getScale());
+            mRendering.markLampStaticChange(ptr, MWRender::RenderingManager::LampStaticChange::PlacedOrTaken);
         }
         catch (std::exception& e)
         {
