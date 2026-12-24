@@ -17,6 +17,7 @@
 
 #include "animation.hpp"
 #include "bonesprings.hpp"
+#include "fallingbody.hpp"
 #include "footikcontroller.hpp"
 #include "handikcontroller.hpp"
 #include "posturecontroller.hpp"
@@ -85,6 +86,8 @@ namespace MWRender
         // local: weight (BoneSprings); call addBoneSprings from addControllers before foot IK, whose feet it keeps, and
         // updateBoneSprings once per frame after foot IK's update
         void addBoneSprings();
+        // local: outside every other layer: call before all of them in addControllers
+        void addFallingBody();
         void updateBoneSprings();
         // local: the bone the layers over the animation run on: everything any of them turns hangs from it
         osg::MatrixTransform* getLayerRoot();
@@ -108,6 +111,8 @@ namespace MWRender
         void setWalkVelocity(const osg::Vec2f& velocity) override { mWalkVelocity = velocity; }
         /// local: takes every spring and the body's shift away (the scripts that set them are gone)
         void releaseBoneSprings();
+        /// local: a dead body falls by its weight from here on (FallingBody), over its death animation.
+        void dropBody(const BodyDrop& drop);
         /// local: move the body over feet that stay planted; model space, units, eased over about `seconds`.
         void setBodyShift(const osg::Vec3f& units, float seconds);
         /// local: a blow or shove (world space, units a second): the bone named, or else the sprung one nearest to `at`,
@@ -185,6 +190,7 @@ namespace MWRender
         std::shared_ptr<HandIkBones> mHandBones;
         osg::ref_ptr<HandIkController> mHandIk;
         osg::ref_ptr<BoneSprings> mSprings;
+        osg::ref_ptr<FallingBody> mFalling;
         osg::Vec2f mWalkVelocity;
         std::size_t mSpringLegs = 0; // the legs foot IK knew of when the springs were bound to the skeleton
         FootIkKind mFootIkKind = FootIkKind::None;

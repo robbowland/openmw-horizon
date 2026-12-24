@@ -304,6 +304,19 @@
 -- @usage animation.pushBody(self, attack.direction * 200, { at = attack.hitPos })
 
 ---
+-- Let a dead body fall by its weight, over its death animation: it lands on slopes, stairs and rocks as they are, and a
+-- blow carries it along. Its joints bend only so far from the animation's pose. It stays as it has fallen until the
+-- game is loaded again. Does nothing to the living, or twice.
+-- @function [parent=#animation] dropBody
+-- @param openmw.self#Self actor
+-- @param #table options A table with any of:
+--
+--   * `seconds` - a number: how long the muscles take to give way (default: 0.5).
+--   * `push` - an @{openmw.util#Vector3}, world space, units a second: how the struck place starts to move.
+--   * `at` - an @{openmw.util#Vector3}, the struck place in the world, for `push`.
+--   * `atOnce` - a boolean: it fell long ago; it lies where it would have come to rest (default: false).
+
+---
 -- Move the body over feet that stay planted: weight on one leg, a crouch before a leap. The knees bend for it.
 -- @function [parent=#animation] setBodyShift
 -- @param openmw.self#Self actor

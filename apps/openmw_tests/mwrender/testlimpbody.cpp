@@ -1,0 +1,223 @@
+#include "apps/openmw/mwrender/limpbody.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+    using MWRender::LimpBody;
+
+    constexpr float sFrame = 1.f / 60.f;
+
+    std::optional<LimpBody::Ground> meet(
+        const osg::Vec3f& from, const osg::Vec3f& to, const osg::Vec3f& place, const osg::Vec3f& normal)
+    {
+        const float above = (from - place) * normal, below = (to - place) * normal;
+        if (above < 0.f || below > 0.f)
+            return std::nullopt;
+        return LimpBody::Ground{ from + (to - from) * (above / (above - below)), normal };
+    }
+
+    LimpBody::FindGround plane(const osg::Vec3f& place, const osg::Vec3f& normal)
+    {
+        return [=](const osg::Vec3f& from, const osg::Vec3f& to) { return meet(from, to, place, normal); };
+    }
+
+    std::optional<LimpBody::Ground> findNothing(const osg::Vec3f&, const osg::Vec3f&)
+    {
+        return std::nullopt;
+    }
+
+    /// A trunk that stands on two legs, in three joints each. A bone's own x axis goes along it, as in the game.
+    struct Person
+    {
+        std::vector<LimpBody::Joint> mJoints{ { LimpBody::sNone, 11.f, 0.3f, false }, { 0, 10.f, 0.3f, false },
+            { 0, 8.f, 0.8f, false }, { 2, 6.f, 1.2f, true }, { 3, 5.f, 0.5f, false }, { 0, 8.f, 0.8f, false },
+            { 5, 6.f, 1.2f, true }, { 6, 5.f, 0.5f, false } };
+        std::vector<osg::Matrix> mPose;
+
+        explicit Person(const osg::Vec3f& at = {})
+        {
+            constexpr float sKnee = -0.2f;
+            const osg::Quat down(osg::PI_2, osg::Vec3f(0, 1, 0)); // x down, z to the right; it faces y
+            const osg::Quat calf = osg::Quat(sKnee, osg::Vec3f(0, 0, 1)) * down;
+            const auto bone = [&](const osg::Quat& turn, const osg::Vec3f& place) {
+                osg::Matrix matrix = osg::Matrix::rotate(turn);
+                matrix.setTrans(at + place);
+                mPose.push_back(matrix);
+            };
+            const osg::Vec3f shank = calf * osg::Vec3f(35, 0, 0);
+            bone({}, { 0, 0, 80 });
+            bone({}, { 0, 0, 125 });
+            for (const float side : { -8.f, 8.f })
+            {
+                bone(down, { side, 0, 75 });
+                bone(calf, osg::Vec3f(side, 0, 75) + down * osg::Vec3f(33, 0, 0));
+                bone(calf, osg::Vec3f(side, 0, 75) + down * osg::Vec3f(33, 0, 0) + shank);
+            }
+        }
+
+        LimpBody drop(LimpBody::FindGround ground, float seconds = 0.4f) const
+        {
+            LimpBody body(mJoints, std::move(ground));
+            body.follow(mPose, 0.f);
+            body.follow(mPose, sFrame);
+            body.letGo(seconds);
+            return body;
+        }
+
+        float getKnee(const LimpBody& body, std::size_t calf) const
+        {
+            const osg::Quat turn = mPose[calf].getRotate() * body.getTurn(calf)
+                * (mPose[calf - 1].getRotate() * body.getTurn(calf - 1)).inverse();
+            return std::remainder(2 * std::atan2(turn.z(), turn.w()), 2 * osg::PI);
+        }
+    };
+
+    void fall(LimpBody& body, float seconds)
+    {
+        for (float time = 0.f; time < seconds; time += sFrame)
+            body.fall(sFrame);
+    }
+
+    TEST(MWRenderLimpBodyTest, untilLetGoItKeepsTheClipsPose)
+    {
+        const Person person;
+        LimpBody body(person.mJoints, plane({}, { 0, 0, 1 }));
+        body.follow(person.mPose, sFrame);
+        fall(body, 1.f);
+        EXPECT_FALSE(body.isLimp());
+        EXPECT_EQ(body.getPlace(1), osg::Vec3f(0, 0, 125));
+    }
+
+    TEST(MWRenderLimpBodyTest, comesToRestOnTheGround)
+    {
+        const Person person;
+        LimpBody body = person.drop(plane({}, { 0, 0, 1 }));
+        body.push({ 0, -150, 0 }, { 0, 0, 115 });
+        fall(body, 5.f);
+        ASSERT_TRUE(body.isAtRest());
+        for (std::size_t i = 0; i < person.mJoints.size(); ++i)
+        {
+            EXPECT_GE(body.getPlace(i).z(), person.mJoints[i].mGirth - 1.f) << i;
+            EXPECT_LE(body.getPlace(i).z(), 40.f) << i;
+        }
+        EXPECT_LT(body.getPlace(1).y(), -30.f) << "the way it was pushed";
+    }
+
+    TEST(MWRenderLimpBodyTest, liesAlongASlope)
+    {
+        osg::Vec3f up(0, -0.4f, 1);
+        up.normalize();
+        const Person person;
+        LimpBody body = person.drop(plane({}, up));
+        body.settle();
+        for (std::size_t i = 0; i < person.mJoints.size(); ++i)
+        {
+            EXPECT_GE(body.getPlace(i) * up, person.mJoints[i].mGirth - 1.f) << i;
+            EXPECT_LE(body.getPlace(i) * up, 40.f) << i;
+        }
+    }
+
+    TEST(MWRenderLimpBodyTest, bonesKeepTheirLength)
+    {
+        const Person person;
+        LimpBody body = person.drop(plane({}, { 0, 0, 1 }));
+        body.push({ 400, 0, 0 }, { 0, 0, 40 });
+        for (int i = 0; i < 180; ++i)
+        {
+            body.fall(sFrame);
+            const float thigh = (body.getPlace(3) - body.getPlace(2)).length();
+            EXPECT_NEAR(thigh, 33.f, 1.f);
+        }
+    }
+
+    TEST(MWRenderLimpBodyTest, kneesNeverBendForward)
+    {
+        for (const osg::Vec3f& push : { osg::Vec3f(0, -500, 0), osg::Vec3f(0, 500, 0), osg::Vec3f(500, 0, 0) })
+            for (const float height : { 8.f, 42.f, 110.f })
+            {
+                const Person person;
+                LimpBody body = person.drop(plane({}, { 0, 0, 1 }));
+                body.push(push, { 0, 0, height });
+                for (int i = 0; i < 180; ++i)
+                {
+                    body.fall(sFrame);
+                    for (const std::size_t calf : { 3u, 6u })
+                    {
+                        EXPECT_LT(person.getKnee(body, calf), -0.02f);
+                        EXPECT_GT(person.getKnee(body, calf), -2.7f);
+                    }
+                }
+            }
+    }
+
+    TEST(MWRenderLimpBodyTest, musclesDoNotMakeItSpinInTheAir)
+    {
+        const Person person;
+        LimpBody body = person.drop(findNothing, 1.f);
+        // the clip goes on: it swings one leg up ahead
+        const auto kick = [&](float angle) {
+            std::vector<osg::Matrix> pose = person.mPose;
+            const osg::Vec3f hip = pose[2].getTrans();
+            const osg::Quat up(angle, osg::Vec3f(1, 0, 0));
+            for (const std::size_t joint : { 2u, 3u, 4u })
+            {
+                const osg::Vec3f place = hip + up * (pose[joint].getTrans() - hip);
+                pose[joint] = osg::Matrix::rotate(pose[joint].getRotate() * up);
+                pose[joint].setTrans(place);
+            }
+            return pose;
+        };
+
+        float moved = 0.f;
+        for (int frame = 0; frame < 30; ++frame)
+        {
+            std::vector<osg::Vec3f> before;
+            for (std::size_t i = 0; i < person.mJoints.size(); ++i)
+                before.push_back(body.getPlace(i));
+            body.follow(kick(0.04f * frame), sFrame);
+            body.fall(sFrame);
+
+            osg::Vec3f middle, step;
+            float weight = 0.f;
+            const auto weigh = [&](std::size_t i) { return person.mJoints[i].mGirth * person.mJoints[i].mGirth; };
+            for (std::size_t i = 0; i < before.size(); ++i)
+            {
+                middle += before[i] * weigh(i);
+                step += (body.getPlace(i) - before[i]) * weigh(i);
+                weight += weigh(i);
+            }
+            middle /= weight;
+            step /= weight;
+            osg::Vec3f spin;
+            float inertia = 0.f;
+            for (std::size_t i = 0; i < before.size(); ++i)
+            {
+                const osg::Vec3f arm = before[i] - middle, own = body.getPlace(i) - before[i] - step;
+                spin += (arm ^ own) * weigh(i);
+                inertia += arm.length2() * weigh(i);
+                moved = std::max(moved, own.length());
+            }
+            EXPECT_LT(spin.length() / inertia, 0.002f) << frame; // radians in this frame
+            EXPECT_NEAR(step.x(), 0.f, 0.01f) << frame;
+            EXPECT_NEAR(step.y(), 0.f, 0.01f) << frame;
+        }
+        EXPECT_GT(moved, 1.f) << "the muscles did pull";
+    }
+
+    TEST(MWRenderLimpBodyTest, doesNotFallThroughAWall)
+    {
+        const Person person;
+        LimpBody body = person.drop([](const osg::Vec3f& from, const osg::Vec3f& to) {
+            const auto wall = meet(from, to, { 0, -30, 0 }, { 0, 1, 0 });
+            return wall ? wall : meet(from, to, {}, { 0, 0, 1 });
+        });
+        body.push({ 0, -400, 0 }, { 0, 0, 110 });
+        fall(body, 4.f);
+        for (std::size_t i = 0; i < person.mJoints.size(); ++i)
+            EXPECT_GT(body.getPlace(i).y(), -30.f) << i;
+    }
+}

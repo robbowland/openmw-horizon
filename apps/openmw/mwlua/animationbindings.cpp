@@ -157,6 +157,24 @@ namespace MWLua
             return Priority::Priority_Default;
         }
 
+        MWRender::BodyDrop readBodyDrop(const sol::table& options)
+        {
+            MWRender::BodyDrop drop;
+            if (const auto seconds = options.get<sol::optional<Misc::FiniteFloat>>("seconds"))
+                drop.mSeconds = std::clamp(static_cast<float>(*seconds), 0.f, 10.f);
+            const auto push = options.get<sol::optional<glm::vec3>>("push");
+            const auto at = options.get<sol::optional<glm::vec3>>("at");
+            if (push.has_value() != at.has_value())
+                throw std::runtime_error("dropBody: `push` and `at` go together");
+            if (push)
+            {
+                drop.mPush = Misc::Convert::toOsg(*push);
+                drop.mPushedAt = Misc::Convert::toOsg(*at);
+            }
+            drop.mAtOnce = options.get_or("atOnce", false);
+            return drop;
+        }
+
         MWRender::BoneSpring readBoneSpring(const sol::table& options)
         {
             const auto number = [&](std::string_view name, float lowest, float highest, float unless) {
@@ -596,6 +614,14 @@ namespace MWLua
                         anim->setBodyShift(units, seconds);
                 },
                 "setBodyShiftAction");
+        };
+        api["dropBody"] = [context](const SelfObject& object, const sol::optional<sol::table>& options) {
+            context.mLuaManager->addAction(
+                [object = Object(object), drop = options ? readBodyDrop(*options) : MWRender::BodyDrop()] {
+                    if (auto* anim = dynamic_cast<MWRender::ActorAnimation*>(getShownAnimation(object)))
+                        anim->dropBody(drop);
+                },
+                "dropBodyAction");
         };
         // local: an expression over an NPC's own talk and blink: `weight` (0-1) added to the head's morph targets of
         // `role`, the head's text-key range they move most in ("blink": the eyelids, "talk": the mouth; a head may
