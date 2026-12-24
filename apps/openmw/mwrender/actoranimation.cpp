@@ -888,7 +888,8 @@ namespace MWRender
                 return std::nullopt;
             return LimpBody::Ground{ hit.mHitPos, hit.mHitNormal };
         };
-        mFalling = new FallingBody(mObjectRoot, findBodyJoints(getBones(), getFlesh()), findGround, drop);
+        mFalling = new FallingBody(
+            mSlopeParent ? mSlopeParent : mInsert, mObjectRoot, findBodyJoints(getBones(), getFlesh()), findGround, drop);
         resetActiveGroups(); // puts its callback outside the others
     }
 

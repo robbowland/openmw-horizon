@@ -19,7 +19,7 @@
 
 namespace MWRender
 {
-    /// How a body lies: its bones by name, each against the one it hangs from.
+    /// How a body lies: its bones by name, each in the space of its actor, whatever leans or moves them in between.
     using BodyPose = std::map<std::string, osg::Matrix, Misc::StringUtils::CiComp>;
 
     /// How animation.dropBody (files/lua_api/openmw/animation.lua) lets a body go.
@@ -37,8 +37,9 @@ namespace MWRender
     class FallingBody : public SceneUtil::NodeCallback<FallingBody>
     {
     public:
-        FallingBody(const osg::Group* modelRoot, std::span<const BodyJoint> joints, LimpBody::FindGround findGround,
-            const BodyDrop& drop);
+        /// `actor`: the node that has the actor's place in the world.
+        FallingBody(const osg::Group* actor, const osg::Group* modelRoot, std::span<const BodyJoint> joints,
+            LimpBody::FindGround findGround, const BodyDrop& drop);
 
         void operator()(osg::Node* node, osg::NodeVisitor* nv);
 
@@ -50,7 +51,7 @@ namespace MWRender
         {
             LayerBone mLayer;
             osg::Matrix mDrawn; // by the clip, in model space
-            osg::Matrix mResting; // as it has fallen, against its parent bone
+            osg::Matrix mFallen; // in the actor's space
         };
 
         /// The end of a limb has a weight but no bone.
@@ -61,8 +62,10 @@ namespace MWRender
         };
 
         void readPose();
+        void layDown();
         void writePose();
 
+        osg::observer_ptr<const osg::Group> mActor;
         osg::observer_ptr<const osg::Group> mModelRoot;
         std::vector<Bone> mBones;
         std::vector<Tip> mTips; // their joints of the limp body follow those of the bones

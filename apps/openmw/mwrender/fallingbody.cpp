@@ -55,18 +55,19 @@ namespace MWRender
             return limp;
         }
 
-        osg::Matrix getWorldMatrix(const osg::Node* node)
+        /// From the space of a node to that of one above it, or to the world.
+        osg::Matrix getMatrix(const osg::Node* node, const osg::Node* above = nullptr)
         {
-            osg::Matrix world;
-            for (; node != nullptr && node->asCamera() == nullptr;
+            osg::Matrix matrix;
+            for (; node != nullptr && node != above && node->asCamera() == nullptr;
                 node = node->getNumParents() > 0 ? node->getParent(0) : nullptr)
                 if (const osg::Transform* transform = node->asTransform())
                 {
                     osg::Matrix local;
                     transform->computeLocalToWorldMatrix(local, nullptr);
-                    world.postMult(local);
+                    matrix.postMult(local);
                 }
-            return world;
+            return matrix;
         }
 
         osg::Quat getTurn(osg::Matrix matrix)
@@ -82,9 +83,10 @@ namespace MWRender
         }
     }
 
-    FallingBody::FallingBody(const osg::Group* modelRoot, std::span<const BodyJoint> joints,
+    FallingBody::FallingBody(const osg::Group* actor, const osg::Group* modelRoot, std::span<const BodyJoint> joints,
         LimpBody::FindGround findGround, const BodyDrop& drop)
-        : mModelRoot(modelRoot)
+        : mActor(actor)
+        , mModelRoot(modelRoot)
         , mBody(makeLimp(joints), std::move(findGround))
         , mDrop(drop)
         , mLies(!drop.mPose.empty())
@@ -96,7 +98,7 @@ namespace MWRender
                 continue; // the model has changed since
             if (joint.mTip)
                 mTips.push_back({ mBones.size(),
-                    getTurn(getWorldMatrix(joint.mNode)).inverse() * osg::Vec3d(*joint.mTip - joint.mPosition) });
+                    getTurn(getMatrix(joint.mNode)).inverse() * osg::Vec3d(*joint.mTip - joint.mPosition) });
             // the scene keeps its nodes writable; the finder only reads them
             osg::Transform* transform = const_cast<osg::Node*>(joint.mNode)->asTransform();
             mBones.push_back({ LayerBone(transform->asMatrixTransform()), {}, mLies ? lies->second : osg::Matrix() });
@@ -115,8 +117,7 @@ namespace MWRender
         mLastTime = now;
         if (mLies)
         {
-            for (Bone& bone : mBones)
-                bone.mLayer.write(bone.mResting);
+            writePose();
             return;
         }
 
@@ -130,7 +131,10 @@ namespace MWRender
         }
         mBody.fall(seconds);
         if (mBody.isLimp())
+        {
+            layDown();
             writePose();
+        }
         mLies = mBody.isAtRest();
     }
 
@@ -139,13 +143,13 @@ namespace MWRender
         BodyPose pose;
         if (mLies)
             for (const Bone& bone : mBones)
-                pose.emplace(bone.mLayer.mNode->getName(), bone.mResting);
+                pose.emplace(bone.mLayer.mNode->getName(), bone.mFallen);
         return pose;
     }
 
     void FallingBody::readPose()
     {
-        const osg::Matrix world = getWorldMatrix(mModelRoot.get());
+        const osg::Matrix world = getMatrix(mModelRoot.get());
         const osg::Quat turn = getTurn(world);
         for (std::size_t i = 0; i < mBones.size(); ++i)
         {
@@ -162,21 +166,26 @@ namespace MWRender
         }
     }
 
-    void FallingBody::writePose()
+    void FallingBody::layDown()
     {
-        const osg::Matrix world = getWorldMatrix(mModelRoot.get());
+        const osg::Matrix world = getMatrix(mModelRoot.get());
         const osg::Matrix toModel = osg::Matrix::inverse(world);
+        const osg::Matrix toActor = getMatrix(mModelRoot.get(), mActor.get());
         const osg::Quat turn = getTurn(world);
         for (std::size_t i = 0; i < mBones.size(); ++i)
         {
-            Bone& bone = mBones[i];
-            osg::Matrix fallen = bone.mDrawn;
+            osg::Matrix fallen = mBones[i].mDrawn;
             fallen.setTrans(osg::Vec3d());
             fallen.postMultRotate(turn * mBody.getTurn(i) * turn.inverse());
             fallen.setTrans(osg::Vec3d(mBody.getPlace(i)) * toModel);
-            const osg::Node* parent = bone.mLayer.mNode->getParent(0); // has fallen by now
-            bone.mResting = fallen * osg::Matrix::inverse(FootIkController::modelMatrix(parent, mModelRoot.get()));
-            bone.mLayer.write(bone.mResting);
+            mBones[i].mFallen = fallen * toActor;
         }
+    }
+
+    void FallingBody::writePose()
+    {
+        for (Bone& bone : mBones) // a parent has its own pose by now
+            bone.mLayer.write(
+                bone.mFallen * osg::Matrix::inverse(getMatrix(bone.mLayer.mNode->getParent(0), mActor.get())));
     }
 }

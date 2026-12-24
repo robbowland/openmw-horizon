@@ -321,8 +321,8 @@
 -- How a dropped body has come to rest. A script can save it.
 -- @function [parent=#animation] getRestingPose
 -- @param openmw.core#GameObject actor
--- @return #table The bones' names, each with an @{openmw.util#Transform} against the bone it hangs from; nil while the
--- body falls, and for one that `dropBody` never let go.
+-- @return #table The bones' names, each with an @{openmw.util#Transform} in the actor's own space; nil while the body
+-- falls, and for one that `dropBody` never let go.
 
 ---
 -- Move the body over feet that stay planted: weight on one leg, a crouch before a leap. The knees bend for it.
