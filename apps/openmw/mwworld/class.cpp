@@ -117,7 +117,7 @@ namespace MWWorld
     }
 
     void Class::hit(const Ptr& ptr, float attackStrength, float attackWindUp, int type, const Ptr& victim,
-        const osg::Vec3f& hitPosition, bool success) const
+        const MWMechanics::BlowSpot& spot, bool success) const
     {
         throw std::runtime_error("class cannot hit");
     }

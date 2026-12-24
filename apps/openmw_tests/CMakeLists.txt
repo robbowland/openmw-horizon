@@ -22,10 +22,12 @@ file(GLOB UNITTEST_SRC_FILES
     mwlua/testobjectcache.cpp
     mwlua/testmwscriptbindings.cpp
 
+    mwmechanics/testblow.cpp
     mwmechanics/testplantedfeet.cpp
     mwmechanics/testweaponpath.cpp
 
     mwphysics/testscriptedcollisions.cpp
+    mwrender/testbodyparts.cpp
     mwrender/testfacemorphs.cpp
     mwrender/testhandikcontroller.cpp
     mwrender/testhandiksolver.cpp

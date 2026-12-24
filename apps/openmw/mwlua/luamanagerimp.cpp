@@ -735,7 +735,7 @@ namespace MWLua
 
     void LuaManager::onHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, const MWWorld::Ptr& weapon,
         const MWWorld::Ptr& ammo, int attackType, float attackStrength, float attackWindUp, float damage, bool isHealth,
-        const osg::Vec3f& hitPos, bool successful, MWMechanics::DamageSourceType sourceType)
+        const MWMechanics::BlowSpot& spot, bool successful, MWMechanics::DamageSourceType sourceType)
     {
         mLua.protectedCall([&](LuaUtil::LuaView& view) {
             sol::table damageTable = view.newTable();
@@ -755,7 +755,11 @@ namespace MWLua
             data["strength"] = attackStrength;
             data["windUp"] = attackWindUp;
             data["damage"] = damageTable;
-            data["hitPos"] = Misc::Convert::toGlm(hitPos);
+            data["hitPos"] = Misc::Convert::toGlm(spot.mPosition);
+            if (spot.mDirection != osg::Vec3f())
+                data["hitDirection"] = Misc::Convert::toGlm(spot.mDirection);
+            if (!spot.mBone.empty())
+                data["hitBone"] = spot.mBone;
             data["successful"] = successful;
             switch (sourceType)
             {

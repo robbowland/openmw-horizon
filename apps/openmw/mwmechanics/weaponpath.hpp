@@ -2,6 +2,7 @@
 #define OPENMW_MECHANICS_WEAPONPATH_H
 
 #include <optional>
+#include <vector>
 
 #include <osg/Vec3f>
 
@@ -40,10 +41,13 @@ namespace MWMechanics
         std::optional<WeaponContact> follow(
             const WeaponLine& line, const MWWorld::ConstPtr& actor, const MWPhysics::RayCastingInterface& rayCasting);
 
-        void reset() { mLast.reset(); }
+        /// Where the weapon has been since the swing began.
+        const std::vector<WeaponLine>& getLines() const { return mLines; }
+
+        void reset() { mLines.clear(); }
 
     private:
-        std::optional<WeaponLine> mLast;
+        std::vector<WeaponLine> mLines;
     };
 }
 

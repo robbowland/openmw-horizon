@@ -6,6 +6,7 @@
 #include "blendmask.hpp"
 #include "bonegroup.hpp"
 
+#include "../mwmechanics/blow.hpp"
 #include "../mwmechanics/weaponpath.hpp"
 #include "../mwworld/movementdirection.hpp"
 #include "../mwworld/ptr.hpp"
@@ -594,6 +595,9 @@ namespace MWRender
 
         /// Return the world transform of the node with the specified name, or nothing if not existing.
         std::optional<osg::Matrixf> getNodeWorldTransform(std::string_view name) const;
+
+        /// Where the parts of the body are, and how thick.
+        std::vector<MWMechanics::BodyPart> getBodyParts() const;
 
         /// Return the world transform of the head: the "Head" node if there is one, otherwise "Bip01 Head".
         std::optional<osg::Matrixf> getHeadWorldTransform() const;

@@ -26,6 +26,7 @@
 #include "../mwworld/inventorystore.hpp"
 
 #include "actorutil.hpp"
+#include "blow.hpp"
 #include "difficultyscaling.hpp"
 #include "movement.hpp"
 #include "npcstats.hpp"
@@ -222,7 +223,7 @@ namespace MWMechanics
     }
 
     void projectileHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, MWWorld::Ptr weapon,
-        const MWWorld::Ptr& projectile, const osg::Vec3f& hitPosition, float attackStrength, float attackWindUp)
+        const MWWorld::Ptr& projectile, const BlowSpot& spot, float attackStrength, float attackWindUp)
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const MWWorld::Store<ESM::GameSetting>& gmst = world->getStore().get<ESM::GameSetting>();
@@ -244,7 +245,7 @@ namespace MWMechanics
             if (Misc::Rng::roll0to99(world->getPrng()) >= getHitChance(attacker, victim, skillValue))
             {
                 MWBase::Environment::get().getLuaManager()->onHit(attacker, victim, weapon, projectile, 0,
-                    attackStrength, attackWindUp, damage, false, hitPosition, false,
+                    attackStrength, attackWindUp, damage, false, spot, false,
                     MWMechanics::DamageSourceType::Ranged);
                 MWMechanics::reduceWeaponCondition(damage, false, weapon, attacker);
                 return;
@@ -290,7 +291,7 @@ namespace MWMechanics
         }
 
         // Apply "On hit" effect of the projectile
-        bool appliedEnchantment = applyOnStrikeEnchantment(attacker, victim, projectile, hitPosition, true);
+        bool appliedEnchantment = applyOnStrikeEnchantment(attacker, victim, projectile, spot.mPosition, true);
 
         if (validVictim)
         {
@@ -309,7 +310,7 @@ namespace MWMechanics
             }
 
             MWBase::Environment::get().getLuaManager()->onHit(attacker, victim, weapon, projectile, 0, attackStrength,
-                attackWindUp, damage, true, hitPosition, true, MWMechanics::DamageSourceType::Ranged);
+                attackWindUp, damage, true, spot, true, MWMechanics::DamageSourceType::Ranged);
         }
     }
 

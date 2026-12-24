@@ -25,8 +25,8 @@ namespace MWMechanics
     std::optional<WeaponContact> WeaponPath::follow(
         const WeaponLine& line, const MWWorld::ConstPtr& actor, const MWPhysics::RayCastingInterface& rayCasting)
     {
-        const WeaponLine last = mLast.value_or(line);
-        mLast = line;
+        const WeaponLine last = mLines.empty() ? line : mLines.back();
+        mLines.push_back(line);
         osg::Vec3f was = last.mTip - last.mGrip;
         osg::Vec3f is = line.mTip - line.mGrip;
         was.normalize();

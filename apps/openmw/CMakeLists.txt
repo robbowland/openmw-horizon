@@ -18,7 +18,7 @@ set(OPENMW_HEADERS
 source_group(apps/openmw FILES main.cpp androidmain.cpp ${OPENMW_SOURCES} ${OPENMW_HEADERS} ${OPENMW_RESOURCES})
 
 add_openmw_dir (mwrender
-    actors objects renderingmanager animation rotatecontroller footikcontroller posturecontroller handikcontroller facemorphs sky skyutil npcanimation esm4npcanimation vismask
+    actors objects renderingmanager animation rotatecontroller footikcontroller posturecontroller handikcontroller bodyparts facemorphs sky skyutil npcanimation esm4npcanimation vismask
     creatureanimation effectmanager util renderinginterface pathgrid rendermode weaponanimation screenshotmanager
     bulletdebugdraw globalmap characterpreview camera localmap water terrainstorage ripplesimulation
     renderbin actoranimation landmanager navmesh actorspaths recastmesh fogmanager objectpaging distantlights pagingchunk groundcover
@@ -104,7 +104,7 @@ add_openmw_dir (mwmechanics
     drawstate spells activespells npcstats aipackage aisequence aipursue alchemy aiwander aitravel aifollow aiavoiddoor aibreathe
     aicast aiescort aiface aiactivate aicombat recharge repair enchanting pathfinding pathgrid security spellcasting spellresistance
     disease pickpocket levelledlist combat steering obstacle autocalcspell difficultyscaling aicombataction summoning
-    character actors objects aistate weaponpriority spellpriority weapontype spellutil plantedfeet weaponpath
+    character actors objects aistate weaponpriority spellpriority weapontype spellutil plantedfeet weaponpath blow
     spelleffects
     )
 

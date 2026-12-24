@@ -227,6 +227,8 @@ namespace MWMechanics
 
         bool updateWeaponState();
         void followWeapon();
+        BlowSpot findBlow() const;
+        void strike(int attackType);
         void updateIdleStormState(bool inwater) const;
 
         std::string chooseRandomAttackAnimation() const;

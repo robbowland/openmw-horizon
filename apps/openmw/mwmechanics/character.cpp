@@ -1153,8 +1153,7 @@ namespace MWMechanics
             // and processing multiple hit keys for a single attack
             if (mReadyToHit)
             {
-                charClass.hit(
-                    mPtr, mAttackStrength, mAttackWindUp, attackType, mAttackVictim, mAttackHitPos, mAttackSuccess);
+                strike(attackType);
                 mReadyToHit = false;
             }
         }
@@ -1188,14 +1187,11 @@ namespace MWMechanics
                 prepareHit();
 
                 if (groupname == "attack1" || groupname == "swimattack1")
-                    charClass.hit(mPtr, mAttackStrength, mAttackWindUp, ESM::Weapon::AT_Chop, mAttackVictim,
-                        mAttackHitPos, mAttackSuccess);
+                    strike(ESM::Weapon::AT_Chop);
                 else if (groupname == "attack2" || groupname == "swimattack2")
-                    charClass.hit(mPtr, mAttackStrength, mAttackWindUp, ESM::Weapon::AT_Slash, mAttackVictim,
-                        mAttackHitPos, mAttackSuccess);
+                    strike(ESM::Weapon::AT_Slash);
                 else if (groupname == "attack3" || groupname == "swimattack3")
-                    charClass.hit(mPtr, mAttackStrength, mAttackWindUp, ESM::Weapon::AT_Thrust, mAttackVictim,
-                        mAttackHitPos, mAttackSuccess);
+                    strike(ESM::Weapon::AT_Thrust);
             }
         }
         else if (action == "shoot attach")
@@ -1348,6 +1344,44 @@ namespace MWMechanics
                                                    : ESM::Weapon::AT_Thrust;
             MWBase::Environment::get().getLuaManager()->weaponContact(mPtr, type, mCurrentWeapon, *contact);
         }
+    }
+
+    BlowSpot CharacterController::findBlow() const
+    {
+        if (mAttackVictim.isEmpty())
+            return {};
+        osg::Vec3f towards
+            = mAttackVictim.getRefData().getPosition().asVec3() - mPtr.getRefData().getPosition().asVec3();
+        towards.normalize();
+        BlowSpot spot{ mAttackHitPos, towards, {} };
+        const MWRender::Animation* const victim
+            = MWBase::Environment::get().getWorld()->getAnimation(mAttackVictim);
+        if (victim == nullptr)
+            return spot;
+
+        const std::vector<BodyPart> body = victim->getBodyParts();
+        std::vector<WeaponLine> path = mWeaponPath.getLines();
+        if (path.empty())
+        {
+            std::optional<WeaponLine> weapon = mAnimation->getWeaponLine();
+            if (!weapon)
+                weapon = findStrikingLimb(mAnimation->getBodyParts(), body);
+            if (weapon)
+                path.push_back(*weapon);
+        }
+        if (const std::optional<BlowSpot> found = findBlowSpot(path, body))
+        {
+            spot = *found;
+            if (spot.mDirection == osg::Vec3f())
+                spot.mDirection = towards;
+        }
+        return spot;
+    }
+
+    void CharacterController::strike(int attackType)
+    {
+        mPtr.getClass().hit(
+            mPtr, mAttackStrength, mAttackWindUp, attackType, mAttackVictim, findBlow(), mAttackSuccess);
     }
 
     bool CharacterController::updateWeaponState()

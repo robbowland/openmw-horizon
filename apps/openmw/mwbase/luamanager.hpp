@@ -15,6 +15,7 @@
 #include <components/sdlutil/events.hpp>
 
 #include "../mwmechanics/attacktype.hpp"
+#include "../mwmechanics/blow.hpp"
 #include "../mwmechanics/damagesourcetype.hpp"
 #include "../mwmechanics/weaponpath.hpp"
 #include "../mwrender/animationpriority.hpp"
@@ -102,7 +103,7 @@ namespace MWBase
         virtual void skillUse(const MWWorld::Ptr& actor, ESM::RefId skillId, int useType, float scale) = 0;
         virtual void onHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, const MWWorld::Ptr& weapon,
             const MWWorld::Ptr& ammo, int attackType, float attackStrength, float attackWindUp, float damage,
-            bool isHealth, const osg::Vec3f& hitPos, bool successful, MWMechanics::DamageSourceType)
+            bool isHealth, const MWMechanics::BlowSpot& spot, bool successful, MWMechanics::DamageSourceType)
             = 0;
         virtual void exteriorCreated(MWWorld::CellStore& cell) = 0;
         virtual void actorDied(const MWWorld::Ptr& actor) = 0;

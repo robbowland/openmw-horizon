@@ -1,4 +1,5 @@
 #include "animation.hpp"
+#include "bodyparts.hpp"
 #include "footikcontroller.hpp"
 
 #include <algorithm>
@@ -2349,6 +2350,14 @@ namespace MWRender
             return std::nullopt;
         // Never empty: a node without parents still yields the path to itself
         return osg::computeLocalToWorld(node->getParentalNodePaths()[0]);
+    }
+
+    std::vector<MWMechanics::BodyPart> Animation::getBodyParts() const
+    {
+        std::vector<std::pair<std::string_view, const osg::Node*>> nodes;
+        for (const auto& [name, node] : getNodeMap())
+            nodes.emplace_back(name, node.get());
+        return findBodyParts(nodes);
     }
 
     std::optional<osg::Matrixf> Animation::getHeadWorldTransform() const
