@@ -39,7 +39,7 @@ namespace MWRender
             const SceneUtil::LightSource* mLight = nullptr;
             int mLightId = -1;
             osg::Vec3f mLightPosition;
-            float mLightRadius = 0.f;
+            float mReach = 0.f;
             std::vector<MWWorld::Ptr> mActors;
             float mScore = 0.f;
         };

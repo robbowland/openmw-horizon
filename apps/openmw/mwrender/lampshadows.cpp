@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <set>
@@ -69,6 +70,21 @@ namespace MWRender
         float luminance(const osg::Vec4f& colour)
         {
             return 0.2126f * colour.r() + 0.7152f * colour.g() + 0.0722f * colour.b();
+        }
+
+        // How far a lamp lights things in Rafael's shaders: twice its own radius. They take [Shaders] light radius
+        // multiplier back out, which only widens the reach that gives objects their lamps.
+        float getReach(const SceneUtil::LightSource& light)
+        {
+            return 2.f * light.getRadius();
+        }
+
+        // How a lamp fades towards the end of its reach: CalculateFalloffOfRoot in lib/light/lighting.glsl.
+        float getFade(float distance, float reach)
+        {
+            const float squared = distance * distance / (reach * reach);
+            const float inside = 1.f - squared * squared;
+            return 0.25f * inside * inside / std::sqrt(squared + 0.006f);
         }
 
         // The object a light belongs to: its node below a cell's root (a lamp's model, an invisible light, an actor
@@ -161,7 +177,6 @@ namespace MWRender
             actors.push_back(player);
 
         const auto& lights = mLightRoot->getLights();
-        const float radiusMultiplier = mLightRoot->getPointLightRadiusMultiplier();
 
         std::map<const MWWorld::LiveCellRefBase*, int> choices;
         std::map<int, Tile> byLight;
@@ -187,17 +202,12 @@ namespace MWRender
                 const SceneUtil::LightSource* source = transform.mLightSource;
                 if (source->getEmpty())
                     continue;
-                const float radius = source->getRadius() * radiusMultiplier;
+                const float reach = getReach(*source);
                 const float distance = (transform.mWorldMatrix.getTrans() - chest).length();
-                if (radius <= 0.f || distance >= radius || carriedBy(source, actorNode))
+                if (reach <= 0.f || distance >= reach || carriedBy(source, actorNode))
                     continue;
                 const SceneUtil::Light* light = const_cast<SceneUtil::LightSource*>(source)->getLight(0);
-                const float attenuation = 1.f
-                    / std::max(1e-4f,
-                        light->getConstantAttenuation() + light->getLinearAttenuation() * distance
-                            + light->getQuadraticAttenuation() * distance * distance);
-                const float fade = 1.f - (distance / radius) * (distance / radius);
-                const float score = luminance(light->getDiffuse()) * attenuation * fade;
+                const float score = luminance(light->getDiffuse()) * getFade(distance, reach);
                 scores.emplace_back(&transform, score);
                 if (score > bestScore)
                 {
@@ -224,7 +234,7 @@ namespace MWRender
             tile.mLight = best->mLightSource;
             tile.mLightId = id;
             tile.mLightPosition = best->mWorldMatrix.getTrans();
-            tile.mLightRadius = best->mLightSource->getRadius() * radiusMultiplier;
+            tile.mReach = getReach(*best->mLightSource);
             tile.mActors.push_back(actor);
             tile.mScore = std::max(tile.mScore, bestScore);
             for (const auto& [transform, score] : scores)
@@ -240,7 +250,7 @@ namespace MWRender
                     other.mLight = transform->mLightSource;
                     other.mLightId = lightId;
                     other.mLightPosition = transform->mWorldMatrix.getTrans();
-                    other.mLightRadius = transform->mLightSource->getRadius() * radiusMultiplier;
+                    other.mReach = getReach(*transform->mLightSource);
                 }
                 other.mScore = std::max(other.mScore, score);
             }
@@ -322,8 +332,7 @@ namespace MWRender
             spec.mEye = eye;
             spec.mCenter = eye + direction * 100.f;
             spec.mRadius = bound.radius();
-            // Rafael's lighting reaches twice the light's radius
-            spec.mReach = 2.f * tile.mLightRadius;
+            spec.mReach = tile.mReach;
             spec.mFloor = floor - sFloorMargin;
             return true;
         };
@@ -401,7 +410,7 @@ namespace MWRender
                 actorsText << ' ' << actor.getCellRef().getRefId();
             Log(Debug::Info) << "LAMP_TILE " << i << " light=" << tile.mLightId << " at " << tile.mLightPosition.x()
                              << ',' << tile.mLightPosition.y() << ',' << tile.mLightPosition.z()
-                             << " radius=" << tile.mLightRadius << " score=" << tile.mScore << " actors" << actorsText.str()
+                             << " reach=" << tile.mReach << " score=" << tile.mScore << " actors" << actorsText.str()
                              << " casters=" << (i < specsLog.size() ? specsLog[i] : 0);
         }
         Log(Debug::Info) << "LAMP_TILES " << mTiles.size() << " of " << byLight.size() << " lamps, " << actors.size()
@@ -447,7 +456,6 @@ namespace MWRender
         std::map<osg::Node*, Candidate> carriedByActors;
         // the lights of this frame: a slot whose light is gone (another cell) is free at once, without fading
         std::set<int> live;
-        const float radiusMultiplier = mLightRoot->getPointLightRadiusMultiplier();
         for (const auto& transform : mLightRoot->getLights())
         {
             SceneUtil::LightSource* source = transform.mLightSource;
@@ -459,7 +467,7 @@ namespace MWRender
             osg::Node* object = owningObject(source);
             if (object && playerLight && (object->getNodeMask() & Mask_Player))
             {
-                const float reach = 2.f * source->getRadius() * radiusMultiplier;
+                const float reach = getReach(*source);
                 if (!carried || reach > carried->mReach)
                     carried = Candidate{ &transform, object, reach, -1e9f, true, true };
                 continue;
@@ -467,7 +475,7 @@ namespace MWRender
             if (object && carriedCount > 0 && (object->getNodeMask() & Mask_Actor)
                 && !(object->getNodeMask() & Mask_Player))
             {
-                const float reach = 2.f * source->getRadius() * radiusMultiplier;
+                const float reach = getReach(*source);
                 float distance = (transform.mWorldMatrix.getTrans() - playerPosition).length() - reach;
                 // as a lamp, a carried light with a slot keeps it until clearly further than the others
                 if (std::find(mStaticSlots.begin(), mStaticSlots.end(), source->getId()) != mStaticSlots.end())
@@ -494,7 +502,7 @@ namespace MWRender
             if (mFrame < moved.mStillFrom)
                 continue;
             // Rafael's lighting reaches twice the light's radius
-            const float reach = 2.f * source->getRadius() * radiusMultiplier;
+            const float reach = getReach(*source);
             float distance = (transform.mWorldMatrix.getTrans() - playerPosition).length() - reach;
             // a lamp with a slot keeps it until clearly further than the others (new maps cost six draws)
             if (std::find(mStaticSlots.begin(), mStaticSlots.end(), source->getId()) != mStaticSlots.end())
