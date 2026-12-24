@@ -1011,10 +1011,13 @@ namespace MWLua
                 const MWWorld::Ptr& object = scripts->getPtrOrEmpty();
                 if (!object.isEmpty() && object.getClass().isActor())
                 {
-                    // Bone turns outlive the scripts that set them: the new ones start from none.
+                    // Bone turns and springs outlive the scripts that set them: the new ones start from none.
                     MWRender::Animation* animation = MWBase::Environment::get().getWorld()->getAnimation(object);
                     if (auto* actor = dynamic_cast<MWRender::ActorAnimation*>(animation))
+                    {
                         actor->clearBoneTurns();
+                        actor->releaseBoneSprings();
+                    }
                 }
                 scripts->setActive(true);
             }
