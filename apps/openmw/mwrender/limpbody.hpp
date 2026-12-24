@@ -28,7 +28,7 @@ namespace MWRender
         {
             std::size_t mParent = sNone; // comes before this one
             float mGirth = 5.f; // from the bone to the skin
-            // how far the bone may turn from the clip's pose against its parent; half as far about its own length; radians
+            // radians the bone may turn from the clip's pose against its parent, half as far about its own length
             float mBend = 0.6f;
             bool mHinge = false; // a knee or an elbow: turns about its own z axis, and never past straight
         };
@@ -65,6 +65,12 @@ namespace MWRender
         const osg::Quat& getTurn(std::size_t joint) const { return mWeights[joint].mTurn; }
 
     private:
+        struct Contact
+        {
+            Ground mGround;
+            float mSunk = 0.f; // how deep in it the flesh was when they met, less what has come out since
+        };
+
         struct Weight
         {
             osg::Vec3f mPlace;
@@ -75,8 +81,8 @@ namespace MWRender
             float mAbout = 0.f; // how far it had turned about its own axis after the last step; radians
             float mAside = 0.f; // and otherwise
             osg::Quat mTurn; // of its bone, from the clip's pose
-            std::optional<Ground> mFloor;
-            std::optional<Ground> mWall;
+            std::optional<Contact> mFloor;
+            std::optional<Contact> mWall;
         };
 
         /// What moves as one: the middle of its weight, how far a given spin turns it (the inverse of its inertia), and
@@ -105,6 +111,7 @@ namespace MWRender
         osg::Vec3f getAxis(std::size_t joint) const;
         std::pair<float, osg::Quat> split(std::size_t joint, const osg::Quat& bent) const;
         void feelGround();
+        void meet(std::size_t joint, std::optional<Contact>& contact, const std::optional<Ground>& ground) const;
         void keepLengths();
         void bend(float tone);
         void twist(const Lump& lump, const Lump& against, const osg::Quat& turn);

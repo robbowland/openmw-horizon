@@ -79,6 +79,9 @@ namespace SceneUtil
 
         osg::ref_ptr<osg::Geometry> getSourceGeometry() const;
 
+        /// The vertices that each bone holds at least this much of, in the bone's own space.
+        std::vector<std::pair<std::string_view, std::vector<osg::Vec3f>>> getVerticesByBone(float weight) const;
+
         void accept(osg::NodeVisitor& nv) override;
         bool supports(const osg::PrimitiveFunctor&) const override { return true; }
         void accept(osg::PrimitiveFunctor&) const override;

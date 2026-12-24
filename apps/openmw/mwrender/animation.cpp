@@ -1,5 +1,5 @@
 #include "animation.hpp"
-#include "bodyparts.hpp"
+#include "bodyflesh.hpp"
 #include "footikcontroller.hpp"
 
 #include <algorithm>
@@ -2012,6 +2012,8 @@ namespace MWRender
         }
         mObjectRoot = nullptr;
         mSkeleton = nullptr;
+        mOwnFlesh = nullptr;
+        mFlesh.reset();
 
         mNodeMap.clear();
         mNodeMapCreated = false;
@@ -2105,6 +2107,7 @@ namespace MWRender
             SceneUtil::RemoveTriBipVisitor removeTriBipVisitor;
             mObjectRoot->accept(removeTriBipVisitor);
             removeTriBipVisitor.remove();
+            mOwnFlesh = mResourceSystem->getSceneManager()->getTemplate(VFS::Path::toNormalized(model));
         }
 
         if (!mLightListCallback)
@@ -2364,7 +2367,14 @@ namespace MWRender
 
     std::vector<MWMechanics::BodyPart> Animation::getBodyParts() const
     {
-        return findBodyParts(getBones());
+        return findBodyParts(getBones(), getFlesh());
+    }
+
+    const BodyFlesh& Animation::getFlesh() const
+    {
+        if (!mFlesh)
+            mFlesh = mOwnFlesh ? measureFlesh(*mOwnFlesh) : BodyFlesh();
+        return *mFlesh;
     }
 
     std::optional<osg::Matrixf> Animation::getHeadWorldTransform() const

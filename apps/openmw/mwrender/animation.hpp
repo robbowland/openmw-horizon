@@ -4,6 +4,7 @@
 #include "animationpriority.hpp"
 #include "animblendcontroller.hpp"
 #include "blendmask.hpp"
+#include "bodyparts.hpp"
 #include "bonegroup.hpp"
 
 #include "../mwmechanics/blow.hpp"
@@ -264,6 +265,9 @@ namespace MWRender
 
         mutable NodeMap mNodeMap;
         mutable bool mNodeMapCreated;
+
+        osg::ref_ptr<const osg::Node> mOwnFlesh; // the model as loaded, without what the creature wears
+        mutable std::optional<BodyFlesh> mFlesh; // measured when first needed
 
         MWWorld::Ptr mPtr;
 
@@ -599,6 +603,9 @@ namespace MWRender
 
         /// The bones that can have flesh on them, by name.
         std::vector<std::pair<std::string_view, const osg::Node*>> getBones() const;
+
+        /// Of a creature by its own model; empty for people, whose skin, clothes and armour hide it.
+        const BodyFlesh& getFlesh() const;
 
         /// Where the parts of the body are, and how thick.
         std::vector<MWMechanics::BodyPart> getBodyParts() const;

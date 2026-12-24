@@ -439,6 +439,22 @@ namespace SceneUtil
         return mSourceGeometry;
     }
 
+    std::vector<std::pair<std::string_view, std::vector<osg::Vec3f>>> RigGeometry::getVerticesByBone(float weight) const
+    {
+        std::vector<std::pair<std::string_view, std::vector<osg::Vec3f>>> held;
+        const auto* positions = dynamic_cast<const osg::Vec3Array*>(mSourceGeometry->getVertexArray());
+        if (!mData || positions == nullptr)
+            return held;
+        for (const BoneInfo& bone : mData->mBones)
+            held.emplace_back(bone.mName, std::vector<osg::Vec3f>());
+        for (const auto& [influences, vertices] : mData->mInfluences)
+            for (const auto& [bone, influence] : influences)
+                if (influence >= weight)
+                    for (const unsigned short vertex : vertices)
+                        held[bone].second.push_back((*positions)[vertex] * mData->mBones[bone].mInvBindMatrix);
+        return held;
+    }
+
     bool RigGeometry::initFromParentSkeleton(osg::NodeVisitor* nv)
     {
         const osg::NodePath& path = nv->getNodePath();

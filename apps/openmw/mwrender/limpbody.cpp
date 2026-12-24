@@ -301,22 +301,38 @@ namespace MWRender
             // From above where it was: a limb that sank in a little comes up again.
             const osg::Vec3f above(
                 weight.mPlace.x(), weight.mPlace.y(), std::max(weight.mBefore.z(), weight.mPlace.z()));
-            weight.mFloor = mFindGround(
+            std::optional<Ground> floor = mFindGround(
                 above + osg::Vec3f(0.f, 0.f, 12.f), osg::Vec3f(above.x(), above.y(), weight.mPlace.z() - girth - 2.f));
-            if (weight.mFloor && weight.mFloor->mNormal.z() < sSteepestFloor)
-                weight.mFloor.reset();
+            if (floor && floor->mNormal.z() < sSteepestFloor)
+                floor.reset();
+            meet(i, weight.mFloor, floor);
 
             osg::Vec3f way = weight.mPlace - weight.mBefore;
             way.z() = std::max(way.z(), 0.f); // the floor is felt above
             if (way.normalize() > 0.02f)
                 if (const auto wall = mFindGround(weight.mBefore, weight.mPlace + way * girth))
-                    weight.mWall = wall;
+                    meet(i, weight.mWall, wall);
             // It goes on leaning there until it has moved off.
-            if (weight.mWall && (weight.mPlace - weight.mWall->mPlace) * weight.mWall->mNormal > girth + 4.f)
+            if (weight.mWall && getDepth(i, weight.mWall->mGround, weight.mPlace) < -4.f)
                 weight.mWall.reset();
-            if (weight.mWall && (weight.mPlace - weight.mWall->mPlace).length() > 4.f * girth)
+            if (weight.mWall && (weight.mPlace - weight.mWall->mGround.mPlace).length() > 4.f * girth)
                 weight.mWall.reset();
         }
+    }
+
+    /// What is in the ground when they meet, as under the edge of a step, comes out of it by and by. Nothing presses it
+    /// in further: a leg under the trunk would go through.
+    void LimpBody::meet(std::size_t joint, std::optional<Contact>& contact, const std::optional<Ground>& ground) const
+    {
+        if (!ground)
+        {
+            contact.reset();
+            return;
+        }
+        const osg::Vec3f& before = mWeights[joint].mBefore;
+        const float depth = getDepth(joint, *ground, before);
+        const float known = contact ? std::max(getDepth(joint, contact->mGround, before), 0.f) - contact->mSunk : 0.f;
+        contact = Contact{ *ground, std::max(depth - std::max(known, 0.f) - sRise * mLastStep, 0.f) };
     }
 
     /// Two weights share a correction, the lighter one gives way more.
@@ -536,17 +552,15 @@ namespace MWRender
     void LimpBody::stayAbove(std::vector<float>& pressed)
     {
         for (std::size_t i = 0; i < mWeights.size(); ++i)
-            for (const std::optional<Ground>* ground : { &mWeights[i].mFloor, &mWeights[i].mWall })
+            for (const std::optional<Contact>* contact : { &mWeights[i].mFloor, &mWeights[i].mWall })
             {
-                if (!*ground)
+                if (!*contact)
                     continue;
-                const osg::Vec3f& normal = (*ground)->mNormal;
-                // What was in it already, as under the edge of a step, comes out of it by and by.
-                const float sunk = getDepth(i, **ground, mWeights[i].mBefore) - sRise * mLastStep;
-                const float depth = getDepth(i, **ground, mWeights[i].mPlace) - std::max(sunk, 0.f);
+                const Ground& ground = (*contact)->mGround;
+                const float depth = getDepth(i, ground, mWeights[i].mPlace) - (*contact)->mSunk;
                 if (depth <= 0.f)
                     continue;
-                mWeights[i].mPlace += normal * depth;
+                mWeights[i].mPlace += ground.mNormal * depth;
                 pressed[i] += depth;
             }
     }
@@ -557,11 +571,12 @@ namespace MWRender
         for (std::size_t i = 0; i < mWeights.size(); ++i)
         {
             Weight& weight = mWeights[i];
-            const std::optional<Ground>& ground = weight.mFloor ? weight.mFloor : weight.mWall;
-            if (pressed[i] <= 0.f || !ground)
+            const std::optional<Contact>& contact = weight.mFloor ? weight.mFloor : weight.mWall;
+            if (pressed[i] <= 0.f || !contact)
                 continue;
+            const osg::Vec3f& normal = contact->mGround.mNormal;
             osg::Vec3f slide = weight.mPlace - weight.mBefore;
-            slide -= ground->mNormal * (slide * ground->mNormal);
+            slide -= normal * (slide * normal);
             weight.mPlace -= clampLength(slide, sGrip * pressed[i]);
         }
     }

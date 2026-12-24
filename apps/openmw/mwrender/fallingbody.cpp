@@ -37,30 +37,6 @@ namespace MWRender
                 && (Misc::StringUtils::ciEndsWith(bone, "Calf") || Misc::StringUtils::ciEndsWith(bone, "Forearm"));
         }
 
-        /// A foot is one piece: of its toes, the joint that all others hang from is enough.
-        bool isToe(std::string_view bone)
-        {
-            return Misc::StringUtils::ciFind(bone, "Toe") != std::string_view::npos
-                && !Misc::StringUtils::ciEndsWith(bone, "Toe0");
-        }
-
-        std::vector<BodyJoint> dropToes(std::span<const BodyJoint> joints)
-        {
-            std::vector<BodyJoint> kept;
-            std::vector<std::size_t> places(joints.size(), LimpBody::sNone);
-            for (std::size_t i = 0; i < joints.size(); ++i)
-            {
-                if (isToe(joints[i].mName))
-                    continue;
-                BodyJoint joint = joints[i];
-                if (joint.mParent)
-                    joint.mParent = places[*joint.mParent];
-                places[i] = kept.size();
-                kept.push_back(std::move(joint));
-            }
-            return kept;
-        }
-
         std::vector<LimpBody::Joint> makeLimp(std::span<const BodyJoint> joints)
         {
             std::vector<LimpBody::Joint> limp;
@@ -73,6 +49,9 @@ namespace MWRender
                 limp.push_back({ parent, joint.mGirth, known == sBends.end() ? sBend : known->second,
                     joint.mParent && isHinge(joint.mName) });
             }
+            for (std::size_t i = 0; i < joints.size(); ++i)
+                if (joints[i].mTip)
+                    limp.push_back({ i, joints[i].mGirth, sBend, false });
             return limp;
         }
 
@@ -106,16 +85,19 @@ namespace MWRender
     FallingBody::FallingBody(const osg::Group* modelRoot, std::span<const BodyJoint> joints,
         LimpBody::FindGround findGround, const BodyDrop& drop)
         : mModelRoot(modelRoot)
-        , mBody(makeLimp(dropToes(joints)), std::move(findGround))
+        , mBody(makeLimp(joints), std::move(findGround))
         , mDrop(drop)
     {
-        for (const BodyJoint& joint : dropToes(joints))
+        for (const BodyJoint& joint : joints)
         {
+            if (joint.mTip)
+                mTips.push_back({ mBones.size(),
+                    getTurn(getWorldMatrix(joint.mNode)).inverse() * osg::Vec3d(*joint.mTip - joint.mPosition) });
             // the scene keeps its nodes writable; the finder only reads them
             osg::Transform* transform = const_cast<osg::Node*>(joint.mNode)->asTransform();
             mBones.push_back({ LayerBone(transform->asMatrixTransform()), {}, {} });
         }
-        mPose.resize(mBones.size());
+        mPose.resize(mBones.size() + mTips.size());
     }
 
     void FallingBody::operator()(osg::Node* node, osg::NodeVisitor* nv)
@@ -163,6 +145,12 @@ namespace MWRender
             bone.mDrawn = FootIkController::modelMatrix(bone.mLayer.mNode, mModelRoot.get());
             mPose[i] = osg::Matrix::rotate(getTurn(bone.mDrawn) * turn);
             mPose[i].setTrans(bone.mDrawn.getTrans() * world);
+        }
+        for (std::size_t i = 0; i < mTips.size(); ++i)
+        {
+            osg::Matrix& pose = mPose[mBones.size() + i];
+            pose = mPose[mTips[i].mBone];
+            pose.preMultTranslate(mTips[i].mOffset);
         }
     }
 

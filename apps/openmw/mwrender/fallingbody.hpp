@@ -44,11 +44,19 @@ namespace MWRender
             osg::Matrix mResting; // as it has fallen, against its parent bone
         };
 
+        /// The end of a limb has a weight but no bone.
+        struct Tip
+        {
+            std::size_t mBone;
+            osg::Vec3d mOffset; // in the turn of the bone, unscaled
+        };
+
         void readPose();
         void writePose();
 
         osg::observer_ptr<const osg::Group> mModelRoot;
         std::vector<Bone> mBones;
+        std::vector<Tip> mTips; // their joints of the limp body follow those of the bones
         LimpBody mBody;
         BodyDrop mDrop;
         std::vector<osg::Matrix> mPose; // world space, unscaled

@@ -2,13 +2,10 @@
 
 #include <algorithm>
 #include <array>
-#include <map>
-#include <set>
 
 #include <osg/Node>
 #include <osg/Transform>
 
-#include <components/misc/strings/algorithm.hpp>
 #include <components/sceneutil/util.hpp>
 
 namespace MWRender
@@ -45,12 +42,18 @@ namespace MWRender
             return contains(name, "Bip01");
         }
 
+        /// A foot is one piece: of its toes, the joint that all others hang from is enough.
+        bool isLesserToe(std::string_view name)
+        {
+            return contains(name, "Toe") && !Misc::StringUtils::ciEndsWith(name, "Toe0");
+        }
+
         /// Whether flesh hangs on it: not a mesh, a finger, or the root that a biped's pelvis shares its place with.
         bool isJoint(std::string_view name, bool biped)
         {
             if (biped)
                 return isBiped(name) && !Misc::StringUtils::ciEndsWith(name, "Bip01") && !contains(name, "Finger")
-                    && !contains(name, "Footsteps") && !contains(name, "Nub");
+                    && !contains(name, "Footsteps") && !contains(name, "Nub") && !isLesserToe(name);
             constexpr std::array<std::string_view, 7> others{ "Tri ", "Bounding Box", "Shadow", "Emitter", "Spray",
                 "Steam", ".nif" };
             return std::ranges::none_of(others, [&](std::string_view other) { return contains(name, other); });
@@ -70,19 +73,52 @@ namespace MWRender
                     return girth * size;
             return std::clamp(0.3f * length, 3.f, 15.f);
         }
+
+        /// By the names of the bones, or their length.
+        void guessFlesh(std::vector<BodyJoint>& joints)
+        {
+            float size = 1.f;
+            for (const BodyJoint& joint : joints)
+                if (Misc::StringUtils::ciEqual(joint.mName, "Bip01 L Calf") && joint.mParent)
+                    size = (joint.mPosition - joints[*joint.mParent].mPosition).length() / sThighLength;
+            for (BodyJoint& joint : joints)
+            {
+                float length = 0.f; // to the next joint, or from the one before
+                for (const BodyJoint& next : joints)
+                    if (next.mParent && &joints[*next.mParent] == &joint)
+                        length = std::max(length, (next.mPosition - joint.mPosition).length());
+                const bool isEnd = length == 0.f;
+                osg::Vec3f onwards = joint.mParent ? joint.mPosition - joints[*joint.mParent].mPosition : osg::Vec3f();
+                if (isEnd)
+                    length = onwards.normalize();
+                joint.mGirth = getGirth(joint.mName, length, size);
+                if (isEnd && joint.mParent)
+                    joint.mTip = joint.mPosition + onwards * joint.mGirth; // a head, a hand, a claw
+            }
+        }
     }
 
-    std::vector<BodyJoint> findBodyJoints(std::span<const std::pair<std::string_view, const osg::Node*>> nodes)
+    std::vector<BodyJoint> findBodyJoints(
+        std::span<const std::pair<std::string_view, const osg::Node*>> nodes, const BodyFlesh& flesh)
     {
         const bool biped = std::ranges::any_of(nodes, [](const auto& node) { return isBiped(node.first); });
         std::vector<std::pair<std::size_t, BodyJoint>> found; // with how deep each is in the tree
         for (const auto& [name, node] : nodes)
-            if (isJoint(name, biped) && !isAddedByMod(*node))
+        {
+            const auto measured = flesh.find(name);
+            if (!isJoint(name, biped) || isAddedByMod(*node) || (!flesh.empty() && measured == flesh.end()))
+                continue;
+            const osg::NodePath path = node->getParentalNodePaths()[0];
+            const osg::Matrix world = osg::computeLocalToWorld(path);
+            BodyJoint joint{ std::string(name), node, world.getTrans(), std::nullopt, 0.f, std::nullopt };
+            if (measured != flesh.end())
             {
-                const osg::NodePath path = node->getParentalNodePaths()[0];
-                found.push_back({ path.size(),
-                    { std::string(name), node, osg::computeLocalToWorld(path).getTrans(), std::nullopt } });
+                joint.mGirth = measured->second.mGirth * osg::Vec3f(world(0, 0), world(0, 1), world(0, 2)).length();
+                if (measured->second.mTip)
+                    joint.mTip = *measured->second.mTip * world;
             }
+            found.push_back({ path.size(), std::move(joint) });
+        }
         std::ranges::stable_sort(found, {}, &std::pair<std::size_t, BodyJoint>::first);
 
         std::vector<BodyJoint> joints;
@@ -99,47 +135,25 @@ namespace MWRender
                 if (const auto parent = indices.find(above); parent != indices.end())
                     joint.mParent = parent->second;
             }
-
-        float size = 1.f;
-        for (const BodyJoint& joint : joints)
-            if (Misc::StringUtils::ciEqual(joint.mName, "Bip01 L Calf") && joint.mParent)
-                size = (joint.mPosition - joints[*joint.mParent].mPosition).length() / sThighLength;
-        for (BodyJoint& joint : joints)
-        {
-            float length = 0.f; // to the next joint, or from the one before
-            for (const BodyJoint& next : joints)
-                if (next.mParent && &joints[*next.mParent] == &joint)
-                    length = std::max(length, (next.mPosition - joint.mPosition).length());
-            if (length == 0.f && joint.mParent)
-                length = (joint.mPosition - joints[*joint.mParent].mPosition).length();
-            joint.mGirth = getGirth(joint.mName, length, size);
-        }
+        if (flesh.empty())
+            guessFlesh(joints);
         return joints;
     }
 
     std::vector<MWMechanics::BodyPart> findBodyParts(
-        std::span<const std::pair<std::string_view, const osg::Node*>> nodes)
+        std::span<const std::pair<std::string_view, const osg::Node*>> nodes, const BodyFlesh& flesh)
     {
-        const std::vector<BodyJoint> joints = findBodyJoints(nodes);
+        const std::vector<BodyJoint> joints = findBodyJoints(nodes, flesh);
         std::vector<MWMechanics::BodyPart> parts;
-        std::set<std::size_t> inner;
         for (const BodyJoint& joint : joints)
         {
-            if (!joint.mParent)
-                continue;
-            const BodyJoint& start = joints[*joint.mParent];
-            parts.push_back({ start.mName, start.mPosition, joint.mPosition, start.mGirth });
-            inner.insert(*joint.mParent);
-        }
-        // The end of a limb goes on a little: a head, a hand, a claw.
-        for (std::size_t i = 0; i < joints.size(); ++i)
-        {
-            const BodyJoint& joint = joints[i];
-            if (!joint.mParent || inner.contains(i))
-                continue;
-            osg::Vec3f onwards = joint.mPosition - joints[*joint.mParent].mPosition;
-            onwards.normalize();
-            parts.push_back({ joint.mName, joint.mPosition, joint.mPosition + onwards * joint.mGirth, joint.mGirth });
+            if (joint.mParent)
+            {
+                const BodyJoint& start = joints[*joint.mParent];
+                parts.push_back({ start.mName, start.mPosition, joint.mPosition, start.mGirth });
+            }
+            if (joint.mTip)
+                parts.push_back({ joint.mName, joint.mPosition, *joint.mTip, joint.mGirth });
         }
         return parts;
     }
