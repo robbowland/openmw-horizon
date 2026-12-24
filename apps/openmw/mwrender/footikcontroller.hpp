@@ -14,8 +14,7 @@ namespace MWRender
 {
     /// Feet on the ground they stand on (slopes, stairs). Runs on the root bone: it lets the animation pose the
     /// skeleton first (traversing the bones), then bends each leg so its ankle moves up by its lift and turns the foot
-    /// by its tilt, before any skinned part reads the bones (NPCs; a creature whose mesh comes first shows it a frame
-    /// later, like its animation). ActorAnimation::updateFootIk sets lifts and tilts.
+    /// by its tilt, before any skinned part reads the bones. ActorAnimation::updateFootIk sets lifts and tilts.
     class FootIkController : public SceneUtil::NodeCallback<FootIkController>
     {
     public:

@@ -5,9 +5,12 @@
 
 #include <memory>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace SceneUtil
 {
+    class RigGeometry;
 
     /// @brief Defines a Bone hierarchy, used for updating of skeleton-space bone matrices.
     /// @note To prevent unnecessary updates, only bones that are used for skinning will be added to this hierarchy.
@@ -42,6 +45,11 @@ namespace SceneUtil
 
         /// Request an update of bone matrices. May be a no-op if already updated in this frame.
         void updateBoneMatrices(unsigned int traversalNumber);
+
+        /// A skin the update traversal reached: its bounds follow when the traversal has left the last bone. A
+        /// creature's skin mostly hangs from its bones, so it is reached while callbacks further up may still have
+        /// bones to pose.
+        void updateWhenPosed(RigGeometry& rig, const osg::NodeVisitor& nv);
 
         enum ActiveType
         {
@@ -80,6 +88,9 @@ namespace SceneUtil
         bool mBoneCacheInit;
 
         bool mNeedToUpdateBoneMatrices;
+
+        std::vector<std::pair<RigGeometry*, osg::NodePath>> mWaitingRigs;
+        bool mPosing = false;
 
         ActiveType mActive;
 

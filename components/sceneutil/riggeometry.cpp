@@ -681,21 +681,15 @@ namespace SceneUtil
         return data.mSharedStates[slot].get();
     }
 
-    void RigGeometry::updateBounds(osg::NodeVisitor* nv)
+    void RigGeometry::updateBounds(const osg::NodePath& nodePath, unsigned int traversalNumber)
     {
-        if (!mSkeleton)
-        {
-            if (!initFromParentSkeleton(nv))
-                return;
-        }
-
         if (!mSkeleton->getActive() && !mBoundsFirstFrame)
             return;
         mBoundsFirstFrame = false;
 
-        mSkeleton->updateBoneMatrices(nv->getTraversalNumber());
+        mSkeleton->updateBoneMatrices(traversalNumber);
 
-        updateSkinToSkelMatrix(nv->getNodePath());
+        updateSkinToSkelMatrix(nodePath);
 
         osg::BoundingBox box;
         osg::Matrixf transform;
@@ -829,7 +823,10 @@ namespace SceneUtil
                 cv->popStateSet();
         }
         else if (nv.getVisitorType() == osg::NodeVisitor::UPDATE_VISITOR)
-            updateBounds(&nv);
+        {
+            if (mSkeleton || initFromParentSkeleton(&nv))
+                mSkeleton->updateWhenPosed(*this, nv);
+        }
         else
             nv.apply(*this);
 

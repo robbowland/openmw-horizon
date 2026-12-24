@@ -117,6 +117,7 @@ file(GLOB UNITTEST_SRC_FILES
     sceneutil/userdata.cpp
     sceneutil/occlusionculling.cpp
     sceneutil/util.cpp
+    sceneutil/skeleton.cpp
     sceneutil/freespace.cpp
 
     bsa/testbsafile.cpp

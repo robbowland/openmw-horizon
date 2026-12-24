@@ -83,6 +83,10 @@ namespace SceneUtil
         bool supports(const osg::PrimitiveFunctor&) const override { return true; }
         void accept(osg::PrimitiveFunctor&) const override;
 
+        /// Take the bones' pose of this frame for the bounds. The skeleton calls it once all of them are posed.
+        /// @param nodePath from the scene's root to this
+        void updateBounds(const osg::NodePath& nodePath, unsigned int traversalNumber);
+
         struct CopyBoundingBoxCallback : osg::Drawable::ComputeBoundingBoxCallback
         {
             osg::BoundingBox boundingBox;
@@ -99,7 +103,6 @@ namespace SceneUtil
 
     private:
         void cull(osg::NodeVisitor* nv);
-        void updateBounds(osg::NodeVisitor* nv);
 
         /// Builds the drawn copies of the source geometry for the current skinning mode.
         void setupGeometry();

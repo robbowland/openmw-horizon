@@ -5,6 +5,8 @@
 #include <components/debug/debuglog.hpp>
 #include <components/misc/strings/lower.hpp>
 
+#include "riggeometry.hpp"
+
 #include <algorithm>
 #include <cstdint>
 
@@ -119,6 +121,14 @@ namespace SceneUtil
         }
     }
 
+    void Skeleton::updateWhenPosed(RigGeometry& rig, const osg::NodeVisitor& nv)
+    {
+        if (mPosing)
+            mWaitingRigs.emplace_back(&rig, nv.getNodePath());
+        else
+            rig.updateBounds(nv.getNodePath(), nv.getTraversalNumber());
+    }
+
     void Skeleton::setActive(ActiveType active)
     {
         mActive = active;
@@ -167,8 +177,16 @@ namespace SceneUtil
                     }
                 }
             }
+
+            mPosing = true;
+            osg::Group::traverse(nv);
+            mPosing = false;
+            for (const auto& [rig, nodePath] : mWaitingRigs)
+                rig->updateBounds(nodePath, frame);
+            mWaitingRigs.clear();
+            return;
         }
-        else if (nv.getVisitorType() == osg::NodeVisitor::CULL_VISITOR)
+        if (nv.getVisitorType() == osg::NodeVisitor::CULL_VISITOR)
         {
             // Several cameras may cull a skeleton in one frame (main view, reflections, shadows): keep the nearest.
             const float distance = nv.getDistanceToViewPoint(osg::Vec3f(), true);
