@@ -28,7 +28,8 @@ namespace MWRender
         {
             std::size_t mParent = sNone; // comes before this one
             float mGirth = 5.f; // from the bone to the skin
-            float mBend = 0.6f; // how far the bone may turn from the clip's pose against its parent; radians
+            // how far the bone may turn from the clip's pose against its parent; half as far about its own length; radians
+            float mBend = 0.6f;
             bool mHinge = false; // a knee or an elbow: turns about its own z axis, and never past straight
         };
 
@@ -69,11 +70,21 @@ namespace MWRender
             osg::Vec3f mPlace;
             osg::Vec3f mBefore; // a step ago
             osg::Vec3f mSpeed; // in the clip, over its last frame
-            float mGiven = 0.f; // how far the joint may turn, but for a hinge's own axis; radians
+            float mGiven = 0.f; // how far the joint may turn, but for its own axis; radians
             float mFolded = 0.f; // and a hinge about it, in from the clip's pose
+            float mAbout = 0.f; // how far it had turned about its own axis after the last step; radians
+            float mAside = 0.f; // and otherwise
             osg::Quat mTurn; // of its bone, from the clip's pose
             std::optional<Ground> mFloor;
             std::optional<Ground> mWall;
+        };
+
+        /// What moves as one: the middle of its weight, how far a given spin turns it (the inverse of its inertia), and
+        /// turning it.
+        struct Lump
+        {
+            std::vector<std::size_t> mBones;
+            std::vector<std::size_t> mPlaces;
         };
 
         struct Rod
@@ -86,20 +97,22 @@ namespace MWRender
         void step(float seconds);
         osg::Vec3f getDrift() const;
         float getSwing() const;
+        float getHeight() const;
         void calm(float most);
         void giveWay();
+        std::pair<float, float> getRange(std::size_t joint) const;
         osg::Quat getBent(std::size_t joint) const;
-        osg::Vec3f getHinge(std::size_t joint) const;
+        osg::Vec3f getAxis(std::size_t joint) const;
         std::pair<float, osg::Quat> split(std::size_t joint, const osg::Quat& bent) const;
         void feelGround();
         void keepLengths();
         void bend(float tone);
-        void twist(std::size_t joint, const osg::Quat& turn);
-        // A joint and those that hang from it move as one lump: the middle of its weight, how far a given spin turns it
-        // (the inverse of its inertia), and turning it.
-        osg::Vec3f getMiddle(std::size_t joint) const;
-        osg::Matrix getLooseness(std::size_t joint) const;
-        void rotateLump(std::size_t joint, const osg::Vec3f& turn);
+        void twist(const Lump& lump, const Lump& against, const osg::Quat& turn);
+        osg::Vec3f getMiddle(const Lump& lump) const;
+        osg::Matrix getLooseness(const Lump& lump) const;
+        void rotateLump(const Lump& lump, const osg::Vec3f& turn);
+        bool isHeldByHinge(std::size_t joint) const;
+        bool isLoose(std::size_t joint) const;
         void turnBones();
         float getDepth(std::size_t joint, const Ground& ground, const osg::Vec3f& place) const;
         void stayAbove(std::vector<float>& pressed);
@@ -109,6 +122,8 @@ namespace MWRender
 
         std::vector<Joint> mJoints;
         std::vector<std::vector<std::size_t>> mChildren;
+        std::vector<Lump> mLumps; // of each joint: its bone, and those that hang from it
+        std::vector<Lump> mStiff; // and with the shin, for a thigh: a knee lets it turn no other way
         FindGround mFindGround;
         std::vector<osg::Matrix> mPose; // the clip's
         std::vector<Weight> mWeights;

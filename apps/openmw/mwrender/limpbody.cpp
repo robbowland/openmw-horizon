@@ -19,9 +19,14 @@ namespace MWRender
         constexpr float sFastest = 900.f; // units a second
         constexpr float sStill = 6.f; // slower than this it lies still; units a second
         constexpr float sLongestFall = 6.f; // then it stays as it is; seconds
-        constexpr float sShare = 0.3f; // of a joint's excess goes in a round: the next joint wants its own
+        constexpr float sShare = 0.5f; // of a joint's excess goes in a round: the next joint wants its own
         constexpr float sStraight = -0.05f; // a knee or an elbow; radians
         constexpr float sFolded = -2.6f;
+        constexpr float sSprain = 0.15f; // of a hinge, sideways; radians
+        constexpr float sTwist = 0.5f; // of its limit goes about a bone's length
+        constexpr float sTorn = 1.5f; // times its limit is as far as weight bends a joint for good
+        constexpr float sEase = 6.f; // back to its limit from further; radians a second
+        constexpr float sFlesh = 0.4f; // a limb's inertia about its bone, of its weight and girth squared (a ball's)
         constexpr float sSteepestFloor = 0.35f; // the normal's height; steeper is a wall
 
         float weigh(const LimpBody::Joint& joint)
@@ -97,6 +102,18 @@ namespace MWRender
         for (std::size_t i = 0; i < mJoints.size(); ++i)
             if (mJoints[i].mParent != sNone)
                 mChildren[mJoints[i].mParent].push_back(i);
+        for (std::size_t i = 0; i < mJoints.size(); ++i)
+        {
+            Lump lump{ { i }, { i } };
+            lump.mPlaces.insert(lump.mPlaces.end(), mChildren[i].begin(), mChildren[i].end());
+            mLumps.push_back(lump);
+            for (const std::size_t child : mChildren[i])
+            {
+                lump.mBones.push_back(child);
+                lump.mPlaces.insert(lump.mPlaces.end(), mChildren[child].begin(), mChildren[child].end());
+            }
+            mStiff.push_back(std::move(lump));
+        }
     }
 
     void LimpBody::follow(std::span<const osg::Matrix> pose, float seconds)
@@ -128,7 +145,7 @@ namespace MWRender
         mLimp = true;
         for (std::size_t i = 0; i < mJoints.size(); ++i)
         {
-            mWeights[i].mGiven = mJoints[i].mHinge ? 0.f : mJoints[i].mBend;
+            mWeights[i].mGiven = mJoints[i].mHinge ? sSprain : mJoints[i].mBend;
             mWeights[i].mFolded = -mJoints[i].mBend;
         }
         mGiveWay = seconds > 0.f ? 1.f / seconds : std::numeric_limits<float>::max();
@@ -189,6 +206,7 @@ namespace MWRender
     {
         const float stretch = mLastStep > 0.f ? seconds / mLastStep : 0.f; // steps are not all as long
         const float drag = std::exp(-sAirDrag * seconds);
+        const float swing = getSwing() * stretch * stretch, height = getHeight();
         for (Weight& weight : mWeights)
         {
             osg::Vec3f move = clampLength((weight.mPlace - weight.mBefore) * (stretch * drag), sFastest * seconds);
@@ -198,7 +216,6 @@ namespace MWRender
         }
         mLastStep = seconds;
         mTone = std::max(mTone - mGiveWay * seconds, 0.f);
-        const float swing = getSwing();
 
         feelGround();
         // The pull of the muscles in this step, whatever the number of rounds and the length of the step.
@@ -214,7 +231,7 @@ namespace MWRender
         keepLengths();
         turnBones();
         rub(pressed);
-        calm(swing);
+        calm(swing + 2 * sGravity * seconds * seconds * (height - getHeight()));
         giveWay();
 
         float fastest = 0.f;
@@ -244,8 +261,18 @@ namespace MWRender
         return swing;
     }
 
-    /// Nothing in a dead body drives it: rods, joints and the ground only take from what its fall gives. What they
-    /// added by being put right one after the other goes, first from the limbs, so that the body as a whole falls on.
+    /// How high its weights are, together.
+    float LimpBody::getHeight() const
+    {
+        float height = 0.f;
+        for (std::size_t i = 0; i < mWeights.size(); ++i)
+            height += mWeights[i].mPlace.z() * weigh(mJoints[i]);
+        return height;
+    }
+
+    /// Nothing in a dead body drives it: rods, joints and the ground only take from what its fall gives, and what
+    /// comes up again slows down. What they added by being put right one after the other goes, first from the limbs,
+    /// so that the body as a whole falls on.
     void LimpBody::calm(float most)
     {
         const float swing = getSwing();
@@ -257,7 +284,7 @@ namespace MWRender
             weight += weigh(joint);
         const float whole = drift.length2() * weight;
         const float limbs = whole < most ? std::sqrt((most - whole) / (swing - whole)) : 0.f;
-        const float body = whole < most ? 1.f : std::sqrt(most / whole);
+        const float body = whole < most ? 1.f : std::sqrt(std::max(most, 0.f) / whole);
         for (Weight& joint : mWeights)
         {
             const osg::Vec3f own = joint.mPlace - joint.mBefore - drift;
@@ -329,6 +356,12 @@ namespace MWRender
                 offsets.emplace_back(
                     mPose[child].getTrans() - mPose[i].getTrans(), mWeights[child].mPlace - mWeights[i].mPlace);
             mWeights[i].mTurn = offsets.empty() ? getCarried(i) : align(mWeights[i].mTurn, offsets);
+            if (isLoose(i))
+            {
+                const auto [about, aside] = split(i, getBent(i));
+                const auto [least, most] = getRange(i);
+                mWeights[i].mTurn = aside * osg::Quat(std::clamp(about, least, most), getAxis(i)) * getCarried(i);
+            }
         }
     }
 
@@ -340,24 +373,45 @@ namespace MWRender
             const Joint& joint = mJoints[i];
             if (joint.mParent == sNone || mChildren[i].empty())
                 continue;
+            const auto [least, most] = getRange(i);
             const osg::Quat bent = getBent(i);
             const auto [about, aside] = split(i, bent);
             osg::Vec3f axis;
             const float angle = angleOf(aside, axis);
-            osg::Quat wanted(std::min(angle * (1.f - tone), mWeights[i].mGiven), axis);
-            if (joint.mHinge)
-            {
-                // The clip turns it about the same axis: what it has drawn counts too.
-                const float drawn
-                    = turnAbout(mPose[i].getRotate() * mPose[joint.mParent].getRotate().inverse(), osg::Vec3f(0, 0, 1));
-                const float turn
-                    = std::clamp(about * (1.f - tone), std::min(std::max(mWeights[i].mFolded, sFolded - drawn), 0.f),
-                        std::max(std::min(joint.mBend, sStraight - drawn), 0.f));
-                wanted = wanted * osg::Quat(turn, getHinge(i));
-            }
+            const float furthest = std::max(mWeights[i].mGiven, mWeights[i].mAside - sEase * mLastStep);
+            const osg::Quat wantedAside(std::min(angle * (1.f - tone), furthest), axis);
+            const bool held = isHeldByHinge(i), loose = isLoose(i);
+            const float turn = held || loose ? about : std::clamp(about * (1.f - tone), least, most);
+            osg::Quat wanted = wantedAside * osg::Quat(turn, getAxis(i));
             wanted.slerp(sShare, bent, wanted);
-            twist(i, mWeights[i].mTurn.inverse() * wanted * getCarried(i));
+            twist(mLumps[i], mLumps[joint.mParent], mWeights[i].mTurn.inverse() * wanted * getCarried(i));
+            if (!held)
+                continue;
+            const osg::Quat now = getBent(i);
+            const auto [twisted, rest] = split(i, now);
+            wanted.slerp(sShare, now, rest * osg::Quat(std::clamp(twisted, least, most), getAxis(i)));
+            twist(mStiff[i], mLumps[joint.mParent], mWeights[i].mTurn.inverse() * wanted * getCarried(i));
         }
+    }
+
+    /// How far a joint may turn about its own axis in this step. One that a blow of the ground has taken further goes
+    /// back by and by: at once it would throw the body.
+    std::pair<float, float> LimpBody::getRange(std::size_t joint) const
+    {
+        const Joint& own = mJoints[joint];
+        const Weight& weight = mWeights[joint];
+        float most = isHeldByHinge(joint) ? own.mBend : sTwist * own.mBend;
+        float least = -most;
+        if (own.mHinge)
+        {
+            // The clip turns it about the same axis: what it has drawn counts too.
+            const float drawn
+                = turnAbout(mPose[joint].getRotate() * mPose[own.mParent].getRotate().inverse(), osg::Vec3f(0, 0, 1));
+            least = std::min(std::max(weight.mFolded, sFolded - drawn), 0.f);
+            most = std::max(std::min(own.mBend, sStraight - drawn), 0.f);
+        }
+        const float ease = sEase * mLastStep;
+        return { std::min(least, weight.mAbout + ease), std::max(most, weight.mAbout - ease) };
     }
 
     /// Dead flesh is no spring: what the body's weight has bent further than a joint goes stays so, or a leg under the
@@ -370,9 +424,26 @@ namespace MWRender
                 continue;
             const auto [about, aside] = split(i, getBent(i));
             osg::Vec3f axis;
-            mWeights[i].mGiven = std::max(mWeights[i].mGiven, angleOf(aside, axis));
+            const float most = sTorn * (mJoints[i].mHinge ? sSprain : mJoints[i].mBend);
+            mWeights[i].mAside = angleOf(aside, axis);
+            mWeights[i].mAbout = about;
+            mWeights[i].mGiven = std::max(mWeights[i].mGiven, std::min(mWeights[i].mAside, most));
             mWeights[i].mFolded = std::min(mWeights[i].mFolded, about);
         }
+    }
+
+    /// A thigh or an upper arm: which way the knee or the elbow folds says how far it is twisted.
+    bool LimpBody::isHeldByHinge(std::size_t joint) const
+    {
+        return mChildren[joint].size() == 1 && mJoints[mChildren[joint][0]].mHinge;
+    }
+
+    /// A bone of a tail or a neck: nothing but the skin holds its twist, and past its limit it goes with the bone
+    /// before. A collarbone passes on what twists the arm.
+    bool LimpBody::isLoose(std::size_t joint) const
+    {
+        return mChildren[joint].size() == 1 && !mJoints[joint].mHinge && !isHeldByHinge(joint)
+            && !isHeldByHinge(mChildren[joint][0]);
     }
 
     osg::Quat LimpBody::getBent(std::size_t joint) const
@@ -380,77 +451,81 @@ namespace MWRender
         return mWeights[joint].mTurn * getCarried(joint).inverse();
     }
 
-    osg::Vec3f LimpBody::getHinge(std::size_t joint) const
+    /// A hinge's, or along a bone to the only joint after it; none for a trunk, which several joints hold.
+    osg::Vec3f LimpBody::getAxis(std::size_t joint) const
     {
-        return osg::Matrix::transform3x3(osg::Vec3f(0, 0, 1), mPose[joint]);
+        if (mJoints[joint].mHinge)
+            return osg::Matrix::transform3x3(osg::Vec3f(0, 0, 1), mPose[joint]);
+        if (mChildren[joint].size() != 1)
+            return {};
+        osg::Vec3f along = mPose[mChildren[joint][0]].getTrans() - mPose[joint].getTrans();
+        along.normalize();
+        return along;
     }
 
-    /// How far a hinge has turned about its axis, and the rest of the turn; all of it for any other joint.
+    /// How far a joint has turned about its axis, and the rest of the turn.
     std::pair<float, osg::Quat> LimpBody::split(std::size_t joint, const osg::Quat& bent) const
     {
-        if (!mJoints[joint].mHinge)
-            return { 0.f, bent };
-        const osg::Vec3f axis = getHinge(joint);
-        const float about = turnAbout(bent, axis);
+        const osg::Vec3f axis = getAxis(joint);
+        // From where it was: half a turn one way is no half turn the other way.
+        const float before = mWeights[joint].mAbout;
+        const float about = before + std::remainder(turnAbout(bent, axis) - before, 2 * osg::PIf);
         return { about, bent * osg::Quat(-about, axis) };
     }
 
     /// A joint turns what hangs from it one way and what it hangs from the other way, as a muscle does: neither the
     /// body's movement nor its spin changes.
-    void LimpBody::twist(std::size_t joint, const osg::Quat& turn)
+    void LimpBody::twist(const Lump& lump, const Lump& against, const osg::Quat& turn)
     {
         osg::Vec3f axis;
         const float angle = angleOf(turn, axis);
         if (angle < 1e-5f)
             return;
-        const std::size_t parent = mJoints[joint].mParent;
-        const osg::Matrix mine = getLooseness(joint), other = getLooseness(parent);
+        const osg::Matrix mine = getLooseness(lump), other = getLooseness(against);
         const osg::Vec3f spin = osg::Matrix::transform3x3(axis * angle, osg::Matrix::inverse(add(mine, other)));
-        rotateLump(joint, osg::Matrix::transform3x3(spin, mine));
-        rotateLump(parent, osg::Matrix::transform3x3(-spin, other));
+        rotateLump(lump, osg::Matrix::transform3x3(spin, mine));
+        rotateLump(against, osg::Matrix::transform3x3(-spin, other));
     }
 
-    osg::Vec3f LimpBody::getMiddle(std::size_t joint) const
+    osg::Vec3f LimpBody::getMiddle(const Lump& lump) const
     {
-        float weight = weigh(mJoints[joint]);
-        osg::Vec3f middle = mWeights[joint].mPlace * weight;
-        for (const std::size_t child : mChildren[joint])
+        osg::Vec3f middle;
+        float weight = 0.f;
+        for (const std::size_t place : lump.mPlaces)
         {
-            middle += mWeights[child].mPlace * weigh(mJoints[child]);
-            weight += weigh(mJoints[child]);
+            middle += mWeights[place].mPlace * weigh(mJoints[place]);
+            weight += weigh(mJoints[place]);
         }
         return middle / weight;
     }
 
-    osg::Matrix LimpBody::getLooseness(std::size_t joint) const
+    osg::Matrix LimpBody::getLooseness(const Lump& lump) const
     {
-        const osg::Vec3f middle = getMiddle(joint);
-        // Points on a line have none about it: a trace, so that turning them about it takes next to no spin.
+        const osg::Vec3f middle = getMiddle(lump);
+        // Points on a line have none about it, but the flesh round them has.
         osg::Matrix inertia;
         for (int i = 0; i < 3; ++i)
-            inertia(i, i) = weigh(mJoints[joint]) * 0.01f;
-        const auto count = [&](std::size_t which) {
-            const osg::Vec3f arm = mWeights[which].mPlace - middle;
+            inertia(i, i) = 0.f;
+        for (const std::size_t place : lump.mPlaces)
+        {
+            const osg::Vec3f arm = mWeights[place].mPlace - middle;
+            const float weight = weigh(mJoints[place]), girth = mJoints[place].mGirth;
             for (int i = 0; i < 3; ++i)
                 for (int j = 0; j < 3; ++j)
-                    inertia(i, j) += weigh(mJoints[which]) * ((i == j ? arm.length2() : 0.f) - arm[i] * arm[j]);
-        };
-        count(joint);
-        for (const std::size_t child : mChildren[joint])
-            count(child);
+                    inertia(i, j)
+                        += weight * ((i == j ? arm.length2() + sFlesh * girth * girth : 0.f) - arm[i] * arm[j]);
+        }
         return osg::Matrix::inverse(inertia);
     }
 
-    void LimpBody::rotateLump(std::size_t joint, const osg::Vec3f& turn)
+    void LimpBody::rotateLump(const Lump& lump, const osg::Vec3f& turn)
     {
-        const osg::Vec3f middle = getMiddle(joint);
+        const osg::Vec3f middle = getMiddle(lump);
         const osg::Quat by(turn.length(), turn);
-        mWeights[joint].mTurn = mWeights[joint].mTurn * by;
-        const auto rotatePlace
-            = [&](std::size_t which) { mWeights[which].mPlace = middle + by * (mWeights[which].mPlace - middle); };
-        rotatePlace(joint);
-        for (const std::size_t child : mChildren[joint])
-            rotatePlace(child);
+        for (const std::size_t bone : lump.mBones)
+            mWeights[bone].mTurn = mWeights[bone].mTurn * by;
+        for (const std::size_t place : lump.mPlaces)
+            mWeights[place].mPlace = middle + by * (mWeights[place].mPlace - middle);
     }
 
     float LimpBody::getDepth(std::size_t joint, const Ground& ground, const osg::Vec3f& place) const
