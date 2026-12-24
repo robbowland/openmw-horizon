@@ -875,6 +875,37 @@ namespace MWRender
         mActiveControllers.emplace_back(root, mSprings);
     }
 
+    void ActorAnimation::dropBody(const BodyDrop& drop)
+    {
+        if (mFalling || getLayerRoot() == nullptr || !mPtr.getClass().getCreatureStats(mPtr).isDead())
+            return;
+        std::vector<std::pair<std::string_view, const osg::Node*>> nodes;
+        for (const auto& [name, node] : getNodeMap())
+            nodes.emplace_back(name, node.get());
+        const MWPhysics::RayCastingInterface* rays = MWBase::Environment::get().getWorld()->getRayCasting();
+        const auto findGround = [rays](const osg::Vec3f& from, const osg::Vec3f& to) -> std::optional<LimpBody::Ground> {
+            constexpr int solid
+                = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
+            const MWPhysics::RayCastingResult hit = rays->castRay(from, to, solid);
+            if (!hit.mHit)
+                return std::nullopt;
+            return LimpBody::Ground{ hit.mHitPos, hit.mHitNormal };
+        };
+        mFalling = new FallingBody(mObjectRoot, findBodyJoints(nodes), findGround, drop);
+        resetActiveGroups(); // puts its callback outside the others
+    }
+
+    void ActorAnimation::addFallingBody()
+    {
+        if (mFalling && !mPtr.getClass().getCreatureStats(mPtr).isDead())
+            mFalling = nullptr; // brought back to life
+        osg::MatrixTransform* root = mFalling ? getLayerRoot() : nullptr;
+        if (root == nullptr)
+            return;
+        root->addUpdateCallback(mFalling);
+        mActiveControllers.emplace_back(root, mFalling);
+    }
+
     void ActorAnimation::updateBoneSprings()
     {
         if (!mSprings || !mSprings->isNeeded())

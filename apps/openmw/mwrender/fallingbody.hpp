@@ -1,0 +1,59 @@
+#ifndef OPENMW_MWRENDER_FALLINGBODY_H
+#define OPENMW_MWRENDER_FALLINGBODY_H
+
+#include <span>
+#include <vector>
+
+#include <osg/Matrix>
+#include <osg/Vec3f>
+#include <osg/observer_ptr>
+
+#include <components/sceneutil/nodecallback.hpp>
+
+#include "bodyparts.hpp"
+#include "bonelayer.hpp"
+#include "limpbody.hpp"
+
+namespace MWRender
+{
+    /// How animation.dropBody (files/lua_api/openmw/animation.lua) lets a body go.
+    struct BodyDrop
+    {
+        float mSeconds = 0.5f; // the muscles take to give way
+        osg::Vec3f mPush; // world space, units a second
+        osg::Vec3f mPushedAt; // world space
+        bool mAtOnce = false; // it already lies there
+    };
+
+    /// Lets a dead body fall by its weight: the limp body's joints, on the skeleton. Its death goes on underneath. Runs
+    /// on the bone all the others hang from, outside every other layer.
+    class FallingBody : public SceneUtil::NodeCallback<FallingBody>
+    {
+    public:
+        FallingBody(const osg::Group* modelRoot, std::span<const BodyJoint> joints, LimpBody::FindGround findGround,
+            const BodyDrop& drop);
+
+        void operator()(osg::Node* node, osg::NodeVisitor* nv);
+
+    private:
+        struct Bone
+        {
+            LayerBone mLayer;
+            osg::Matrix mDrawn; // by the clip, in model space
+            osg::Matrix mResting; // as it has fallen, against its parent bone
+        };
+
+        void readPose();
+        void writePose();
+
+        osg::observer_ptr<const osg::Group> mModelRoot;
+        std::vector<Bone> mBones;
+        LimpBody mBody;
+        BodyDrop mDrop;
+        std::vector<osg::Matrix> mPose; // world space, unscaled
+        double mLastTime = -1.0;
+        bool mLies = false;
+    };
+}
+
+#endif
